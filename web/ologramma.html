@@ -1,0 +1,287 @@
+<!doctype html>
+<html lang="it">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0b0216">
+  <title>Morgana · Ologramma</title>
+  <link rel="icon" href="/static/icona.png">
+  <script type="importmap">
+    { "imports": {
+        "three": "/static/lib/three/build/three.module.js",
+        "three/addons/": "/static/lib/three/addons/"
+    } }
+  </script>
+  <style>
+    :root { --ciano: #67e8f9; --rosa: #f0abfc; --lilla: #a855f7; --testo: #f3e8ff; --vetro: rgba(20, 6, 46, .62);
+            --basso: env(safe-area-inset-bottom); }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; height: 100%; overflow: hidden; background: #05010c; color: var(--testo);
+                 font: 14px/1.4 system-ui, sans-serif; touch-action: none; -webkit-user-select: none; user-select: none; }
+    button { font: inherit; color: inherit; }
+    /* sfondo: la fotocamera, oppure (senza) uno spazio scuro con un velo viola */
+    #sfondo { position: fixed; inset: 0; background: radial-gradient(ellipse at 50% 70%, #2e0a57 0%, #0b0216 60%, #020006 100%); }
+    #video { position: fixed; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: .92; }
+    #video.specchio { transform: scaleX(-1); }
+    #video[hidden] { display: none; }
+    #scena, #mani { position: fixed; inset: 0; width: 100%; height: 100%; }
+    #mani { pointer-events: none; }
+    /* il coltello: la linea del taglio mentre la si traccia */
+    #lama { position: fixed; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 2; }
+    #lama line { stroke-linecap: round; }
+    #lama .alone { stroke: rgba(240, 171, 252, .35); stroke-width: 9; }
+    #lama .filo { stroke: #fff; stroke-width: 2; stroke-dasharray: 10 6; animation: filo .5s linear infinite; }
+    @keyframes filo { to { stroke-dashoffset: -16; } }
+    body.coltello #scena { cursor: crosshair; }
+    /* la vetrina: il fondo nero degli schermi trasparenti (la fotocamera resta accesa ma non si vede) */
+    body.vetrina #sfondo { background: radial-gradient(ellipse at 50% 112%, #062a3d 0%, #01080e 42%, #000 72%); }
+    body.vetrina #video { opacity: 0 !important; }
+    /* il vetro della teca: un riflesso obliquo appena visibile che scorre quando si muove la testa, i bordi più scuri */
+    #vetro { position: fixed; inset: 0; pointer-events: none; display: none;
+             background: linear-gradient(112deg, transparent 16%, rgba(190,235,255,.075) 24%, transparent 31%, transparent 56%,
+                         rgba(190,235,255,.05) 61%, transparent 65%) 50% 0 / 170% 100% no-repeat,
+                         radial-gradient(ellipse at 50% 50%, transparent 58%, rgba(0,0,0,.4) 100%);
+             box-shadow: inset 0 0 0 1px rgba(125,211,252,.16), inset 0 0 70px rgba(125,211,252,.06); }
+    body.vetrina #vetro { display: block; }
+    [hidden] { display: none !important; }
+    /* HUD */
+    #hud { position: fixed; inset: 0; pointer-events: none; }
+    .alto { position: absolute; top: calc(10px + env(safe-area-inset-top)); left: 12px; right: 12px; display: flex;
+            align-items: center; gap: 10px; pointer-events: auto; }
+    .titolo { font-family: "Orbitron", system-ui; letter-spacing: .35em; font-size: 12px; color: var(--ciano);
+              text-shadow: 0 0 10px rgba(103, 232, 249, .8); min-width: 0; }
+    .titolo b { display: block; color: #fff; letter-spacing: .12em; font-size: 15px; margin-top: 2px; max-width: 52vw;
+                white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    select, .btn { pointer-events: auto; color: var(--testo); background: var(--vetro); border: 1px solid rgba(103, 232, 249, .35);
+                   border-radius: 999px; padding: 8px 12px; font: inherit; backdrop-filter: blur(6px); }
+    select { max-width: 40vw; margin-left: auto; }
+    .btn { cursor: pointer; white-space: nowrap; }
+    .btn.attivo, .tasto.attivo, .tessera.attivo { background: rgba(14, 116, 144, .65); border-color: var(--ciano);
+                                                  box-shadow: 0 0 14px rgba(34, 211, 238, .5); }
+    /* la barra in basso: tessere con l'icona sopra e il nome sotto */
+    .basso { position: absolute; bottom: calc(12px + var(--basso)); left: 0; right: 0; display: flex;
+             justify-content: center; gap: 6px; padding: 0 10px; pointer-events: auto; }
+    .tasto { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; min-width: 62px;
+             height: 58px; padding: 6px 8px; border-radius: 18px; background: var(--vetro); border: 1px solid rgba(103, 232, 249, .28);
+             backdrop-filter: blur(8px); cursor: pointer; flex-shrink: 0; transition: transform .15s, background .2s; }
+    .tasto:active { transform: scale(.94); }
+    .tasto i { font-style: normal; font-size: 21px; line-height: 1; }
+    .tasto span { font-size: 11px; letter-spacing: .02em; color: #e9d5ff; white-space: nowrap; }
+    .tasto.forte { background: linear-gradient(135deg, rgba(34, 211, 238, .35), rgba(232, 121, 249, .35)); border-color: rgba(240, 171, 252, .6); }
+    @media (max-width: 760px) {
+      .basso { justify-content: flex-start; overflow-x: auto; scrollbar-width: none; touch-action: pan-x;
+               -webkit-mask-image: linear-gradient(90deg, transparent 0, #000 12px, #000 calc(100% - 12px), transparent 100%);
+               mask-image: linear-gradient(90deg, transparent 0, #000 12px, #000 calc(100% - 12px), transparent 100%); }
+      .basso::-webkit-scrollbar { display: none; }
+      .basso::before, .basso::after { content: ""; flex: 1 0 0; }  /* centrate se ci stanno, scorrono se no */
+      .tasto { min-width: 54px; padding: 6px 6px; }
+    }
+    @media (max-width: 430px) {
+      .titolo { letter-spacing: .2em; font-size: 11px; }
+      select { max-width: 34vw; }
+      .basso { gap: 4px; padding: 0 6px; }
+      .tasto { min-width: 52px; padding: 6px 3px; }
+      .tasto span { font-size: 10px; }
+    }
+    /* l'ingrandimento: a destra, sempre a portata di pollice */
+    .zoom { position: absolute; right: 10px; top: 50%; transform: translateY(-50%); display: flex; flex-direction: column;
+            align-items: center; gap: 4px; padding: 6px 4px; border-radius: 999px; background: var(--vetro);
+            border: 1px solid rgba(103, 232, 249, .28); backdrop-filter: blur(8px); pointer-events: auto; transition: opacity .3s; }
+    .zoom.spento { opacity: .25; pointer-events: none; }
+    .zoom button { width: 38px; height: 38px; border-radius: 50%; border: 0; background: rgba(255, 255, 255, .06); font-size: 20px; cursor: pointer; }
+    .zoom button:active { background: rgba(103, 232, 249, .3); }
+    .zoom span { font-size: 11px; color: var(--ciano); font-variant-numeric: tabular-nums; }
+    /* quanto si allontanano i pezzi nella vista esplosa */
+    #k-quanto { position: absolute; left: 50%; transform: translateX(-50%); bottom: calc(80px + var(--basso)); width: min(260px, 60vw);
+                pointer-events: auto; accent-color: var(--ciano); }
+    /* il pezzo scelto e i suoi attrezzi */
+    #scheda { position: absolute; left: 50%; transform: translateX(-50%); bottom: calc(82px + var(--basso)); width: min(620px, 94vw);
+              background: var(--vetro); border: 1px solid rgba(240, 171, 252, .45); border-radius: 18px; padding: 8px 8px 6px;
+              backdrop-filter: blur(10px); pointer-events: auto; box-shadow: 0 0 24px rgba(168, 85, 247, .25); }
+    #k-quanto:not([hidden]) ~ #scheda { bottom: calc(112px + var(--basso)); }
+    .riga-nome { display: flex; align-items: center; gap: 8px; padding: 0 4px 6px; }
+    .riga-nome b { flex: 1; font-size: 13px; letter-spacing: .06em; color: #fff; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .riga-nome b::before { content: "◆ "; color: #fde68a; }
+    .riga-nome button { border: 0; background: none; font-size: 16px; cursor: pointer; opacity: .8; }
+    .attrezzi { display: flex; gap: 4px; overflow-x: auto; scrollbar-width: none; touch-action: pan-x; }
+    .attrezzi::-webkit-scrollbar { display: none; }
+    .attrezzi button { flex: 1 0 auto; display: flex; flex-direction: column; align-items: center; gap: 1px; min-width: 52px;
+                       padding: 5px 4px; border-radius: 12px; border: 1px solid transparent; background: rgba(255, 255, 255, .06);
+                       font-size: 17px; cursor: pointer; }
+    .attrezzi button span { font-size: 10px; color: #e9d5ff; white-space: nowrap; }
+    .attrezzi button.attivo { border-color: var(--ciano); background: rgba(14, 116, 144, .5); }
+    /* cosa fa il dito sul pezzo */
+    .modi { display: flex; align-items: center; gap: 4px; margin: 0 2px 6px; overflow-x: auto; scrollbar-width: none; touch-action: pan-x; }
+    .modi::-webkit-scrollbar { display: none; }
+    .modi span { font-size: 11px; color: #c4b5fd; white-space: nowrap; padding-right: 2px; }
+    .modi button { flex: 1 0 auto; height: 26px; padding: 0 10px; border-radius: 999px; border: 1px solid rgba(103, 232, 249, .22);
+                   background: rgba(255, 255, 255, .05); font-size: 12px; white-space: nowrap; cursor: pointer; }
+    .modi button.attivo { border-color: var(--ciano); background: rgba(14, 116, 144, .55); color: #fff; }
+    #aiuto { position: absolute; left: 50%; transform: translateX(-50%); bottom: calc(84px + var(--basso));
+             max-width: min(560px, 92vw); text-align: center; font-size: 13px; color: #e9d5ff; background: var(--vetro);
+             border: 1px solid rgba(168, 85, 247, .35); border-radius: 12px; padding: 8px 12px; pointer-events: none;
+             transition: opacity .4s, bottom .3s; }
+    #k-quanto:not([hidden]) ~ #aiuto { bottom: calc(114px + var(--basso)); }
+    #scheda:not([hidden]) ~ #aiuto { bottom: calc(216px + var(--basso)); }
+    #k-quanto:not([hidden]) ~ #scheda:not([hidden]) ~ #aiuto { bottom: calc(246px + var(--basso)); }
+    #scheda.con-funzione:not([hidden]) ~ #aiuto { bottom: calc(238px + var(--basso)); }
+    #k-quanto:not([hidden]) ~ #scheda.con-funzione:not([hidden]) ~ #aiuto { bottom: calc(268px + var(--basso)); }
+    #gesto { position: absolute; top: calc(64px + env(safe-area-inset-top)); left: 50%; transform: translateX(-50%);
+             font-size: 13px; letter-spacing: .2em; color: var(--ciano); text-shadow: 0 0 10px rgba(34, 211, 238, .9); white-space: nowrap; }
+    /* la scheda del pezzo guardato: nome, a cosa serve, misure vere */
+    #info-pezzo { position: absolute; top: calc(62px + env(safe-area-inset-top)); left: 12px; max-width: min(320px, 58vw);
+                  display: flex; flex-direction: column; gap: 3px; padding: 9px 12px; border-radius: 14px; background: var(--vetro);
+                  border: 1px solid rgba(103, 232, 249, .3); border-left: 3px solid var(--ciano); backdrop-filter: blur(8px);
+                  pointer-events: none; animation: entra .35s ease-out; }
+    #info-pezzo b { color: #fff; font-size: 14px; letter-spacing: .05em; }
+    #info-pezzo span { color: #e9d5ff; font-size: 12.5px; line-height: 1.4; }
+    #info-pezzo small { color: var(--ciano); font-size: 11.5px; letter-spacing: .05em; }
+    #info-pezzo span:empty, #info-pezzo small:empty, #s-funzione:empty { display: none; }
+    #s-funzione { margin: -2px 6px 6px; font-size: 12px; line-height: 1.35; color: #e9d5ff; }
+    @keyframes entra { from { opacity: 0; transform: translateY(-6px); } to { opacity: 1; transform: none; } }
+    input[type=file] { display: none; }
+    /* i fogli che salgono dal basso */
+    .foglio { position: absolute; left: 50%; bottom: 0; width: min(560px, 100vw); max-height: 66vh; overflow-y: auto;
+              transform: translate(-50%, 104%); transition: transform .28s cubic-bezier(.2, .8, .2, 1); pointer-events: auto;
+              background: rgba(16, 4, 38, .94); border: 1px solid rgba(103, 232, 249, .3); border-bottom: 0;
+              border-radius: 22px 22px 0 0; padding: 10px 16px calc(16px + var(--basso)); backdrop-filter: blur(14px);
+              box-shadow: 0 -10px 40px rgba(0, 0, 0, .5); touch-action: pan-y; }
+    .foglio.aperto { transform: translate(-50%, 0); }
+    .foglio::before { content: ""; display: block; width: 40px; height: 4px; border-radius: 4px; background: rgba(255, 255, 255, .25); margin: 0 auto 8px; }
+    .foglio h3 { display: flex; align-items: center; margin: 0 0 10px; font-size: 15px; letter-spacing: .08em; color: #fff; }
+    .foglio h3 button { margin-left: auto; border: 0; background: rgba(255, 255, 255, .08); width: 30px; height: 30px; border-radius: 50%; cursor: pointer; }
+    .griglia { display: grid; grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); gap: 8px; }
+    .tessera { display: flex; align-items: center; gap: 8px; padding: 10px 12px; border-radius: 14px; cursor: pointer; text-align: left;
+               background: rgba(255, 255, 255, .06); border: 1px solid rgba(103, 232, 249, .2); white-space: nowrap; }
+    .nota { margin: 12px 2px 0; font-size: 12px; color: #c4b5fd; line-height: 1.55; }
+    .elenco { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+    .elenco li { display: flex; align-items: center; gap: 6px; }
+    .elenco li.scelto .nome { border-color: #fde68a; }
+    .elenco .nome { flex: 1; text-align: left; padding: 10px 12px; border-radius: 12px; background: rgba(255, 255, 255, .06);
+                    border: 1px solid rgba(103, 232, 249, .18); cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .elenco .nome em { font-style: normal; font-size: 11px; color: #fde68a; }
+    .elenco li > button:not(.nome) { padding: 9px 11px; border-radius: 12px; border: 1px solid rgba(103, 232, 249, .25); background: rgba(14, 116, 144, .3); cursor: pointer; }
+    .elenco li.vuoto { color: #a78bfa; padding: 6px 2px; }
+    .foglio select, .foglio input[type=text] { width: 100%; max-width: none; margin: 0 0 10px; border-radius: 12px; padding: 10px 12px;
+                                               background: rgba(255, 255, 255, .06); border: 1px solid rgba(103, 232, 249, .3); color: var(--testo); font: inherit; }
+    .foglio input[type=text] { -webkit-user-select: text; user-select: text; }
+    .spunta { display: flex; align-items: center; gap: 8px; margin: 0 2px 12px; font-size: 13px; color: #e9d5ff; }
+    .azione { width: 100%; padding: 12px; border-radius: 14px; border: 0; cursor: pointer; font-weight: 600; letter-spacing: .04em;
+              background: linear-gradient(135deg, #0891b2, #a21caf); color: #fff; margin-bottom: 14px; }
+    .foglio .sotto { margin: 14px 0 6px; font-size: 12px; letter-spacing: .12em; color: var(--ciano); }
+  </style>
+</head>
+<body>
+  <div id="sfondo"></div>
+  <video id="video" playsinline muted hidden></video>
+  <canvas id="scena"></canvas>
+  <canvas id="mani"></canvas>
+  <div id="vetro"></div>
+  <svg id="lama" hidden><line class="alone"/><line class="filo"/></svg>
+  <div id="hud">
+    <div class="alto">
+      <div class="titolo"><span id="titolo">OLOGRAMMA</span><b id="nome">—</b></div>
+      <select id="scelta" title="Scegli il progetto 3D (o una tua composizione 🧩)"></select>
+      <label class="btn" title="Apri un tuo file 3D (STL, GLB, OBJ)">📂<input type="file" id="file" accept=".stl,.glb,.gltf,.obj"></label>
+      <button class="btn" id="chiudi" title="Chiudi">✕</button>
+    </div>
+    <div id="gesto"></div>
+    <div id="info-pezzo" hidden><b id="ip-nome"></b><span id="ip-funzione"></span><small id="ip-misure"></small></div>
+
+    <div class="zoom" id="zoom">
+      <button id="z-piu" title="Avvicina">＋</button>
+      <span id="z-val">×1</span>
+      <button id="z-meno" title="Allontana">－</button>
+      <button id="z-reset" title="Torna all'inquadratura iniziale" hidden>⟲</button>
+      <button id="z-annulla" title="Annulla l'ultima mossa sul banco (Ctrl+Z)" hidden>↶</button>
+    </div>
+
+    <input type="range" id="k-quanto" min="15" max="110" value="50" title="Quanto si allontanano i pezzi" hidden>
+    <div id="scheda" hidden>
+      <div class="riga-nome"><b id="s-nome"></b><button id="s-chiudi" title="Lascia il pezzo">✕</button></div>
+      <div id="s-funzione"></div>
+      <div class="modi" id="s-modi">
+        <span>Il dito:</span>
+        <button data-modo="sposta" class="attivo" title="Trascinando, il pezzo si sposta (con due dita lo giri e lo ingrandisci)">✋ Sposta</button>
+        <button data-modo="ruota" title="Trascinando, il pezzo gira in ogni verso">🔄 Ruota</button>
+        <button data-modo="profondita" title="Trascinando in su il pezzo si allontana, in giù si avvicina">⇅ Avanti/indietro</button>
+      </div>
+      <div class="attrezzi">
+        <button data-a="avvicina" title="Avvicinati al pezzo">🔍<span>Avvicina</span></button>
+        <button data-a="solo" title="Mostra solo questo pezzo">🎯<span>Solo lui</span></button>
+        <button data-a="nascondi" title="Nascondi il pezzo">👁<span>Nascondi</span></button>
+        <button data-a="gira" title="Giralo di 90° su sé stesso">↻<span>Gira</span></button>
+        <button data-a="ribalta" title="Ribaltalo di 90°">⤾<span>Ribalta</span></button>
+        <button data-a="dritto" title="Raddrizzalo: in squadra, a multipli di 90°">📐<span>Dritto</span></button>
+        <button data-a="piu" title="Più grande">＋<span>Più grande</span></button>
+        <button data-a="meno" title="Più piccolo">－<span>Più piccolo</span></button>
+        <button data-a="taglia" title="Taglia questo pezzo: traccia una linea attraverso di lui">✂️<span>Taglia</span></button>
+        <button data-a="copia" title="Un altro pezzo uguale">⧉<span>Copia</span></button>
+        <button data-a="stampa" title="Preparalo per la stampante 3D: il file va nel PC (ologrammi › Da stampare) e si apre col programma della stampante">🖨<span>Stampa</span></button>
+        <button data-a="posto" title="Rimettilo al suo posto">🏠<span>Al suo posto</span></button>
+        <button data-a="togli" title="Toglilo dal banco">🗑<span>Togli</span></button>
+      </div>
+    </div>
+    <div id="aiuto">Un dito lo gira, due dita lo avvicinano, doppio tocco per guardare da vicino. 🧩 Componi per smontarlo e comporlo.</div>
+
+    <div class="basso" id="barra-principale">
+      <button class="tasto forte" id="b-componi" title="Il banco di montaggio: prendi i pezzi, smontalo, rimontalo, componi"><i>🧩</i><span>Componi</span></button>
+      <button class="tasto" id="b-pezzi" title="I pezzi del modello appesi su una parete: prendine uno"><i>🗂</i><span>Parete</span></button>
+      <button class="tasto" id="b-indossa" title="Il modello sul tuo braccio (o sulla mano), davanti alla fotocamera"><i>🦾</i><span>Indossa</span></button>
+      <button class="tasto" id="b-robot" title="Una mano robotica che copia la tua"><i>🤖</i><span>Mano</span></button>
+      <button class="tasto" id="b-mani" title="Comandalo con le mani davanti alla fotocamera"><i>✋</i><span>Gesti</span></button>
+      <button class="tasto" id="b-vetrina" title="Lo schermo diventa la teca di un ologramma: la webcam segue la tua testa e lo vedi da ogni lato, come se fosse lì"><i>🪟</i><span>Vetrina</span></button>
+      <button class="tasto" id="b-altro" title="Fotocamera, stile, esplosione, sciame, giro"><i>⋯</i><span>Altro</span></button>
+    </div>
+    <div class="basso" id="barra-banco" hidden>
+      <button class="tasto" id="k-esploso" title="I pezzi si allontanano tra loro (e tornano)"><i>💥</i><span>Esploso</span></button>
+      <button class="tasto" id="k-smonta" title="Smontalo tutto e rimontalo come un puzzle"><i>🔧</i><span>Smonta</span></button>
+      <button class="tasto" id="k-rimonta" title="Tutti i pezzi di nuovo al loro posto"><i>🧲</i><span>Rimonta</span></button>
+      <button class="tasto" id="k-fila" title="I pezzi in fila, ognuno sulla sua base: scorri per vederli uno a uno"><i>💠</i><span>In fila</span></button>
+      <button class="tasto" id="k-taglia" title="Il coltello: traccia una linea attraverso il modello e lo tagli lì, in pezzi veri (Esc per finire)"><i>✂️</i><span>Taglia</span></button>
+      <button class="tasto" id="k-elenco" title="L'elenco dei pezzi: mostra, nascondi, scegli"><i>📋</i><span>Pezzi</span></button>
+      <button class="tasto" id="k-aggiungi" title="Aggiungi pezzi di un altro modello"><i>➕</i><span>Aggiungi</span></button>
+      <button class="tasto" id="k-salva" title="Salva la composizione"><i>💾</i><span>Salva</span></button>
+      <button class="tasto forte" id="k-fine" title="Torna al modello intero"><i>✓</i><span>Fine</span></button>
+    </div>
+
+    <div class="foglio" id="foglio-altro" hidden>
+      <h3>Altro<button data-chiudi title="Chiudi">✕</button></h3>
+      <div class="griglia">
+        <button class="tessera" id="b-camera" title="Fotocamera di sfondo">📷 Fotocamera</button>
+        <button class="tessera" id="b-cambia" title="Cambia fotocamera" hidden>🔄 Cambia</button>
+        <button class="tessera" id="b-telefono" title="Usa la fotocamera del telefono, come una webcam: al telefono arriva l'avviso" hidden>📱 Fotocamera del telefono</button>
+        <button class="tessera" id="b-presta" title="Presta questa fotocamera al PC: le tue mani comandano l'ologramma sul PC" hidden>📡 Presta al PC</button>
+        <button class="tessera" id="b-stile" title="Scansione a righe di luce, olografico, laboratorio verde a linee, progetto azzurro">🔷 Scansione</button>
+        <button class="tessera" id="b-esplodi" title="Esplodi in particelle / ricomponi">💥 Esplodi</button>
+        <button class="tessera" id="b-sciame" title="Le particelle volano in uno sciame">✨ Sciame</button>
+        <button class="tessera attivo" id="b-giro" title="Gira da solo">🌀 Giro</button>
+        <button class="tessera attivo" id="b-bagliore" title="La luce dell'ologramma si spande attorno, come una luce vera (spegnilo se il telefono va a scatti)">🔆 Bagliore</button>
+        <button class="tessera" id="b-tavolo" title="Appoggialo su un tavolo vero (realtà aumentata)" hidden>📍 Sul tavolo</button>
+      </div>
+      <p class="nota">Un dito: giri · due dita: avvicini e sposti · doppio tocco: da vicino (di nuovo: com'era) · rotellina del mouse:
+        avvicini al punto indicato · in 🧩 Componi: tocca un pezzo per sceglierlo, trascinalo per spostarlo, doppio tocco per guardarlo da vicino.</p>
+    </div>
+    <div class="foglio" id="foglio-pezzi" hidden>
+      <h3>I pezzi sul banco<button data-chiudi title="Chiudi">✕</button></h3>
+      <ul class="elenco" id="elenco-pezzi"></ul>
+      <button class="azione" id="k-tutti" style="margin:12px 0 0">👁 Mostra tutti</button>
+    </div>
+    <div class="foglio" id="foglio-aggiungi" hidden>
+      <h3>Aggiungi pezzi<button data-chiudi title="Chiudi">✕</button></h3>
+      <select id="a-modello"></select>
+      <ul class="elenco" id="a-pezzi"></ul>
+      <button class="azione" id="a-tutti" style="margin:12px 0 0" hidden>➕ Aggiungi tutti i pezzi</button>
+    </div>
+    <div class="foglio" id="foglio-salva" hidden>
+      <h3>Salva la composizione<button data-chiudi title="Chiudi">✕</button></h3>
+      <input type="text" id="v-nome" maxlength="60" placeholder="Nome della composizione">
+      <label class="spunta"><input type="checkbox" id="v-file" checked> Anche come file 3D (STL) nel PC, in ologrammi › Composizioni</label>
+      <button class="azione" id="v-salva">💾 Salva</button>
+      <div class="sotto">LE TUE COMPOSIZIONI</div>
+      <ul class="elenco" id="v-elenco"></ul>
+    </div>
+  </div>
+  <script type="module" src="/static/ologramma.js"></script>
+</body>
+</html>

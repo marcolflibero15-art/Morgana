@@ -1,0 +1,1 @@
+"""Morgana - assistente personale gratuito."""

@@ -1,0 +1,266 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <!-- collegarsi al PC, la voce e le foto dentro l'app -->
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
+    <uses-permission android:name="android.permission.CAMERA" />
+    <!-- sempre collegata, anche ad app chiusa e dopo il riavvio -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <uses-permission android:name="android.permission.VIBRATE" />
+    <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
+    <!-- gestire il telefono: ognuno si chiede solo quando l'utente lo accende -->
+    <uses-permission android:name="android.permission.READ_CONTACTS" />
+    <uses-permission android:name="android.permission.READ_CALENDAR" />
+    <uses-permission android:name="android.permission.ACCESS_NOTIFICATION_POLICY" />
+    <!-- l'auto: sapere quando il telefono si collega al Bluetooth dell'auto -->
+    <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />
+    <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
+    <!-- aggiornarsi da sola: installa la versione nuova sopra la vecchia (solo se ha la stessa firma) -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <uses-permission android:name="android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION" />
+    <!-- i promemoria e le chiamate di Morgana all'ora esatta, con la sveglia del telefono (anche a PC spento) -->
+    <uses-permission android:name="android.permission.USE_EXACT_ALARM" />
+    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" android:maxSdkVersion="32" />
+    <uses-permission android:name="android.permission.CALL_PHONE" />
+    <!-- «Morgana, riattacca»: chiudere la telefonata in corso (chiesto solo quando l'utente lo accende in ⚙️) -->
+    <uses-permission android:name="android.permission.ANSWER_PHONE_CALLS" />
+    <uses-permission android:name="android.permission.SEND_SMS" />
+    <uses-permission android:name="com.android.alarm.permission.SET_ALARM" />
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+    <!-- «dove sono?», «dove ho parcheggiato?», «che tempo fa qui?» -->
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+    <!-- «quando arrivo a casa…»: Android avvisa entrando o uscendo dal cerchio di casa anche ad app chiusa -->
+    <uses-permission android:name="android.permission.ACCESS_BACKGROUND_LOCATION" />
+    <!-- la Plancia: il tempo sullo schermo di oggi, il guardiano dei video brevi e la regola del mattino. È l'«accesso ai
+         dati di utilizzo», che l'utente accende a mano nelle impostazioni: dice quale app è davanti, mai cosa c'è dentro -->
+    <uses-permission android:name="android.permission.PACKAGE_USAGE_STATS" tools:ignore="ProtectedPermissions" />
+
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:scheme="https" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.DIAL" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.SET_ALARM" />
+        </intent>
+        <!-- le app di musica che sanno far partire un brano cercato («metti Ultimo»): Spotify, YouTube Music… -->
+        <intent>
+            <action android:name="android.media.action.MEDIA_PLAY_FROM_SEARCH" />
+        </intent>
+        <!-- il riconoscimento vocale del telefono (per ascoltare come Gemini) -->
+        <intent>
+            <action android:name="android.speech.RecognitionService" />
+        </intent>
+    </queries>
+
+    <application
+        android:name=".MorganaApp"
+        android:allowBackup="false"
+        android:icon="@mipmap/ic_launcher"
+        android:roundIcon="@mipmap/ic_launcher"
+        android:label="Morgana"
+        android:supportsRtl="false"
+        android:theme="@style/Morgana"
+        android:usesCleartextTraffic="false">
+
+        <activity
+            android:name=".Principale"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|uiMode"
+            android:exported="true"
+            android:launchMode="singleTask"
+            android:showWhenLocked="true"
+            android:turnScreenOn="true"
+            android:windowSoftInputMode="adjustResize">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <!-- «Condividi» da qualsiasi app (un link, un testo, una foto): Morgana riassume, traduce, spiega, risponde -->
+            <intent-filter android:label="Chiedi a Morgana">
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+                <data android:mimeType="image/*" />
+            </intent-filter>
+            <!-- il QR del pannello 📲 Telefono sul PC: inquadrato con la fotocamera, apre Morgana e si collega -->
+            <intent-filter android:autoVerify="true">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data
+                    android:host="${morganaHost}"
+                    android:path="/collega"
+                    android:scheme="https" />
+            </intent-filter>
+            <meta-data
+                android:name="android.app.shortcuts"
+                android:resource="@xml/scorciatoie" />
+        </activity>
+
+        <!-- la Plancia al posto della schermata Home: spenta finché l'utente non la sceglie (⚙️ della Plancia) -->
+        <activity-alias
+            android:name=".Casa"
+            android:enabled="false"
+            android:exported="true"
+            android:label="Morgana"
+            android:targetActivity=".Principale">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.HOME" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity-alias>
+
+        <!-- Morgana piccola: l'assistente del telefono al posto di Gemini (tasto Home o di accensione tenuto premuto,
+             gesto dall'angolo, pulsante delle cuffie). Una scheda in basso sopra l'app che stai usando: finestra
+             trasparente, fuori dalle app recenti, che sparisce appena non si vede più -->
+        <activity
+            android:name=".Piccola"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|uiMode"
+            android:excludeFromRecents="true"
+            android:exported="true"
+            android:launchMode="singleTask"
+            android:showWhenLocked="true"
+            android:taskAffinity="it.morgana.app.piccola"
+            android:theme="@style/Morgana.Piccola"
+            android:turnScreenOn="true"
+            android:windowSoftInputMode="adjustResize">
+            <intent-filter>
+                <action android:name="android.intent.action.ASSIST" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VOICE_COMMAND" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
+
+        <!-- l'assistente vero del telefono (come Gemini): tasto Home tenuto premuto, con il testo e la foto dello schermo -->
+        <service
+            android:name=".AssistenteMorgana"
+            android:exported="true"
+            android:label="Morgana"
+            android:permission="android.permission.BIND_VOICE_INTERACTION">
+            <meta-data
+                android:name="android.voice_interaction"
+                android:resource="@xml/assistente" />
+            <intent-filter>
+                <action android:name="android.service.voice.VoiceInteractionService" />
+            </intent-filter>
+        </service>
+        <service
+            android:name=".SessioniMorgana"
+            android:exported="true"
+            android:permission="android.permission.BIND_VOICE_INTERACTION" />
+        <!-- (un assistente deve offrire anche il riconoscimento vocale: lo passa a quello di Google) -->
+        <service
+            android:name=".RiconoscimentoMorgana"
+            android:exported="true"
+            android:label="Morgana">
+            <intent-filter>
+                <action android:name="android.speech.RecognitionService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.speech"
+                android:resource="@xml/riconoscimento" />
+        </service>
+
+        <!-- il tasto «Morgana» nelle impostazioni rapide -->
+        <service
+            android:name=".Tessera"
+            android:exported="true"
+            android:icon="@drawable/ic_parla"
+            android:label="Morgana"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
+
+        <service
+            android:name=".Servizio"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Collegamento continuo con l'assistente personale Morgana sul PC dell'utente" />
+        </service>
+
+        <!-- il guardiano della Plancia: acceso solo se l'utente vuole il guardiano dei video brevi o la regola del mattino -->
+        <service
+            android:name=".Guardiano"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Benessere digitale scelto dall'utente: avviso dopo troppi minuti di video brevi e regola del mattino" />
+        </service>
+
+        <!-- niente lettura delle notifiche delle altre app: è il permesso che fa bloccare l'installazione ad Android
+             quando l'app non arriva dal Play Store (chi scrive lo sa Morgana sul PC, dalle notifiche di Windows) -->
+
+        <receiver
+            android:name=".Arrivo"
+            android:exported="false" />
+
+        <!-- i pulsanti delle notifiche di Morgana -->
+        <receiver
+            android:name=".AzioneAvviso"
+            android:exported="false" />
+
+        <!-- la sveglia dei promemoria (e i pulsanti «Tra 10 minuti», «Rifiuta») -->
+        <receiver
+            android:name=".Sveglia"
+            android:exported="false" />
+
+        <!-- «Passa Morgana a un amico»: il file dell'app, prestato solo all'app scelta per mandarlo -->
+        <provider
+            android:name=".CondividiApk"
+            android:authorities="${applicationId}.condividi"
+            android:exported="false"
+            android:grantUriPermissions="true" />
+
+        <!-- com'è andato l'aggiornamento da sola -->
+        <receiver
+            android:name=".EsitoAggiornamento"
+            android:exported="false" />
+
+        <!-- il widget per la schermata Home -->
+        <receiver
+            android:name=".Widget"
+            android:exported="false"
+            android:label="Morgana">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_info" />
+        </receiver>
+
+        <receiver
+            android:name=".Avvio"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
+    </application>
+</manifest>

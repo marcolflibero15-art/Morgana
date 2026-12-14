@@ -1,0 +1,176 @@
+"""L'aspetto di Morgana e della sua finestra.
+
+- tema: uno dei 10 temi di colore (i colori veri stanno nella pagina, web/temi.js): cambiano la finestra e la luce
+  dell'ologramma, non i colori di Morgana;
+- forma: «ologramma» (il suo disegno che parla e si muove), «3d» (il modello .vrm dell'utente, se c'è) oppure «sfera»
+  (il nucleo di particelle);
+- il volto e il corpo sono FISSI: i disegni in web/volto (fronte.png, schiena.png e i punti del viso in punti.json) e il
+  modello 3D dell'utente (un file .vrm, di solito morgana.vrm; barra.vrm per la figurina sulla barra delle app).
+  Morgana non li può cambiare in nessun modo (non c'è uno strumento né una pagina per farlo): li cambia solo
+  l'utente, a mano, sostituendo quei file fuori da Morgana;
+- tasti_nascosti: i tasti in basso che l'utente non vuole vedere (si scelgono in ⚙️ Impostazioni).
+"""
+import json
+import logging
+import re
+import unicodedata
+from urllib.parse import quote
+
+from . import config, memoria
+
+log = logging.getLogger("morgana.aspetto")
+
+TEMI = {
+    "ametista": "Ametista (viola)", "oceano": "Oceano (blu)", "smeraldo": "Smeraldo (verde)",
+    "cremisi": "Cremisi (rosso)", "oro": "Oro (ambra)", "ghiaccio": "Ghiaccio (bianco e azzurro)",
+    "tramonto": "Tramonto (arancio e rosa)", "notte": "Notte (argento)", "neon": "Neon (rosa e ciano)",
+    "sakura": "Sakura (rosa)",
+}
+# i tasti in basso che si possono nascondere (Parla e ⚙️ Impostazioni restano sempre)
+TASTI = {
+    "btn-continuo": "👂 Ascolto continuo", "btn-voce": "🔊 Voce", "btn-mappa": "🌍 Globo", "btn-agenda": "📋 Agenda",
+    "btn-casa": "🏠 Casa",
+    "btn-trading": "📈 Trading", "btn-spese": "💶 Spese", "btn-focus": "🎯 Focus", "btn-diario": "📔 Diario",
+    "btn-giochi": "🎮 Giochi", "btn-sistema": "🖥️ PC", "btn-occhio": "👁️ Occhio", "btn-telefono": "📲 Telefono",
+    "btn-ologramma": "🛸 Ologramma",
+}  # (la voce e il tutorial stanno in cima alle Impostazioni)
+# chat: la colonna della conversazione a sinistra. Nascosta, resta la riga per scrivere e le risposte si leggono nei
+# sottotitoli sotto di lei
+PREDEFINITE = {"tema": "ametista", "forma": "ologramma", "tasti_nascosti": [], "chat": True}
+VOLTO = config.WEB / "volto"
+# la frase per chi chiede di cambiarle faccia, capelli, vestiti o corpo
+VOLTO_FISSO = ("Il mio volto e il mio corpo sono quelli dei disegni fatti apposta per me: non li posso cambiare io, "
+               "né da sola né se me lo chiedono. Li può cambiare solo lui, a mano, fuori da me.")
+
+
+def interfaccia() -> dict:
+    try:
+        salvate = json.loads(memoria.leggi("interfaccia") or "{}")
+    except ValueError:
+        salvate = {}
+    dati = {**PREDEFINITE, **{k: v for k, v in salvate.items() if k in PREDEFINITE}}
+    if dati["tema"] not in TEMI:
+        dati["tema"] = PREDEFINITE["tema"]
+    if dati["forma"] not in ("ologramma", "3d", "sfera"):
+        dati["forma"] = PREDEFINITE["forma"]
+    if not isinstance(dati["chat"], bool):
+        dati["chat"] = PREDEFINITE["chat"]
+    dati["tasti_nascosti"] = [t for t in dati["tasti_nascosti"] if t in TASTI]
+    return _vrm_nuovo(dati)
+
+
+def aggiorna(**cambi) -> dict:
+    dati = interfaccia()
+    for k, v in cambi.items():
+        if k in PREDEFINITE and v is not None:
+            dati[k] = v
+    memoria.imposta("interfaccia", json.dumps(dati, ensure_ascii=False))
+    return interfaccia()
+
+
+def _semplice(testo: str) -> str:
+    t = unicodedata.normalize("NFKD", testo or "").encode("ascii", "ignore").decode().lower()
+    return re.sub(r"[^a-z0-9]+", " ", t).strip()
+
+
+def trova_tema(testo: str) -> str | None:
+    """«metti il tema verde», «tema oceano», «rosso»: il nome del tema (o None)."""
+    t = _semplice(testo)
+    for nome, descrizione in TEMI.items():
+        if nome in t or any(p in t.split() for p in _semplice(descrizione).replace(nome, "").split() if len(p) > 3):
+            return nome
+    sinonimi = {"viola": "ametista", "blu": "oceano", "azzurro": "ghiaccio", "verde": "smeraldo", "rosso": "cremisi",
+                "giallo": "oro", "dorato": "oro", "bianco": "ghiaccio", "arancione": "tramonto", "grigio": "notte",
+                "argento": "notte", "nero": "notte", "rosa": "sakura", "fucsia": "neon", "cyberpunk": "neon"}
+    return next((v for k, v in sinonimi.items() if k in t.split()), None)
+
+
+# --- Il volto (fisso) --------------------------------------------------------------------------------------------------
+def avatar_attuale() -> dict | None:
+    """Il corpo dell'ologramma: i disegni in web/volto. L'indirizzo cambia quando l'utente cambia i file (così la
+    finestra non tiene in memoria quelli vecchi). None se mancano (allora si vede la sfera)."""
+    fronte, punti = VOLTO / "fronte.png", VOLTO / "punti.json"
+    if not fronte.is_file() or not punti.is_file():
+        return None
+    try:
+        dati = json.loads(punti.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        log.warning("web/volto/punti.json non si legge: l'ologramma resta spento")
+        return None
+    versione = lambda f: int(f.stat().st_mtime) if f.is_file() else 0  # noqa: E731
+    schiena = VOLTO / "schiena.png"
+    info = {"id": "volto", "nome": "Morgana", "punti": dati,
+            "fronte": f"/static/volto/fronte.png?v={versione(fronte)}",
+            "schiena": f"/static/volto/{'schiena' if schiena.is_file() else 'fronte'}.png?v={versione(schiena)}"}
+    vrm = modello_vrm()
+    if vrm:
+        info["vrm"] = {"url": f"/static/volto/{quote(vrm.name)}?v={versione(vrm)}", "nome": vrm.stem}
+    return info
+
+
+def modello_vrm():
+    """Il modello 3D fatto dall'utente con VRoid Studio: un file .vrm in web/volto («morgana.vrm», oppure il più
+    recente se ce ne sono altri). None se non c'è."""
+    try:
+        tutti = [f for f in VOLTO.glob("*.vrm") if f.is_file() and f.stat().st_size > 1000 and f.name != "barra.vrm"]
+    except OSError:
+        return None
+    if not tutti:
+        return None
+    scelto = VOLTO / "morgana.vrm"
+    return scelto if scelto in tutti else max(tutti, key=lambda f: f.stat().st_mtime)
+
+
+def modello_barra():
+    """Il modello della figurina sulla barra delle app, che si siede e cammina: «barra.vrm» (con lo scheletro), se no
+    quello della finestra."""
+    f = VOLTO / "barra.vrm"
+    return f if f.is_file() else modello_vrm()
+
+
+def modello_animato(f=None) -> bool:
+    """Il modello 3D ha lo scheletro VRM (si muove, fa i gesti)? Un normale file glTF, anche chiamato .vrm, si mostra
+    fermo con tutti i suoi dettagli (vedi web/avatar_vrm.js)."""
+    import struct
+
+    f = f or modello_vrm()
+    if not f:
+        return False
+    try:
+        with open(f, "rb") as h:
+            testa = h.read(20)
+            if testa[:4] != b"glTF":
+                return False
+            lungo = struct.unpack("<I", testa[12:16])[0]
+            dati = json.loads(h.read(lungo))
+    except (OSError, ValueError, struct.error):
+        return False
+    return bool(set(dati.get("extensionsUsed", [])) & {"VRMC_vrm", "VRM"})
+
+
+def _vrm_nuovo(dati: dict) -> dict:
+    """Quando l'utente mette (o cambia) il suo modello VRoid in web/volto, Morgana si mostra subito in 3D, una volta
+    sola: se poi l'utente sceglie un altro aspetto, resta la sua scelta finché il file non cambia di nuovo."""
+    vrm = modello_vrm()
+    if not vrm:
+        return dati
+    firma = f"{vrm.name}|{int(vrm.stat().st_mtime)}|{vrm.stat().st_size}"
+    if memoria.leggi("vrm_visto") == firma:
+        return dati
+    memoria.imposta("vrm_visto", firma)
+    dati = {**dati, "forma": "3d"}
+    memoria.imposta("interfaccia", json.dumps(dati, ensure_ascii=False))
+    log.info("Nuovo modello VRoid in web/volto (%s): Morgana si mostra in 3D", vrm.name)
+    return dati
+
+
+# I gesti che l'ologramma sa fare (a voce: «girati», «annuisci», «fai un giro»…)
+GESTI = {
+    "girati": "si gira e ti dà le spalle", "voltati": "si rigira verso di te", "giro": "fa un giro su sé stessa",
+    "annuisci": "fa sì con la testa", "no": "fa no con la testa", "inchino": "fa un inchino", "salta": "fa un salto",
+    "balla": "balla un po'", "inclina": "inclina la testa", "destra": "si gira un poco a destra",
+    "sinistra": "si gira un poco a sinistra", "occhiolino": "fa l'occhiolino", "saluta": "ti saluta",
+    "avvicinati": "si avvicina", "allontanati": "si allontana", "sparisci": "sparisce", "riappari": "ricompare",
+    "normale": "torna come prima", "esplodi": "si scompone in luce e si ricompone",
+    "sgranchisciti": "si sgranchisce: si stira, ruota il busto e il collo, sbadiglia", "spalle": "alza le spalle",
+}

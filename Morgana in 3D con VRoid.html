@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="it">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Morgana in 3D con VRoid Studio</title>
+  <style>
+    :root { --viola: #6d28d9; --rosa: #c026d3; --ciano: #0891b2; --tenue: #5b5671; }
+    * { box-sizing: border-box; }
+    body { margin: 0; font: 16px/1.55 system-ui, "Segoe UI", sans-serif; color: #1f1633; background: #faf7ff; }
+    main { max-width: 900px; margin: 0 auto; padding: 22px 18px 40px; }
+    h1 { margin: 0 0 4px; color: var(--viola); font-size: 26px; }
+    .sotto { color: var(--tenue); margin: 0 0 18px; }
+    .disegni { display: flex; gap: 12px; margin: 12px 0 6px; }
+    .disegni img { flex: 1; min-width: 0; max-height: 320px; object-fit: contain; background: #fff; border-radius: 14px; border: 1px solid #e9e1fb; }
+    .passo { display: grid; grid-template-columns: 44px 1fr; gap: 12px; padding: 14px 16px; margin: 12px 0; border-radius: 16px;
+             background: #fff; border: 1px solid #e9e1fb; }
+    .num { width: 40px; height: 40px; border-radius: 50%; display: grid; place-items: center; font-weight: 700; color: #fff;
+           background: linear-gradient(135deg, var(--viola), var(--rosa)); }
+    .passo h2 { margin: 6px 0; font-size: 18px; }
+    .passo p, .passo li { margin: 4px 0; }
+    .colori { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 8px; margin: 8px 0; padding: 0; list-style: none; }
+    .colori li { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 10px; background: #f6f3fc; }
+    .colori i { width: 26px; height: 26px; border-radius: 8px; border: 1px solid #0002; flex: none; }
+    code, .percorso { font-family: Consolas, monospace; background: #f1edfa; padding: 1px 6px; border-radius: 6px; }
+    .percorso { display: block; padding: 8px 10px; margin: 6px 0; user-select: all; word-break: break-all; }
+    .nota { color: var(--tenue); font-size: 14.5px; }
+    .bene { margin: 6px 0; padding: 8px 12px; border-radius: 10px; background: #ecfdf5; border: 1px solid #a7f3d0; }
+  </style>
+</head>
+<body>
+<main>
+  <h1>🧊 Morgana in 3D con VRoid Studio</h1>
+  <p class="sotto">Un corpo 3D vero, con braccia e mani: si stiracchia con le braccia in alto, saluta con la mano, balla, e
+    capelli e vestiti si muovono da soli. Lo crei tu, con un programma gratuito, guardando i disegni.</p>
+
+  <div class="disegni">
+    <img src="web/volto/originali/testa.jpg" alt="Il disegno della testa">
+    <img src="web/volto/originali/corpo.jpg" alt="Il disegno del corpo">
+  </div>
+
+  <div class="passo"><div class="num">1</div><div>
+    <h2>Installa VRoid Studio (gratis)</h2>
+    <p>Apri <b>Steam</b> → cerca <b>VRoid Studio</b> → <b>Installa</b> (è gratuito). Al primo avvio ti chiede di accettare le sue
+      condizioni d'uso: leggile e decidi tu. I modelli che crei sono tuoi.</p>
+    <p class="nota">I menu del programma sono in inglese: qui sotto trovi le parole da cercare.</p>
+  </div></div>
+
+  <div class="passo"><div class="num">2</div><div>
+    <h2>Crea un modello nuovo</h2>
+    <p>Nella prima schermata scegli <b>Create New</b> (crea nuovo) e il modello <b>femminile</b>. In alto ci sono le schede:
+      <b>Face</b> (viso), <b>Hairstyle</b> (capelli), <b>Body</b> (corpo), <b>Outfit</b> (vestiti), <b>Accessory</b>.
+      In ogni scheda puoi partire da un modello già pronto e poi cambiare forme e colori con i cursori.</p>
+  </div></div>
+
+  <div class="passo"><div class="num">3</div><div>
+    <h2>Copiala dai disegni</h2>
+    <ul>
+      <li><b>Capelli</b> (Hairstyle): lunghi fin sotto le spalle, un po' mossi, con la frangia dritta.</li>
+      <li><b>Viso</b> (Face): occhi grandi e allungati, con la riga di eyeliner; ombretto e labbra azzurri.</li>
+      <li><b>Vestiti</b> (Outfit): maglia scura senza maniche a collo alto, le cinghie con le fibbie, la giacca chiara e
+        larga che scende sulle braccia. Se una cosa non c'è uguale, scegli la più simile.</li>
+      <li>La <b>«M»</b> sul braccio: si può dipingere sulla pelle del braccio con <b>Edit Texture</b> (facoltativo).</li>
+    </ul>
+    <p>I colori presi dai disegni (nella tavolozza dei colori si può scrivere il codice che comincia con #):</p>
+    <ul class="colori">
+      <li><i style="background:#C77BD0"></i>Capelli <code>#C77BD0</code></li>
+      <li><i style="background:#F3D9BE"></i>Pelle <code>#F3D9BE</code></li>
+      <li><i style="background:#C68BE8"></i>Occhi <code>#C68BE8</code></li>
+      <li><i style="background:#8EE3D0"></i>Ombretto <code>#8EE3D0</code></li>
+      <li><i style="background:#96D6E2"></i>Labbra <code>#96D6E2</code></li>
+      <li><i style="background:#60289A"></i>Eyeliner <code>#60289A</code></li>
+      <li><i style="background:#8A7BE0"></i>Maglia <code>#8A7BE0</code></li>
+      <li><i style="background:#EDEBE6"></i>Giacca <code>#EDEBE6</code></li>
+    </ul>
+  </div></div>
+
+  <div class="passo"><div class="num">4</div><div>
+    <h2>Salvala per Morgana</h2>
+    <p>In alto a destra c'è il tasto per esportare: <b>Export</b> → <b>Export as VRM</b>. Scegli <b>VRM 1.0</b> (va bene anche
+      0.0). Come titolo scrivi <b>Morgana</b>, come autore <b>il tuo nome</b>; per i permessi scegli che la può usare
+      <b>solo l'autore</b> (Only Author). Poi <b>Export</b>.</p>
+    <p>Quando chiede dove salvarla, incolla in alto (nella barra della cartella) questo indirizzo e premi Invio:</p>
+    <span class="percorso">C:\Users\pc\OneDrive\Desktop\Morgana RT\web\volto</span>
+    <p>e come nome del file scrivi <b>morgana</b> (diventa <code>morgana.vrm</code>). Salva.</p>
+  </div></div>
+
+  <div class="passo"><div class="num">5</div><div>
+    <h2>Fatto</h2>
+    <div class="bene">Morgana trova il file da sola e, dopo qualche secondo, si mostra in 3D. Se era chiusa, la vedrai in 3D
+      alla prossima apertura.</div>
+    <ul>
+      <li>«Morgana, sgranchisciti» · «salutami» · «girati» · «balla» · «fai un inchino» · «alza le spalle»…</li>
+      <li>Per tornare al disegno: «Morgana, mostrati come ologramma». Per rivederla in 3D: «mostrati in 3D», oppure
+        ⚙️ Impostazioni → <b>🧊 3D</b>.</li>
+      <li>Per cambiarla: modificala in VRoid ed esporta di nuovo con lo stesso nome (sostituisci il file).</li>
+      <li>Il progetto di VRoid (il file <code>.vroid</code>) tienilo: serve per fare modifiche in futuro.</li>
+    </ul>
+    <p class="nota">🔒 Come i disegni, anche il modello 3D lo puoi cambiare solo tu, fuori da Morgana: lei non lo può modificare.</p>
+  </div></div>
+</main>
+</body>
+</html>

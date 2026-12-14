@@ -1,0 +1,657 @@
+<!doctype html>
+<html lang="it">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+  <meta name="theme-color" content="#121016">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Morgana">
+  <title>Morgana</title>
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="icon" href="/static/icona.png">
+  <link rel="apple-touch-icon" href="/static/icona.png">
+  <script type="importmap">
+    { "imports": { "three": "/static/lib/three/build/three.module.js",
+                   "three/addons/": "/static/lib/three/addons/" } }
+  </script>
+  <style>
+    /* I colori arrivano dal tema scelto sul PC (temi.js li cambia): questi sono quelli di Ametista */
+    :root { --rgb-primario: 124, 58, 237; --rgb-secondario: 168, 85, 247; --rgb-chiaro: 216, 180, 254; --rgb-rosa: 232, 121, 249;
+            --rgb-accento: 103, 232, 249; --rgb-vetro: 46, 16, 101; --rgb-scuro: 10, 2, 25; --rgb-scuro2: 20, 4, 44;
+            --rgb-magenta: 192, 38, 211; --fondo-1: #0b0214; --fondo-2: #1a0633; --fondo-3: #3b0d6b; --viola: #7c3aed;
+            --lilla: #a855f7; --lilla-chiaro: #d8b4fe; --rosa: #e879f9; --rosa-chiaro: #f0abfc; --accento: #67e8f9;
+            --magenta: #c026d3; --testo: #f3e8ff; --testo-tenue: #c4b5fd;
+            --bordo: rgba(var(--rgb-chiaro), .2); --tenue: var(--testo-tenue);
+            --hud: Roboto, "Segoe UI", system-ui, sans-serif;
+            /* lo spazio delle barre del telefono: l'app Android lo passa da sé, nel browser lo dice il browser */
+            --alto: env(safe-area-inset-top, 0px); --basso: env(safe-area-inset-bottom, 0px);
+            /* lo stile da app di chat: fondo scuro quasi neutro, superfici appena più chiare, una sfumatura del tema */
+            --sfondo: color-mix(in srgb, var(--fondo-1) 40%, #111015);
+            --carta: color-mix(in srgb, var(--fondo-2) 30%, #1d1c22);
+            --carta-2: color-mix(in srgb, var(--fondo-3) 22%, #2a2832);
+            --linea: rgba(var(--rgb-chiaro), .13);
+            --scritta: #ecebf2; --scritta-tenue: color-mix(in srgb, var(--testo-tenue) 55%, #9c9aa6);
+            --sfumato: linear-gradient(74deg, var(--accento) 0%, var(--lilla) 45%, var(--rosa) 85%); }
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+    html, body { margin: 0; height: 100%; }
+    body { display: flex; flex-direction: column; overflow: hidden; background: var(--sfondo); color: var(--scritta);
+           font: 16px/1.5 Roboto, "Segoe UI", system-ui, -apple-system, sans-serif; }
+    body::before { content: ""; position: fixed; inset: 0 0 auto; height: 38vh; z-index: -1; pointer-events: none;
+           background: radial-gradient(ellipse 80% 70% at 50% -10%, rgba(var(--rgb-primario), .16), transparent 70%); }
+    button, input, textarea { font-family: inherit; }
+    svg.i { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+    [hidden] { display: none !important; }
+
+    /* --- in alto: menu, nome, stato, agenda ------------------------------------------------------------------------ */
+    #testata { flex: none; display: flex; align-items: center; gap: 4px; padding: calc(var(--alto) + 6px) 8px 4px; }
+    .icona { flex: none; width: 44px; height: 44px; border-radius: 50%; border: none; background: transparent; color: var(--scritta);
+             display: grid; place-items: center; padding: 0; transition: background .15s, transform .15s; }
+    .icona:active { background: rgba(var(--rgb-chiaro), .14); transform: scale(.94); }
+    .titolo { min-width: 0; display: flex; flex-direction: column; line-height: 1.15; padding-left: 2px; }
+    h1 { margin: 0; font: 500 20px/1.2 Roboto, system-ui, sans-serif; letter-spacing: .01em; }
+    #stato { font-size: 12px; color: var(--scritta-tenue); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; transition: color .3s; }
+    body[data-stato="ascolto"] #stato { color: var(--accento); }
+    body[data-stato="pensa"] #stato { color: var(--lilla-chiaro); }
+    body[data-stato="parla"] #stato { color: var(--rosa); }
+    /* lo stato del collegamento: una pillola discreta con il pallino colorato davanti */
+    #modo { margin-left: auto; display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 500;
+            padding: 5px 11px 5px 9px; border-radius: 999px; border: none; background: rgba(var(--rgb-chiaro), .08);
+            color: var(--scritta-tenue); white-space: nowrap; max-width: 36vw; overflow: hidden; text-overflow: ellipsis; }
+    #modo::before { content: ""; flex: none; width: 7px; height: 7px; border-radius: 50%; background: #8d8b98; }
+    #modo.collegata::before { background: #4ade80; box-shadow: 0 0 8px #4ade80; }
+    #modo.sola::before { background: var(--accento); box-shadow: 0 0 8px var(--accento); }
+    #modo.dorme, #modo.accende { color: #fde68a; cursor: pointer; }
+    #modo.dorme::before, #modo.accende::before { background: #facc15; box-shadow: 0 0 8px #facc15; }
+    #modo.accende { animation: respira 1.2s ease-in-out infinite; }
+    @keyframes respira { 50% { box-shadow: 0 0 12px rgba(250, 204, 21, .45); } }
+    /* la sfera: il «volto» di Morgana, piccolo, come quello di Siri: colori che girano dentro un cerchio di vetro */
+    @property --giro { syntax: "<angle>"; inherits: false; initial-value: 0deg; }
+    .sfera, .orb { flex: none; width: 30px; height: 30px; border-radius: 50%;
+      background: radial-gradient(circle at 50% 45%, rgba(255, 255, 255, .9), rgba(255, 255, 255, 0) 34%),
+                  conic-gradient(from var(--giro), var(--accento), var(--viola), var(--rosa), var(--lilla), var(--accento));
+      box-shadow: 0 0 14px rgba(var(--rgb-magenta), .4), inset 0 0 0 1px rgba(255, 255, 255, .18); }
+    #sfera { margin: 0 8px 0 4px; }
+    .sfera.pensa, body[data-stato="pensa"] .orb { animation: giro-bordo 1.4s linear infinite, pulsa 1.2s ease-in-out infinite; }
+    body[data-stato="ascolto"] :is(.sfera, .orb) { animation: giro-bordo 2.4s linear infinite; box-shadow: 0 0 18px rgba(var(--rgb-accento), .8); }
+    body[data-stato="parla"] :is(.sfera, .orb) { animation: giro-bordo 1.8s linear infinite, parla .4s ease-in-out infinite alternate; }
+    @keyframes giro-bordo { to { --giro: 360deg; } }
+    @keyframes pulsa { 50% { box-shadow: 0 0 16px rgba(var(--rgb-rosa), .8); transform: scale(1.06); } }
+    @keyframes parla { to { transform: scale(1.12); box-shadow: 0 0 22px rgba(var(--rgb-rosa), .9); } }
+
+    /* la luce sul bordo dello schermo (come Siri): gira mentre ti ascolta, mentre pensa a quello che hai detto e mentre parla */
+    #bagliore { position: fixed; inset: 0; z-index: 45; pointer-events: none; overflow: hidden; opacity: 0; transition: opacity .45s;
+      --b: linear-gradient(to right, #000 3px, rgba(0, 0, 0, .55) 9px, transparent 30px, transparent calc(100% - 30px), rgba(0, 0, 0, .55) calc(100% - 9px), #000 calc(100% - 3px)),
+           linear-gradient(to bottom, #000 3px, rgba(0, 0, 0, .55) 9px, transparent 30px, transparent calc(100% - 30px), rgba(0, 0, 0, .55) calc(100% - 9px), #000 calc(100% - 3px));
+      -webkit-mask: var(--b); mask: var(--b); }
+    #bagliore::before { content: ""; position: absolute; left: 50%; top: 50%; width: 160vmax; height: 160vmax; margin: -80vmax 0 0 -80vmax;
+      background: conic-gradient(var(--accento), var(--viola), var(--rosa), #fb923c, var(--lilla), var(--accento));
+      animation: gira 3.2s linear infinite paused; }
+    @keyframes gira { to { transform: rotate(1turn); } }
+    body[data-stato="ascolto"] #bagliore, body[data-stato="parla"] #bagliore, body.a-voce[data-stato="pensa"] #bagliore { opacity: 1; }
+    body.a-voce[data-stato="pensa"] #bagliore { opacity: .6; }
+    body:is([data-stato="ascolto"], [data-stato="parla"], .a-voce[data-stato="pensa"]) #bagliore::before { animation-play-state: running; }
+    body[data-stato="pensa"] #bagliore::before { animation-duration: 1.6s; }
+    /* nella modalità voce e nelle chiamate c'è già la loro luce */
+    body:has(#dalvivo:not([hidden])) #bagliore, body:has(.schermo:not([hidden])) #bagliore { display: none; }
+
+    /* --- gli avvisi: piccole schede, una alla volta (prima la più urgente) ------------------------------------------- */
+    #avvisi-app { flex: none; padding: 0 12px; }
+    .striscia { display: flex; align-items: center; gap: 8px; margin: 4px 0; padding: 8px 8px 8px 14px; border-radius: 16px;
+                font-size: 13.5px; line-height: 1.35; color: var(--scritta); background: var(--carta); border: 1px solid var(--linea);
+                animation: entra .35s both; }
+    .striscia.urgente { border-color: rgba(250, 204, 21, .45); }
+    .striscia > span { flex: 1; min-width: 0; }
+    .striscia .chiudi { flex: none; width: 28px; height: 28px; border-radius: 50%; border: none; background: rgba(255, 255, 255, .07);
+                        color: var(--scritta-tenue); font-size: 13px; }
+    #avvisi-app .striscia:not([hidden]):not(.chiusa) ~ .striscia:not([hidden]) { display: none; }  /* una alla volta */
+    #avvisi-app .striscia.chiusa { display: none !important; }
+    .tasto.piccolo { flex: none; width: auto; height: auto; padding: 7px 14px; border-radius: 999px; border: none; font-size: 13px;
+                     font-weight: 500; color: var(--sfondo); background: var(--scritta); display: inline-block; }
+
+    /* --- la chat ------------------------------------------------------------------------------------------------------ */
+    #pannello { flex: 1; min-height: 0; display: flex; flex-direction: column; position: relative; }
+    #testa-piccola { display: none; }
+    #chat { flex: 1; min-height: 0; overflow-y: auto; padding: 4px 16px 16px; overscroll-behavior: contain; }
+    /* il benvenuto, come le app di chat: il saluto con la sfumatura e qualche idea da toccare */
+    #benvenuto { padding: max(6vh, 20px) 4px 8px; animation: entra .5s both; }
+    .saluto { margin: 0; font: 500 34px/1.2 Roboto, system-ui, sans-serif; letter-spacing: -.01em; }
+    .saluto span { background: var(--sfumato); -webkit-background-clip: text; background-clip: text; color: transparent; }
+    .domanda { margin: 4px 0 0; font: 400 28px/1.25 Roboto, system-ui, sans-serif; color: color-mix(in srgb, var(--scritta) 38%, var(--sfondo)); }
+    #nota-avvio { margin: 14px 0 0; font-size: 14px; color: var(--scritta-tenue); }
+    #nota-avvio:empty { display: none; }
+    body.ha-messaggi #benvenuto { display: none; }
+    /* le idee: schede in griglia, come quelle di Gemini (icona colorata in alto, la frase sotto) */
+    #rapidi { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 18px; }
+    #rapidi .idea { display: flex; flex-direction: column; align-items: flex-start; justify-content: space-between; gap: 16px;
+             min-height: 100px; padding: 14px 14px 13px; border-radius: 22px; border: 1px solid var(--linea); background: var(--carta);
+             color: var(--scritta); font-size: 14.5px; font-weight: 500; line-height: 1.3; text-align: left;
+             transition: background .15s, transform .15s; animation: entra .45s both; }
+    #rapidi .idea:nth-child(3) { animation-delay: .04s; } #rapidi .idea:nth-child(4) { animation-delay: .08s; }
+    #rapidi .idea:nth-child(5) { animation-delay: .12s; }
+    #rapidi .idea:active, #rapidi .tasto-app:active { background: var(--carta-2); transform: scale(.97); }
+    #rapidi .tasto-app { grid-column: 1 / -1; padding: 13px 16px; border-radius: 18px; text-align: center; text-decoration: none;
+             color: var(--scritta); background: var(--carta); border: 1px solid rgba(var(--rgb-accento), .45); }
+    /* le icone dentro le schede: tinte tenui, come Material You */
+    .ic { flex: none; width: 36px; height: 36px; border-radius: 12px; display: grid; place-items: center; font-style: normal; }
+    .ic svg.i { width: 20px; height: 20px; }
+    .ic.c1 { color: #fcd34d; background: rgba(252, 211, 77, .15); }
+    .ic.c2 { color: #7dd3fc; background: rgba(125, 211, 252, .15); }
+    .ic.c3 { color: var(--lilla-chiaro); background: rgba(var(--rgb-chiaro), .16); }
+    .ic.c4 { color: #6ee7b7; background: rgba(110, 231, 183, .14); }
+    /* le scorciatoie: tonde, in fila, come i suggerimenti di Siri (si scorrono di lato) */
+    #scorciatoie { display: flex; gap: 4px; margin: 22px -16px 0; padding: 2px 12px 6px; overflow-x: auto; scrollbar-width: none;
+      -webkit-mask: linear-gradient(to right, transparent, #000 14px, #000 calc(100% - 22px), transparent);
+              mask: linear-gradient(to right, transparent, #000 14px, #000 calc(100% - 22px), transparent); }
+    #scorciatoie::-webkit-scrollbar { display: none; }
+    #scorciatoie button { flex: none; width: 70px; display: grid; justify-items: center; gap: 7px; padding: 0; border: none; background: none;
+      color: var(--scritta-tenue); font-size: 12px; line-height: 1.2; }
+    #scorciatoie i { width: 54px; height: 54px; border-radius: 50%; display: grid; place-items: center; color: var(--scritta);
+      background: var(--carta); border: 1px solid var(--linea); transition: transform .15s, background .15s; }
+    #scorciatoie button:active i { transform: scale(.9); background: var(--carta-2); }
+    .suggerimento { display: none; }
+    /* i messaggi: i tuoi in una bolla a destra, i suoi liberi su tutta la riga con la sfera accanto */
+    #messaggi { display: flex; flex-direction: column; gap: 18px; padding-top: 10px; }
+    .msg { white-space: pre-wrap; word-wrap: break-word; animation: entra .3s cubic-bezier(.2,.8,.2,1) both; }
+    @keyframes entra { from { opacity: 0; transform: translateY(8px); } }
+    .msg.tu { align-self: flex-end; max-width: 84%; padding: 10px 16px; border-radius: 22px 22px 6px 22px; background: var(--carta-2); }
+    .msg.lei { align-self: stretch; position: relative; padding: 3px 2px 0 42px; font-size: 16px; line-height: 1.6; min-height: 30px; }
+    .msg.lei::before { content: ""; position: absolute; left: 0; top: 1px; width: 26px; height: 26px; border-radius: 50%;
+             background: radial-gradient(circle at 50% 45%, rgba(255, 255, 255, .9), rgba(255, 255, 255, 0) 34%),
+                         conic-gradient(from var(--giro), var(--accento), var(--viola), var(--rosa), var(--lilla), var(--accento));
+             box-shadow: 0 0 10px rgba(var(--rgb-magenta), .35), inset 0 0 0 1px rgba(255, 255, 255, .18); }
+    /* le risposte precedenti: la sfera si fa più tenue, resta viva solo l'ultima */
+    .msg.lei:not(:last-child)::before { opacity: .55; box-shadow: none; }
+    .msg.lei:has(.scrive)::before { animation: giro-bordo 1.2s linear infinite, pulsa 1.2s ease-in-out infinite; }
+    /* «sto pensando…»: la scritta luccica, come in Gemini */
+    .msg .fase:not(:empty) { background: linear-gradient(90deg, var(--scritta-tenue) 30%, #fff 50%, var(--scritta-tenue) 70%) 0 0 / 250% 100%;
+             -webkit-background-clip: text; background-clip: text; color: transparent; animation: luccica 1.8s linear infinite; }
+    @keyframes luccica { from { background-position: 100% 0; } to { background-position: -150% 0; } }
+    .msg.avviso { align-self: stretch; padding: 10px 14px; border-radius: 16px; font-size: 14px; color: var(--scritta-tenue);
+                  background: var(--carta); border: 1px solid var(--linea); }
+    .msg img { display: block; max-width: 100%; border-radius: 14px; margin-top: 8px; }
+    .msg > button { margin: 8px 6px 0 0; padding: 6px 12px; border-radius: 999px; border: 1px solid var(--linea); background: transparent;
+                    color: var(--scritta-tenue); font-size: 13px; }
+    .msg .scrive { display: inline-flex; gap: 5px; margin: 8px 8px 0 0; vertical-align: middle; }
+    .msg .scrive i { width: 7px; height: 7px; border-radius: 50%; background: var(--lilla-chiaro); animation: salta 1s infinite; }
+    .msg .scrive i:nth-child(2) { animation-delay: .15s; } .msg .scrive i:nth-child(3) { animation-delay: .3s; }
+    @keyframes salta { 0%, 80%, 100% { transform: translateY(0); opacity: .4; } 40% { transform: translateY(-4px); opacity: 1; } }
+    .msg .fase { font-size: 14px; color: var(--scritta-tenue); }
+    .msg .suggeriti { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; white-space: normal; }
+    .msg .suggeriti button { margin: 0; font-size: 14px; padding: 8px 14px; border-radius: 14px; color: var(--scritta);
+             border: 1px solid var(--linea); background: var(--carta); }
+    .msg details.scheda { margin-top: 10px; padding: 10px 12px; border-radius: 14px; background: var(--carta); border: 1px solid var(--linea); font-size: 15px; }
+    .msg details.scheda summary { font-weight: 500; margin-bottom: 4px; }
+    .msg a.fonte { display: block; margin-top: 6px; font-size: 13px; color: var(--scritta-tenue); white-space: normal; }
+    .msg a.azione { display: block; margin-top: 10px; padding: 13px 16px; border-radius: 16px; text-align: center; font-weight: 500;
+                    color: var(--sfondo); background: var(--scritta); text-decoration: none; }
+
+    /* --- la casella per scrivere: testo sopra, tasti sotto ---------------------------------------------------------- */
+    #modulo { flex: none; margin: 4px 10px calc(10px + var(--basso)); }
+    .casella { border-radius: 28px; padding: 4px 6px 6px; border: 1px solid var(--linea); background: var(--carta);
+               box-shadow: 0 8px 28px rgba(0, 0, 0, .35); transition: border-color .2s, box-shadow .2s; }
+    /* mentre scrivi: il bordo prende la sfumatura del tema */
+    .casella:focus-within { border-color: transparent;
+               background: linear-gradient(var(--carta), var(--carta)) padding-box, var(--sfumato) border-box;
+               box-shadow: 0 8px 28px rgba(0, 0, 0, .35), 0 0 22px rgba(var(--rgb-secondario), .18); }
+    #testo { display: block; width: 100%; resize: none; max-height: 140px; min-height: 44px; padding: 12px 12px 6px; border: none;
+             outline: none; background: transparent; color: var(--scritta); font-size: 16px; line-height: 1.4; }
+    #testo::placeholder { color: var(--scritta-tenue); }
+    .riga-tasti { display: flex; align-items: center; gap: 2px; }
+    .riga-tasti .spazio { flex: 1; }
+    .riga-tasti label.icona input { display: none; }
+    #modulo .invia { background: var(--scritta); color: var(--sfondo); }
+    #modulo:not(.scritto) .invia { display: none; }
+    #modulo.scritto #tastoVocale, #modulo.scritto #dal-vivo { display: none; }
+    #tastoVocale.registra, body[data-stato="ascolto"] #tastoVocale { color: var(--sfondo); background: var(--accento); animation: ascolta 1.2s ease-in-out infinite; }
+    @keyframes ascolta { 50% { box-shadow: 0 0 0 7px rgba(var(--rgb-accento), .18); } }
+    #dal-vivo { flex: none; display: inline-flex; align-items: center; gap: 6px; height: 40px; padding: 0 15px 0 11px; margin-left: 4px;
+                border-radius: 999px; border: none; color: #fff; font-size: 14px; font-weight: 500;
+                background: linear-gradient(120deg, rgba(var(--rgb-accento), .3), rgba(var(--rgb-primario), .45) 55%, rgba(var(--rgb-rosa), .35));
+                box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .12); }
+    #dal-vivo:active { transform: scale(.95); }
+    #dal-vivo svg.i { width: 20px; height: 20px; }
+
+    /* --- la Morgana «piccola» (tieni premuto il tasto Home): una scheda in basso, sopra l'app che stai usando ------------ */
+    #fuori { display: none; }
+    body[data-modo="piccola"], html:has(body[data-modo="piccola"]) { background: transparent; }
+    body[data-modo="piccola"]::before, body[data-modo="piccola"] #testata, body[data-modo="piccola"] #avvisi-app,
+    body[data-modo="piccola"] #benvenuto, body[data-modo="piccola"] #dal-vivo { display: none; }
+    body[data-modo="piccola"] #fuori { display: block; position: fixed; inset: 0; z-index: 1;
+      background: linear-gradient(to bottom, transparent 30%, rgba(0, 0, 0, .45)); animation: appare .3s both; }
+    @keyframes appare { from { opacity: 0; } }
+    body[data-modo="piccola"] #pannello { position: fixed; z-index: 2; left: 8px; right: 8px; bottom: calc(8px + var(--basso));
+      flex: none; max-height: 66vh; isolation: isolate; border-radius: 30px; padding: 6px 0 0;
+      box-shadow: 0 10px 40px rgba(0, 0, 0, .55), 0 0 30px rgba(var(--rgb-primario), .25); animation: sale .35s cubic-bezier(.2,.8,.2,1) both; }
+    /* il bordo di luce che gira mentre ascolta o pensa */
+    body[data-modo="piccola"] #pannello::before { content: ""; position: absolute; inset: 0; z-index: -2; border-radius: inherit;
+      background: conic-gradient(from var(--giro), var(--accento), var(--lilla), var(--rosa), var(--accento)); opacity: .35;
+      animation: giro-bordo 3s linear infinite; transition: opacity .4s; }
+    body[data-modo="piccola"] #pannello::after { content: ""; position: absolute; inset: 1.5px; z-index: -1; border-radius: 28.5px;
+      background: radial-gradient(120% 60% at 50% 0%, rgba(var(--rgb-primario), .16), transparent 70%), var(--sfondo); }
+    /* cosa sta facendo, accanto alla sfera: azzurro mentre ascolta, la scritta che luccica mentre pensa */
+    body[data-modo="piccola"][data-stato="ascolto"] #piccola-stato { color: var(--accento); }
+    body[data-modo="piccola"][data-stato="parla"] #piccola-stato { color: var(--rosa-chiaro); }
+    body[data-modo="piccola"][data-stato="pensa"] #piccola-stato {
+      background: linear-gradient(90deg, var(--scritta-tenue) 30%, #fff 50%, var(--scritta-tenue) 70%) 0 0 / 250% 100%;
+      -webkit-background-clip: text; background-clip: text; color: transparent; animation: luccica 1.8s linear infinite; }
+    body[data-modo="piccola"][data-stato="ascolto"] #pannello::before, body[data-modo="piccola"][data-stato="pensa"] #pannello::before { opacity: 1; }
+    body[data-modo="piccola"] #testa-piccola { display: flex; align-items: center; gap: 10px; padding: 6px 8px 0 16px; }
+    #piccola-stato { flex: 1; min-width: 0; font-size: 14px; color: var(--scritta-tenue); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    body[data-modo="piccola"] #chat { flex: 0 1 auto; max-height: 48vh; padding: 0 16px 4px; }
+    body[data-modo="piccola"] #messaggi { padding-top: 8px; gap: 12px; }
+    body[data-modo="piccola"] .msg.vecchio { display: none; }
+    body[data-modo="piccola"] .msg.tu { font-size: 15px; }
+    body[data-modo="piccola"] #modulo { margin: 4px 8px 8px; }
+    body[data-modo="piccola"] .casella { background: var(--carta); }
+    @keyframes sale { from { transform: translateY(40px); opacity: 0; } }
+    /* sopraelevata, come quella di Gemini: staccata dai bordi e dal fondo */
+    body[data-modo="piccola"] #pannello { left: 12px; right: 12px; bottom: calc(18px + var(--basso)); }
+    body[data-modo="piccola"] .msg.tu img { max-height: 110px; width: auto; }
+    /* lo schermo che avevi davanti (tasto Home tenuto premuto): miniatura e cosa farci */
+    #schermo-chip { display: flex; gap: 10px; align-items: center; padding: 8px 14px 2px; }
+    #schermo-miniatura { flex: none; width: 46px; height: 82px; object-fit: cover; object-position: top; border-radius: 10px;
+                         border: 1px solid var(--linea); }
+    .schermo-azioni { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; padding-bottom: 2px; }
+    .schermo-azioni::-webkit-scrollbar { display: none; }
+    .schermo-azioni button { flex: none; padding: 8px 12px; border-radius: 999px; border: 1px solid var(--linea); background: var(--carta-2);
+                             color: var(--scritta); font-size: 13.5px; white-space: nowrap; }
+    .schermo-azioni button.attiva { border-color: var(--accento); color: var(--accento); }
+    #seleziona { position: fixed; inset: 0; z-index: 35; display: flex; flex-direction: column; background: rgba(0, 0, 0, .95);
+                 padding: calc(var(--alto) + 10px) 10px calc(var(--basso) + 12px); gap: 10px; }
+    #seleziona .sel-testa { text-align: center; color: var(--scritta); font-size: 14px; }
+    .sel-area { position: relative; flex: 1; min-height: 0; overflow: hidden; touch-action: none; }
+    #sel-img { position: absolute; inset: 0; margin: auto; max-width: 100%; max-height: 100%; border-radius: 12px;
+               user-select: none; -webkit-user-drag: none; }
+    #sel-riquadro { position: absolute; border: 2px solid var(--accento); border-radius: 10px; box-shadow: 0 0 0 9999px rgba(0, 0, 0, .45);
+                    pointer-events: none; display: none; }
+    .sel-tasti { display: flex; gap: 8px; justify-content: center; flex-wrap: wrap; }
+    .sel-tasti button { padding: 11px 16px; border-radius: 999px; border: none; font-size: 14.5px; background: var(--carta-2); color: var(--scritta); }
+    .sel-tasti button[data-sel="annulla"] { background: transparent; border: 1px solid var(--linea); }
+
+    /* --- La modalità voce (come Gemini Live): schermo scuro, parole grandi, la luce in basso che respira con la voce ---- */
+    #dalvivo { position: fixed; inset: 0; z-index: 30; display: flex; flex-direction: column; overflow: hidden;
+               padding: calc(var(--alto) + 12px) 26px 0; background: #05040a; color: #fff; animation: appare .35s both; }
+    .vivo-testa { display: flex; align-items: center; justify-content: space-between; position: relative; z-index: 2; }
+    .vivo-pillola { display: inline-flex; align-items: center; gap: 8px; padding: 7px 14px; border-radius: 999px; font-size: 14px;
+                    background: rgba(255, 255, 255, .09); letter-spacing: .02em; }
+    .vivo-pillola i { width: 8px; height: 8px; border-radius: 50%; background: var(--accento); box-shadow: 0 0 10px var(--accento); }
+    body[data-stato="ascolto"] .vivo-pillola i { animation: pulsa 1.1s ease-in-out infinite; }
+    @keyframes pulsa { 50% { transform: scale(1.6); opacity: .6; } }
+    .vivo-piccolo { border: none; border-radius: 999px; padding: 7px 12px; font-size: 13px; font-weight: 600; color: rgba(255, 255, 255, .8);
+                    background: rgba(255, 255, 255, .09); }
+    #dalvivo.senza-scritte .vivo-parole { visibility: hidden; }
+    #dalvivo.senza-scritte .vivo-piccolo { text-decoration: line-through; opacity: .6; }
+    .vivo-parole { position: relative; z-index: 2; flex: 1; min-height: 0; display: flex; flex-direction: column; justify-content: center;
+                   gap: 18px; padding-bottom: 26vh; }
+    #vivo-detto { font-size: 17px; line-height: 1.4; color: rgba(255, 255, 255, .55); min-height: 1.4em;
+                  display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+    #vivo-testo { font-size: 26px; line-height: 1.32; font-weight: 500; letter-spacing: -.01em; color: #fff; min-height: 1.3em;
+                  display: -webkit-box; -webkit-line-clamp: 7; -webkit-box-orient: vertical; overflow: hidden; }
+    #eroe-stato { position: absolute; left: 0; right: 0; bottom: calc(var(--basso) + 132px); z-index: 2; text-align: center;
+                  font-size: 14px; color: rgba(255, 255, 255, .7); }
+    /* la luce in basso (disegnata nel canvas): occupa il fondo dello schermo, dietro ai tasti */
+    #eroe-sfera { position: absolute; left: 0; right: 0; bottom: 0; width: 100%; height: 48vh; z-index: 1; display: block; }
+    .vivo-tasti { position: absolute; left: 0; right: 0; bottom: calc(var(--basso) + 34px); z-index: 3; display: flex; justify-content: center; gap: 34px; }
+    .tondo { width: 66px; height: 66px; border-radius: 50%; border: none; display: grid; place-items: center; color: #fff;
+             background: rgba(255, 255, 255, .14); backdrop-filter: blur(12px); }
+    .tondo.rosso { background: #e5383b; color: #fff; }
+    .tondo svg.i { width: 28px; height: 28px; }
+    #vivo-pausa .vivo-ico-mic, #dalvivo.in-pausa #vivo-pausa .vivo-ico-pausa { display: none; }
+    #dalvivo.in-pausa #vivo-pausa .vivo-ico-mic { display: block; }
+    #dalvivo.in-pausa #vivo-pausa { background: #fff; color: #05040a; }
+    .vivo-destra { display: inline-flex; gap: 8px; }
+    #vivo-video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; z-index: 0; }
+    #dalvivo.con-camera::after { content: ""; position: absolute; inset: 0; z-index: 1; pointer-events: none;
+      background: linear-gradient(to bottom, rgba(0,0,0,.45), transparent 30%, transparent 55%, rgba(0,0,0,.65)); }
+    #dalvivo.con-camera #vivo-camera { background: #fff; color: #05040a; }
+    #dalvivo.con-camera .vivo-parole { padding-bottom: 34vh; justify-content: flex-end; }
+    #dalvivo.con-camera #vivo-testo { font-size: 21px; text-shadow: 0 1px 8px rgba(0,0,0,.8); }
+    /* la schermata iniziale (hub): il prossimo impegno in un riquadro, e le idee giuste per l'ora del giorno */
+    #prossimo { display: flex; align-items: center; gap: 14px; margin: 22px 0 0; padding: 13px 16px 13px 14px; border-radius: 22px;
+                background: linear-gradient(135deg, rgba(var(--rgb-primario), .16), rgba(var(--rgb-accento), .05)), var(--carta);
+                border: 1px solid var(--linea); text-align: left; width: 100%; color: var(--scritta); font-size: 15px; line-height: 1.3;
+                animation: entra .45s both; }
+    #prossimo:empty, #prossimo[hidden] { display: none; }
+    #prossimo .ic { width: 42px; height: 42px; border-radius: 14px; }
+    #prossimo b { display: block; font-weight: 500; margin: 2px 0 1px; }
+    #prossimo small { display: block; color: var(--scritta-tenue); font-size: 12.5px; }
+    #prossimo small:first-child { font-size: 11px; font-weight: 500; letter-spacing: .07em; text-transform: uppercase; color: var(--accento); }
+    /* la Morgana piccola: il tasto per passare alla modalità voce a tutto schermo (come «Live» di Gemini) */
+    #piccola-voce { display: none; }
+    body[data-modo="piccola"] #piccola-voce { display: inline-flex; align-items: center; gap: 6px; height: 34px; padding: 0 12px;
+      border: none; border-radius: 999px; color: var(--scritta); background: rgba(var(--rgb-chiaro), .12); font-size: 13px; }
+    #piccola-voce svg.i { width: 18px; height: 18px; }
+
+    /* --- il menu che entra da sinistra --------------------------------------------------------------------------------- */
+    #cassetto { position: fixed; inset: 0; z-index: 25; }
+    .cassetto-sfondo { position: absolute; inset: 0; background: rgba(0, 0, 0, .5); animation: appare .25s both; }
+    .cassetto-corpo { position: absolute; top: 0; bottom: 0; left: 0; width: min(84vw, 340px); overflow-y: auto;
+      padding: calc(var(--alto) + 14px) 10px calc(var(--basso) + 16px); background: var(--carta); border-radius: 0 24px 24px 0;
+      animation: da-sinistra .3s cubic-bezier(.2,.8,.2,1) both; }
+    @keyframes da-sinistra { from { transform: translateX(-100%); } }
+    .cassetto-corpo h3 { display: flex; align-items: center; gap: 12px; margin: 4px 12px 16px; font: 500 22px/1.2 Roboto, system-ui, sans-serif; }
+    .cassetto-corpo h3::before { content: ""; width: 34px; height: 34px; border-radius: 50%; flex: none;
+      background: radial-gradient(circle at 50% 45%, rgba(255, 255, 255, .9), rgba(255, 255, 255, 0) 34%),
+                  conic-gradient(var(--accento), var(--viola), var(--rosa), var(--lilla), var(--accento));
+      box-shadow: 0 0 16px rgba(var(--rgb-magenta), .4); }
+    .cassetto-corpo h3 span { background: var(--sfumato); -webkit-background-clip: text; background-clip: text; color: transparent; }
+    .cassetto-corpo h4 { margin: 18px 14px 6px; font-size: 12px; font-weight: 500; letter-spacing: .06em; text-transform: uppercase; color: var(--scritta-tenue); }
+    .voce { display: flex; align-items: center; gap: 14px; width: 100%; padding: 7px 12px; border: none; border-radius: 16px;
+            background: transparent; color: var(--scritta); font-size: 15px; text-align: left; text-decoration: none; transition: background .15s; }
+    .voce:active { background: rgba(var(--rgb-chiaro), .1); }
+    /* l'icona di ogni voce in un riquadro tenue, come nelle Impostazioni del telefono */
+    .voce .e { flex: none; width: 34px; height: 34px; border-radius: 11px; display: grid; place-items: center; font-size: 17px;
+               background: rgba(var(--rgb-chiaro), .08); }
+
+    /* --- il foglio che sale dal basso (🏠 Casa, 🛡️ Permessi) ------------------------------------------------------------ */
+    #foglio { position: fixed; inset: 0; z-index: 20; }
+    .foglio-sfondo { position: absolute; inset: 0; background: rgba(0, 0, 0, .5); animation: appare .25s; }
+    .foglio-corpo { position: absolute; left: 0; right: 0; bottom: 0; max-height: 86vh; display: flex; flex-direction: column;
+      border-radius: 24px 24px 0 0; padding-bottom: var(--basso); background: var(--carta); box-shadow: 0 -10px 40px rgba(0, 0, 0, .5);
+      animation: sale .35s cubic-bezier(.2,.8,.2,1); }
+    /* la maniglia in alto, come i fogli di Android e iPhone */
+    .foglio-corpo::before { content: ""; align-self: center; flex: none; width: 36px; height: 4px; margin-top: 8px; border-radius: 4px;
+      background: rgba(var(--rgb-chiaro), .3); }
+    .foglio-corpo > header { display: flex; align-items: center; justify-content: space-between; padding: 14px 14px 8px; }
+    .foglio-corpo > header b { font-size: 17px; font-weight: 500; }
+    #foglio-contenuto { overflow-y: auto; padding: 4px 14px 16px; display: grid; gap: 12px; }
+    #foglio-contenuto h4 { margin: 6px 0 2px; font-size: 12px; font-weight: 500; letter-spacing: .06em; text-transform: uppercase; color: var(--scritta-tenue); }
+    #foglio-contenuto p { margin: 0; font-size: 14px; color: var(--scritta-tenue); }
+    .tasto { flex: none; width: 40px; height: 40px; border-radius: 50%; border: none; display: grid; place-items: center; font-size: 17px;
+             color: var(--scritta); background: rgba(var(--rgb-chiaro), .1); }
+    .disp { display: flex; align-items: center; gap: 10px; padding: 11px 12px; border-radius: 16px; border: 1px solid var(--linea); background: var(--sfondo); }
+    .disp.acceso { border-color: rgba(250, 204, 21, .6); box-shadow: 0 0 14px rgba(250, 204, 21, .15); }
+    .scene { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 8px; }
+    .scena { display: grid; gap: 3px; text-align: left; padding: 11px 12px; border-radius: 16px; color: var(--scritta); font-weight: 500;
+      border: 1px solid var(--linea); background: var(--carta-2); }
+    .scena small { font-weight: 400; font-size: 11.5px; color: var(--scritta-tenue); }
+    .scena:disabled { opacity: .7; }
+    .disp .ico { font-size: 22px; } .disp.acceso .ico { filter: drop-shadow(0 0 8px rgba(250, 204, 21, .9)); }
+    .disp .nome { flex: 1; min-width: 0; } .disp .nome small { display: block; color: var(--scritta-tenue); font-size: 12px; }
+    .disp button { flex: none; min-width: 44px; height: 40px; border-radius: 12px; border: 1px solid var(--linea);
+      background: var(--carta-2); color: var(--scritta); font-size: 15px; padding: 0 10px; }
+    .disp.acceso button.interr { background: rgba(250, 204, 21, .3); }
+    .persona { padding: 12px; border-radius: 16px; border: 1px solid var(--linea); background: var(--sfondo); display: grid; gap: 8px; }
+    .persona .riga { display: flex; align-items: center; gap: 8px; justify-content: space-between; }
+    .persona select { padding: 6px 8px; border-radius: 10px; border: 1px solid var(--linea); background: var(--carta); color: var(--scritta); }
+    .interruttori { display: grid; gap: 6px; }
+    .interruttori label { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 14.5px; }
+    .interruttori input { appearance: none; -webkit-appearance: none; width: 46px; height: 26px; border-radius: 999px; position: relative; flex: none;
+      background: rgba(255, 255, 255, .15); transition: background .2s; margin: 0; }
+    .interruttori input::after { content: ""; position: absolute; top: 3px; left: 3px; width: 20px; height: 20px; border-radius: 50%; background: #fff; transition: transform .2s; }
+    .interruttori input:checked { background: var(--viola); }
+    .interruttori input:checked::after { transform: translateX(20px); }
+    .persona .ripristina { justify-self: start; font-size: 12.5px; padding: 5px 11px; border-radius: 999px; border: 1px solid var(--linea); background: none; color: var(--scritta-tenue); }
+
+    /* --- schermate intere: il primo collegamento e le chiamate di Morgana ------------------------------------------------ */
+    .schermo { position: fixed; inset: 0; z-index: 40; display: flex; flex-direction: column; align-items: center; justify-content: center;
+               gap: 18px; padding: calc(var(--alto) + 24px) 24px calc(var(--basso) + 24px); text-align: center;
+               background: radial-gradient(ellipse at 50% 30%, color-mix(in srgb, var(--fondo-3) 50%, var(--sfondo)), var(--sfondo) 75%); }
+    .schermo h2 { margin: 0; font: 500 24px/1.2 Roboto, system-ui, sans-serif; }
+    .schermo h2 span { background: var(--sfumato); -webkit-background-clip: text; background-clip: text; color: transparent; }
+    .schermo p { margin: 0; color: var(--scritta-tenue); max-width: 340px; }
+    .cifre { font-size: 32px; letter-spacing: .35em; text-align: center; width: 260px; padding: 12px 8px 12px 20px;
+             border-radius: 18px; border: 1px solid var(--linea); background: var(--carta); color: #fff; outline: none; }
+    .grande { padding: 14px 28px; border-radius: 999px; border: none; font-size: 17px; font-weight: 500; color: var(--sfondo); background: var(--scritta); }
+    .grande.verde { background: #22c55e; color: #fff; }
+    .grande.rosso { background: #dc2626; color: #fff; }
+    .errore { color: #fca5a5; min-height: 1.4em; }
+    .nucleo { width: 170px; height: 170px; border-radius: 50%; position: relative;
+              background: radial-gradient(circle at 40% 35%, #fff, var(--rosa-chiaro) 18%, var(--lilla) 55%, var(--fondo-3) 80%);
+              box-shadow: 0 0 60px rgba(var(--rgb-magenta), .7), inset 0 0 40px rgba(255, 255, 255, .25); }
+    .nucleo::before, .nucleo::after { content: ""; position: absolute; inset: -18px; border-radius: 50%;
+              border: 2px solid rgba(var(--rgb-accento), .55); animation: onda 1.6s ease-out infinite; }
+    .nucleo::after { animation-delay: .8s; border-color: rgba(var(--rgb-rosa), .55); }
+    .nucleo.parla { animation: parla .35s ease-in-out infinite alternate; }
+    .nucleo.ascolta { box-shadow: 0 0 70px rgba(var(--rgb-accento), .75), inset 0 0 40px rgba(255, 255, 255, .25); }
+    @keyframes onda { from { transform: scale(.85); opacity: .9; } to { transform: scale(1.45); opacity: 0; } }
+    #ch-stato { min-height: 1.3em; font-size: 13px; color: var(--scritta-tenue); }
+    #ch-avatar { width: min(78vw, 46vh); aspect-ratio: .78; }
+    .schermo.con-avatar { gap: 8px; }
+    #ch-titolo { font-size: 14px; letter-spacing: .1em; color: var(--accento); margin-bottom: 34px; }
+    #ch-sottotitoli { min-height: 4.2em; max-width: 360px; font-size: 18px; color: #fff; }
+    #ch-sottotitoli small { display: block; font-size: 12px; letter-spacing: .1em; color: var(--accento); margin-bottom: 4px; }
+    .fila { display: flex; gap: 22px; }
+    /* Morgana da sola (sul telefono di un amico, senza PC): via le cose che servono al PC */
+    html.solo .solo-no, html:not(.solo) .solo-si { display: none !important; }
+    #primo-avvio { justify-content: flex-start; overflow-y: auto; gap: 14px; }
+    #primo-avvio .campo { width: min(440px, 100%); display: grid; gap: 5px; text-align: left; }
+    #primo-avvio label { font-weight: 500; font-size: 14px; }
+    #primo-avvio small { color: var(--scritta-tenue); font-size: 12.5px; }
+    #primo-avvio a { color: var(--accento); }
+    #primo-avvio input { padding: 12px 14px; border-radius: 14px; border: 1px solid var(--linea); background: var(--carta);
+                         color: var(--scritta); font: inherit; outline: none; }
+    @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; } }
+  </style>
+</head>
+<body>
+  <!-- prima di tutto il resto: il modo giusto, così la versione piccola non mostra neanche per un attimo l'app intera;
+       e «da sola» (l'app sul telefono di chi non ha un PC con Morgana) -->
+  <script>document.body.dataset.modo = /[?&]modo=piccola\b/.test(location.search) ? 'piccola' : 'piena';
+    // «da sola»: la pagina dentro l'app senza PC (con ?pc=1 è dentro l'app ma collegata al PC dal ponte)
+    if (/[?&]solo=1\b/.test(location.search) || (location.hostname === 'morgana.locale' && !/[?&]pc=1\b/.test(location.search))) document.documentElement.classList.add('solo');</script>
+  <div id="bagliore" aria-hidden="true"></div>
+  <header id="testata">
+    <button class="icona" id="menu" type="button" aria-label="Menu">
+      <svg class="i" viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h11"/></svg></button>
+    <div class="titolo"><h1>Morgana</h1><div id="stato">Pronta</div></div>
+    <span id="modo" title="Collegata al PC, oppure indipendente (PC spento)">…</span>
+    <button class="icona" id="agenda" type="button" aria-label="Impegni e liste">
+      <svg class="i" viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="15" rx="3"/><path d="M8 3v4M16 3v4M4 10h16M9 14h2M13 14h2M9 17h2"/></svg></button>
+    <div class="sfera" id="sfera" aria-hidden="true"></div>
+  </header>
+
+  <!-- gli avvisi: compatti e uno alla volta (prima il più urgente); quelli non urgenti si chiudono con ✕ -->
+  <div id="avvisi-app">
+    <div class="striscia urgente" id="sblocca-audio" hidden><span>🔇 Il telefono ha bloccato la mia voce.</span>
+      <button class="tasto piccolo" id="btn-sblocca-audio">🔊 Sentimi</button></div>
+    <div class="striscia urgente" id="accendi-pc" hidden><span id="accendi-testo">💤 Il PC è acceso ma Morgana è chiusa: rispondo da qui. Per lo schermo, i programmi e i file la accendo io.</span>
+      <button class="tasto piccolo" id="btn-accendi-pc">⚡ Accendi</button></div>
+    <div class="striscia" id="notifiche" hidden></div>
+    <div class="striscia" id="indipendente" hidden><span>🌙 Vuoi che ti risponda anche a PC spento? Le chiavi gratuite restano solo qui.</span>
+      <button class="tasto piccolo" id="btn-indipendente">Attiva</button></div>
+    <div class="striscia" id="installa" hidden><span>📲 Mettila sulla schermata Home: diventa un'app.</span>
+      <button class="tasto piccolo" id="btn-installa">Installa</button></div>
+  </div>
+
+  <!-- tocchi fuori dalla versione piccola: si chiude -->
+  <div id="fuori" aria-hidden="true"></div>
+  <div id="pannello">
+    <div id="testa-piccola">
+      <span class="orb" aria-hidden="true"></span>
+      <span id="piccola-stato">Ti ascolto…</span>
+      <button type="button" id="piccola-voce" aria-label="Modalità voce">
+        <svg class="i" viewBox="0 0 24 24"><path d="M4 10v4M8 7v10M12 4v16M16 7v10M20 10v4"/></svg>Voce</button>
+      <button class="icona" id="espandi" type="button" aria-label="Apri l'app">
+        <svg class="i" viewBox="0 0 24 24"><path d="M14 4h6v6M20 4l-7 7M10 20H4v-6M4 20l7-7"/></svg></button>
+    </div>
+    <!-- lo schermo che avevi davanti (tasto Home tenuto premuto): chiedere, riassumere, Lens, il prodotto -->
+    <div id="schermo-chip" hidden>
+      <img id="schermo-miniatura" alt="Lo schermo">
+      <div class="schermo-azioni">
+        <button type="button" data-schermo="chiedi">📱 Chiedi su questo schermo</button>
+        <button type="button" data-schermo="riassumi">📄 Riassumi</button>
+        <button type="button" data-schermo="lens">🔍 Cerca con Lens</button>
+        <button type="button" data-schermo="prodotto">🛍️ Trova il prodotto</button>
+        <button type="button" data-schermo="seleziona">✂️ Seleziona una parte</button>
+      </div>
+    </div>
+    <main id="chat">
+      <section id="benvenuto">
+        <h2 class="saluto"><span id="saluto">Ciao</span></h2>
+        <p class="domanda">Come posso aiutarti?</p>
+        <p id="nota-avvio"></p>
+        <button type="button" id="prossimo" hidden></button>
+        <!-- idee da toccare (come le schede di Gemini): un tocco e la domanda parte; la prima cambia con l'ora -->
+        <nav id="rapidi" aria-label="Idee">
+          <!-- nel browser di un Android: l'invito a scaricare l'app vera -->
+          <a class="tasto-app" id="scarica-app" href="/app/Morgana.apk" download="Morgana.apk" hidden>⬇️ Scarica l'app Android</a>
+          <button type="button" class="idea" data-chiedi="Che tempo fa oggi?"><i class="ic c2"><svg class="i" viewBox="0 0 24 24"><path d="M7 18h10a4 4 0 0 0 .5-7.97A6 6 0 0 0 6.1 11.6 3.3 3.3 0 0 0 7 18z"/></svg></i><span>Meteo di oggi</span></button>
+          <button type="button" class="idea" data-chiedi="Cosa ho in programma oggi e domani?"><i class="ic c3"><svg class="i" viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="15" rx="3"/><path d="M8 3v4M16 3v4M4 10h16"/></svg></i><span>I miei impegni</span></button>
+          <button type="button" class="idea" data-chiedi="Dimmi le notizie più importanti di oggi"><i class="ic c4"><svg class="i" viewBox="0 0 24 24"><path d="M5 5h11v14H6.5A2.5 2.5 0 0 1 4 16.5V7M16 9h3.5v8A2 2 0 0 1 17.5 19M8 9h5M8 13h5M8 16h3"/></svg></i><span>Le notizie di oggi</span></button>
+        </nav>
+        <!-- le scorciatoie (tonde, come i suggerimenti di Siri): le fa il telefono stesso, anche a PC spento -->
+        <nav id="scorciatoie" aria-label="Scorciatoie">
+          <button type="button" data-scrivi="Ricordami "><i><svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="13" r="7"/><path d="M12 10v3.5l2 2M5 4 2.5 6.5M19 4l2.5 2.5"/></svg></i><span>Ricordami</span></button>
+          <button type="button" class="solo-app" data-app="torcia" hidden><i><svg class="i" viewBox="0 0 24 24"><path d="M8 3h8l-1.5 5h-5zM9.5 8h5v11.5a2.5 2.5 0 0 1-5 0zM12 12v2"/></svg></i><span>Torcia</span></button>
+          <button type="button" class="solo-app" data-app="parcheggio_salva" hidden><i><svg class="i" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="4"/><path d="M10 16V8h3a2.5 2.5 0 0 1 0 5h-3"/></svg></i><span>Parcheggio</span></button>
+          <button type="button" class="solo-app" data-app="parcheggio_dove" hidden><i><svg class="i" viewBox="0 0 24 24"><path d="M5 15l1.6-5h10.8L19 15M4 15h16v3.5H4zM7 18.5V20M17 18.5V20"/><circle cx="8" cy="15.5" r=".6"/><circle cx="16" cy="15.5" r=".6"/></svg></i><span>L'auto</span></button>
+          <button type="button" class="solo-no" data-foglio="casa"><i><svg class="i" viewBox="0 0 24 24"><path d="M4 11l8-7 8 7M6 9.5V20h12V9.5M10 20v-5h4v5"/></svg></i><span>Casa</span></button>
+          <button type="button" data-chiedi="Chi mi ha scritto?"><i><svg class="i" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="3"/><path d="M3.5 7l8.5 6 8.5-6"/></svg></i><span>Messaggi</span></button>
+        </nav>
+      </section>
+      <div id="messaggi" role="log" aria-live="polite"></div>
+    </main>
+    <div class="suggerimento" id="suggerimento"></div>
+    <form id="modulo" autocomplete="off">
+      <div class="casella">
+        <textarea id="testo" rows="1" placeholder="Chiedi a Morgana"></textarea>
+        <div class="riga-tasti">
+          <label class="icona" title="Foto" aria-label="Foto">
+            <svg class="i" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
+            <input type="file" id="foto" accept="image/*" capture="environment"></label>
+          <span class="spazio"></span>
+          <label class="icona" id="tastoVocale" title="Parla" aria-label="Parla">
+            <svg class="i" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>
+            <input type="file" id="vocale" accept="audio/*" capture></label>
+          <button class="icona invia" type="submit" aria-label="Invia">
+            <svg class="i" viewBox="0 0 24 24"><path d="M12 19V5M5 12l7-7 7 7"/></svg></button>
+          <button type="button" id="dal-vivo" hidden aria-label="Modalità voce">
+            <svg class="i" viewBox="0 0 24 24"><path d="M4 10v4M8 7v10M12 4v16M16 7v10M20 10v4"/></svg>Voce</button>
+        </div>
+      </div>
+    </form>
+  </div>
+
+  <!-- una parte dello schermo: la scegli trascinando il dito, poi Lens, «cos'è?» o il prodotto -->
+  <section id="seleziona" hidden aria-label="Seleziona una parte dello schermo">
+    <div class="sel-testa">Trascina il dito sulla parte che ti interessa</div>
+    <div class="sel-area"><img id="sel-img" alt="Lo schermo"><div id="sel-riquadro"></div></div>
+    <div class="sel-tasti">
+      <button type="button" data-sel="lens">🔍 Cerca con Lens</button>
+      <button type="button" data-sel="cosa">❓ Cos'è?</button>
+      <button type="button" data-sel="prodotto">🛍️ Trova il prodotto</button>
+      <button type="button" data-sel="annulla">✕</button>
+    </div>
+  </section>
+
+  <!-- La modalità voce (come Gemini Live): si parla e basta. Le parole scorrono in grande, la luce in basso si muove con
+       la voce; tocca lo schermo per interromperla, ⏸ per una pausa, ✕ per tornare alla chat -->
+  <section id="dalvivo" hidden aria-label="Modalità voce">
+    <!-- con la fotocamera accesa (come Gemini Live): Morgana vede quello che inquadri mentre le parli -->
+    <video id="vivo-video" playsinline muted hidden></video>
+    <div class="vivo-testa"><span class="vivo-pillola"><i></i>Voce</span>
+      <span class="vivo-destra">
+        <button type="button" id="vivo-gira" class="vivo-piccolo" hidden aria-label="Cambia fotocamera">⟲</button>
+        <button type="button" id="vivo-scritte" class="vivo-piccolo" aria-label="Scritte sì o no">CC</button></span></div>
+    <div class="vivo-parole">
+      <div id="vivo-detto"></div>
+      <div id="vivo-testo"></div>
+    </div>
+    <div id="eroe-stato">Pronta</div>
+    <canvas id="eroe-sfera" aria-hidden="true"></canvas>
+    <div class="vivo-tasti">
+      <button class="tondo" id="vivo-camera" type="button" aria-label="Fotocamera">
+        <svg class="i" viewBox="0 0 24 24"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg></button>
+      <button class="tondo" id="vivo-pausa" type="button" aria-label="Pausa o riprendi">
+        <svg class="i vivo-ico-pausa" viewBox="0 0 24 24"><path d="M9 5v14M15 5v14"/></svg>
+        <svg class="i vivo-ico-mic" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button>
+      <button class="tondo rosso" id="vivo-fine" type="button" aria-label="Fine">
+        <svg class="i" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+    </div>
+  </section>
+
+  <!-- il menu -->
+  <section id="cassetto" hidden aria-modal="true" role="dialog" aria-label="Menu">
+    <div class="cassetto-sfondo" data-chiudi-cassetto></div>
+    <nav class="cassetto-corpo">
+      <h3><span>Morgana</span></h3>
+      <button class="voce" type="button" data-nuova><span class="e">✏️</span>Nuova chat</button>
+      <button class="voce" type="button" data-prima><span class="e">🕘</span>La conversazione di prima</button>
+      <h4>La tua giornata</h4>
+      <button class="voce" type="button" data-apri="agenda"><span class="e">📋</span>Impegni e liste</button>
+      <button class="voce" type="button" data-chiedi="Chi mi ha scritto?"><span class="e">📨</span>Chi mi ha scritto</button>
+      <button class="voce" type="button" data-chiedi="Cosa sai di me?"><span class="e">🧠</span>Cosa sai di me</button>
+      <button class="voce solo-no" type="button" data-diario><span class="e">📓</span>Il diario delle due Morgane</button>
+      <h4 class="solo-no">Casa e PC</h4>
+      <button class="voce solo-no" type="button" data-foglio="casa"><span class="e">🏠</span>Casa</button>
+      <button class="voce solo-no" type="button" data-foglio="permessi"><span class="e">🛡️</span>Permessi delle voci</button>
+      <button class="voce solo-no" type="button" data-pc="1"><span class="e">🖥️</span>Apriti sul PC</button>
+      <h4>Laboratorio</h4>
+      <button class="voce" type="button" id="ologramma"><span class="e">🛸</span>Ologramma e laboratorio 3D</button>
+      <h4 class="solo-app" hidden>Telefono</h4>
+      <button class="voce solo-app" type="button" data-app="posizione" hidden><span class="e">📍</span>Dove sono</button>
+      <button class="voce solo-app" type="button" data-app="silenzioso" hidden><span class="e">🌙</span>Silenzioso</button>
+      <button class="voce" type="button" id="permessi-app" hidden><span class="e">📱</span>Cosa può fare sul telefono</button>
+      <button class="voce" type="button" id="menu-suoneria"><span class="e">🎵</span>Suoneria delle chiamate di Morgana</button>
+      <button class="voce solo-si" type="button" id="menu-chiavi"><span class="e">🔑</span>Nome e chiavi</button>
+      <button class="voce solo-app solo-si" type="button" id="menu-collega" hidden><span class="e">🖥️</span>Collegala a un PC con Morgana</button>
+      <button class="voce solo-app" type="button" id="menu-condividi" hidden><span class="e">📤</span>Passa Morgana a un amico</button>
+      <button class="voce" type="button" id="menu-aggiornamenti" hidden><span class="e">🔄</span>Aggiornamenti</button>
+    </nav>
+  </section>
+
+  <!-- il foglio che sale dal basso: 🏠 Casa e 🛡️ Permessi -->
+  <section id="foglio" hidden aria-modal="true" role="dialog">
+    <div class="foglio-sfondo" data-chiudi-foglio></div>
+    <div class="foglio-corpo">
+      <header><b id="foglio-titolo"></b><button type="button" class="tasto" data-chiudi-foglio aria-label="Chiudi">✕</button></header>
+      <div id="foglio-contenuto"></div>
+    </div>
+  </section>
+
+  <!-- 0) da sola, la prima volta: il nome e le chiavi gratuite (restano solo su questo telefono) -->
+  <section class="schermo" id="primo-avvio" hidden>
+    <div class="nucleo" style="width:90px;height:90px;flex:none"></div>
+    <h2><span>Morgana</span></h2>
+    <p>Benvenuto! Questa Morgana è <b>tutta tua</b> e vive su questo telefono. Per pensare usa servizi gratuiti di
+      intelligenza artificiale: serve una chiave, si crea in un minuto e <b>senza carta di credito</b>. Le chiavi
+      restano <b>solo qui</b>.</p>
+    <div class="campo"><label for="pa-nome">Come ti chiami?</label><input id="pa-nome" maxlength="40" autocomplete="given-name"></div>
+    <div class="campo"><label for="pa-citta">La tua città (per il meteo)</label><input id="pa-citta" maxlength="60" autocomplete="address-level2"></div>
+    <div class="campo"><label for="pa-groq">Chiave Groq (la più comoda: veloce, capisce anche la voce)</label>
+      <input id="pa-groq" placeholder="gsk_…" autocomplete="off" spellcheck="false">
+      <small>1) Apri <a href="https://console.groq.com/keys" target="_blank" rel="noopener">console.groq.com/keys</a> ed entra con Google.
+        2) Premi «Create API Key», dalle un nome qualsiasi. 3) Copiala e incollala qui.</small></div>
+    <div class="campo"><label for="pa-gemini">Chiave Google Gemini (facoltativa: la voce di Morgana e le foto)</label>
+      <input id="pa-gemini" placeholder="AIza…" autocomplete="off" spellcheck="false">
+      <small>Su <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">aistudio.google.com/apikey</a> → «Crea chiave API».</small></div>
+    <button class="grande" id="pa-salva" type="button">Prova e comincia</button>
+    <div class="errore" id="pa-errore"></div>
+    <p class="solo-app" hidden style="font-size:14px">Hai Morgana su un PC? <a href="#" id="pa-collega">Collegala a quella</a>.</p>
+  </section>
+
+  <!-- 1) il primo collegamento: il codice che compare sul PC -->
+  <section class="schermo" id="abbina" hidden>
+    <div class="nucleo"></div>
+    <h2><span>Morgana</span></h2>
+    <p>Sul PC premi <b>📲 Telefono</b>: compare un codice di 6 cifre. Scrivilo qui sotto.</p>
+    <input class="cifre" id="ab-codice" inputmode="numeric" autocomplete="one-time-code" maxlength="7" placeholder="••••••">
+    <input class="cifre" id="ab-nome" style="font-size:16px;letter-spacing:normal" maxlength="40" placeholder="Nome del telefono (facoltativo)">
+    <button class="grande" id="ab-collega">Collega</button>
+    <div class="errore" id="ab-errore"></div>
+    <p style="font-size:14px">Non hai un codice? <a href="/solo/" id="ab-solo" style="color:var(--accento)">Usa Morgana da sola</a> su questo telefono.</p>
+  </section>
+
+  <!-- 2) Morgana chiama: in arrivo, poi in chiamata (sfera, sottotitoli, rispondi a voce o scrivendo) -->
+  <section class="schermo" id="chiamata" hidden>
+    <div id="ch-titolo">Morgana · chiamata in arrivo</div>
+    <div class="nucleo" id="ch-nucleo"></div>
+    <canvas id="ch-avatar" hidden aria-hidden="true"></canvas>
+    <div id="ch-sottotitoli"></div>
+    <div class="fila" id="ch-in-arrivo">
+      <button class="grande rosso" id="ch-rifiuta">✕ Rifiuta</button>
+      <button class="grande verde" id="ch-rispondi">📞 Rispondi</button>
+    </div>
+    <div id="ch-stato"></div>
+    <div class="fila" id="ch-in-corso" hidden>
+      <button class="grande" id="ch-parla">🔇 Muto</button>
+      <button class="grande rosso" id="ch-chiudi">✕ Chiudi</button>
+    </div>
+  </section>
+  <audio id="audio"></audio>
+<script src="/static/ponte.js"></script>
+<script src="/static/telefono.js"></script>
+<script src="/static/plancia.js"></script>
+</body>
+</html>

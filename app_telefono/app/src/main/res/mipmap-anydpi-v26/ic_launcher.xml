@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- l'icona di Morgana: fondo scuro, anelli e la M; ogni telefono la ritaglia nella sua forma -->
+<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+    <background android:drawable="@drawable/ic_launcher_sfondo" />
+    <foreground android:drawable="@mipmap/ic_launcher_primo" />
+    <monochrome android:drawable="@mipmap/ic_launcher_mono" />
+</adaptive-icon>

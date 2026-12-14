@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="it">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0b0216">
+  <title>Morgana · Fotocamera per il PC</title>
+  <link rel="icon" href="/static/icona.png">
+  <style>
+    :root { --ciano: #67e8f9; --rosa: #f0abfc; --testo: #f3e8ff; --vetro: rgba(20, 6, 46, .66); }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; height: 100%; overflow: hidden; background: #05010c; color: var(--testo);
+                 font: 15px/1.4 system-ui, sans-serif; -webkit-user-select: none; user-select: none; }
+    button { font: inherit; color: inherit; }
+    #video { position: fixed; inset: 0; width: 100%; height: 100%; object-fit: cover; background: radial-gradient(ellipse at 50% 70%, #2e0a57 0%, #0b0216 60%, #020006 100%); }
+    #video.specchio { transform: scaleX(-1); }
+    #lampo { position: fixed; inset: 0; background: #fff; opacity: 0; pointer-events: none; transition: opacity .35s; }
+    .alto { position: fixed; top: calc(12px + env(safe-area-inset-top)); left: 12px; right: 12px; display: flex; align-items: center; gap: 10px; }
+    .titolo { font-size: 11px; letter-spacing: .32em; color: var(--ciano); text-shadow: 0 0 10px rgba(103, 232, 249, .8); }
+    .titolo b { display: block; color: #fff; letter-spacing: .08em; font-size: 15px; margin-top: 2px; }
+    #stato { position: fixed; top: calc(66px + env(safe-area-inset-top)); left: 50%; transform: translateX(-50%); width: min(520px, 92vw);
+             display: flex; align-items: center; gap: 10px; padding: 10px 14px; border-radius: 16px; background: var(--vetro);
+             border: 1px solid rgba(103, 232, 249, .3); backdrop-filter: blur(10px); font-size: 14px; }
+    #stato i { flex: 0 0 auto; width: 10px; height: 10px; border-radius: 50%; background: #fbbf24; box-shadow: 0 0 10px #fbbf24; }
+    #stato.dal-vivo i { background: #22c55e; box-shadow: 0 0 12px #22c55e; animation: pulsa 1.6s infinite; }
+    #stato.errore i { background: #f87171; box-shadow: 0 0 10px #f87171; }
+    @keyframes pulsa { 50% { opacity: .35; } }
+    #mirino { position: fixed; left: 50%; top: 50%; width: min(70vw, 52vh); aspect-ratio: 1; transform: translate(-50%, -50%);
+              border-radius: 22px; pointer-events: none; opacity: 0; transition: opacity .3s;
+              box-shadow: 0 0 0 9999px rgba(5, 1, 12, .45), inset 0 0 0 2px rgba(240, 171, 252, .8), 0 0 24px rgba(240, 171, 252, .45); }
+    #mirino.acceso { opacity: 1; }
+    .basso { position: fixed; bottom: calc(16px + env(safe-area-inset-bottom)); left: 0; right: 0; display: flex; justify-content: center; gap: 10px; padding: 0 12px; }
+    .tasto { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; min-width: 78px; height: 64px;
+             padding: 6px 10px; border-radius: 20px; background: var(--vetro); border: 1px solid rgba(103, 232, 249, .3);
+             backdrop-filter: blur(10px); cursor: pointer; }
+    .tasto:active { transform: scale(.95); }
+    .tasto i { font-style: normal; font-size: 22px; line-height: 1; }
+    .tasto span { font-size: 11.5px; color: #e9d5ff; white-space: nowrap; }
+    .tasto.forte { background: linear-gradient(135deg, rgba(34, 211, 238, .38), rgba(232, 121, 249, .38)); border-color: rgba(240, 171, 252, .6); }
+    .tasto[disabled] { opacity: .45; }
+    #nota { position: fixed; left: 50%; bottom: calc(96px + env(safe-area-inset-bottom)); transform: translateX(-50%); width: min(520px, 92vw);
+            text-align: center; font-size: 13px; color: #e9d5ff; padding: 8px 12px; border-radius: 12px; background: var(--vetro);
+            border: 1px solid rgba(168, 85, 247, .35); transition: opacity .4s; }
+    [hidden] { display: none !important; }
+  </style>
+</head>
+<body>
+  <video id="video" playsinline muted autoplay></video>
+  <div id="mirino"></div>
+  <div id="lampo"></div>
+  <div class="alto"><div class="titolo">MORGANA<b>📷 Fotocamera per il PC</b></div></div>
+  <div id="stato"><i></i><span>Accendo la fotocamera…</span></div>
+  <div id="nota">Appoggia il telefono davanti a te: le tue mani comandano l'ologramma e «Modella con le mani» sul PC.</div>
+  <div class="basso">
+    <button class="tasto" id="cambia" title="Usa l'altra fotocamera"><i>🔄</i><span>Cambia</span></button>
+    <button class="tasto forte" id="foto3d" title="Scatta una foto dell'oggetto: il PC ne fa un modello 3D"><i>📸</i><span>Fanne un 3D</span></button>
+    <button class="tasto" id="riprova" title="Ricollegati al PC" hidden><i>🔁</i><span>Riprova</span></button>
+    <button class="tasto" id="smetti" title="Spegni e torna indietro"><i>⏹</i><span>Smetti</span></button>
+  </div>
+  <script src="/static/fotocamera.js"></script>
+</body>
+</html>

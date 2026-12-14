@@ -1,0 +1,211 @@
+"""L'orecchio di Morgana: ascolta il microfono direttamente dal PC, anche con la finestra chiusa.
+
+Le frasi vengono riconosciute dal rilevatore di voce (webrtcvad, ignora i rumori). Sul PC si controlla se c'è
+il nome «Morgana» (es. «Apriti Morgana, che tempo fa?»): solo allora la frase viene trascritta online e Morgana
+risponde, aprendo la finestra se era nascosta. Mentre Morgana parla ascolta solo le frasi brevi, segnate come
+«durante il parlato»: servono per «stop», per «Morgana» con un comando nuovo o per una richiesta dell'utente detta
+sopra di lei (vedi main._interruzione), che la interrompono; il resto è la sua voce che torna dalle casse e si butta.
+
+Con il microfono nella stanza la sua voce rientra dalle casse, a un volume più o meno costante: se mentre parla arriva
+una voce molto più forte della sua eco (qualcuno vicino al microfono che le parla sopra), la frase ricomincia da lì,
+la sua voce si abbassa subito (quando_sopra) e la frase finisce quando quella voce tace.
+"""
+import asyncio
+import collections
+import logging
+import queue
+import threading
+import time
+
+import numpy as np
+
+log = logging.getLogger("morgana.orecchio")
+FREQUENZA = 16000
+BLOCCO = 480  # 30 millisecondi
+DURANTE_MASSIMO = 4.5  # secondi: mentre Morgana parla, le frasi più lunghe sono la sua voce che torna dalle casse
+SOPRA_RAPPORTO = 3.0   # una voce tante volte più forte della sua eco: qualcuno le sta parlando sopra
+SOPRA_MASSIMO = 8.0    # secondi: quanto può durare una richiesta detta sopra di lei
+ECO_PRONTA = 30        # blocchi di voce (circa un secondo) per sapere quanto forte rientra la sua voce
+
+
+def livello(dati: bytes) -> float:
+    """Il volume di un blocco (RMS, da 0 a 1)."""
+    campioni = np.frombuffer(dati, dtype=np.int16).astype(np.float32)
+    return float(np.sqrt(np.mean(campioni * campioni))) / 32768 if len(campioni) else 0.0
+
+
+class Eco:
+    """Quanto forte rientra la voce di Morgana nel microfono mentre parla, per riconoscere chi le parla sopra."""
+
+    def __init__(self):
+        self.livello, self.blocchi = 0.0, 0
+        self.recenti: collections.deque = collections.deque(maxlen=8)  # gli ultimi 240 ms
+        self.picco = 0.0  # il rapporto più alto sentito in questa risposta (per il registro)
+
+    def azzera(self):
+        self.livello, self.blocchi, self.picco = 0.0, 0, 0.0
+        self.recenti.clear()
+
+    def pronta(self) -> bool:
+        return self.blocchi >= ECO_PRONTA and self.livello > 0.002
+
+    def ascolta(self, volume: float, parlato: bool, impara: bool) -> bool:
+        """True se gli ultimi 240 ms sono una voce molto più forte della sua eco (vedi SOPRA_RAPPORTO)."""
+        self.recenti.append((volume, parlato))
+        if not parlato:
+            return False
+        if self.pronta():
+            media = sum(v for v, _ in self.recenti) / len(self.recenti)
+            rapporto = media / self.livello
+            self.picco = max(self.picco, rapporto)
+            if (len(self.recenti) == self.recenti.maxlen and sum(p for _, p in self.recenti) >= 6
+                    and rapporto >= SOPRA_RAPPORTO):
+                return True
+        # la media della sua voce dalle casse (circa l'ultimo secondo); una voce già molto più forte non conta, se no
+        # chi le parla sopra alzerebbe la misura proprio mentre comincia a parlare
+        if impara and (not self.pronta() or volume < self.livello * SOPRA_RAPPORTO * 0.6):
+            self.livello = volume if not self.blocchi else self.livello * 0.97 + volume * 0.03
+            self.blocchi += 1
+        return False
+
+
+VIRTUALI = ("vb-audio", "cable output", "cable input", "voicemeeter", "virtual")  # cavi audio, non microfoni
+
+
+def microfono_vero() -> int | None:
+    """Il microfono vero: quello predefinito di Windows, a meno che sia un cavo audio virtuale (installando VB-CABLE
+    Windows mette «CABLE Output» come predefinito: Morgana ascolterebbe il silenzio). None = il predefinito va bene."""
+    import sounddevice as sd
+
+    predefinito = sd.query_devices(sd.default.device[0])
+    if not any(v in predefinito["name"].lower() for v in VIRTUALI):
+        return None
+    mme = sd.query_hostapis(predefinito["hostapi"])
+    for i, d in enumerate(sd.query_devices()):  # lo stesso tipo di driver del predefinito, il primo microfono vero
+        if (d["max_input_channels"] > 0 and d["hostapi"] == predefinito["hostapi"]
+                and not any(v in d["name"].lower() for v in VIRTUALI) and "mapper" not in d["name"].lower()
+                and "mappatore" not in d["name"].lower()):
+            log.info("Il microfono predefinito è un cavo virtuale (%s): uso %s (%s)", predefinito["name"], d["name"],
+                     mme["name"])
+            return i
+    return None
+
+
+class Orecchio:
+    def __init__(self):
+        self.attivo = True              # si spegne col pulsante «Ascolto continuo» o dall'icona vicino all'orologio
+        self.parla_fino = 0.0           # Morgana sta parlando: niente ascolto
+        self.conversazione_fino = 0.0   # dopo una risposta si può parlare senza ripetere il nome
+        self.conversazione_breve = False  # dopo un comando di musica: la conversazione (e la musica bassa) finisce subito
+        self.occupata_fino = 0.0        # sta elaborando una richiesta: la musica resta bassa
+        self.abbassata_fino = 0.0       # qualcuno le parla sopra: la sua voce è bassa (la sua eco non si misura)
+        self.quando_sopra = None        # lo imposta main: abbassa subito la sua voce (si chiama nel ciclo asyncio)
+        self.microfono = ""
+        self._coda: asyncio.Queue | None = None
+        self._loop = None
+
+    def in_conversazione(self) -> bool:
+        return time.time() < self.conversazione_fino
+
+    def abbassata(self) -> bool:
+        return time.time() < self.abbassata_fino
+
+    def avvia(self, loop: asyncio.AbstractEventLoop) -> asyncio.Queue:
+        self._loop = loop
+        self._coda = asyncio.Queue()
+        threading.Thread(target=self._cattura, daemon=True, name="orecchio").start()
+        return self._coda
+
+    def _cattura(self):
+        import sounddevice as sd
+        import webrtcvad
+
+        vad = webrtcvad.Vad(2)
+        arrivi: queue.Queue = queue.Queue()
+        while True:
+            try:
+                dispositivo = microfono_vero()
+                with sd.RawInputStream(samplerate=FREQUENZA, channels=1, dtype="int16", blocksize=BLOCCO,
+                                       device=dispositivo, callback=lambda dati, *_: arrivi.put(bytes(dati))):
+                    self.microfono = sd.query_devices(dispositivo if dispositivo is not None else sd.default.device[0])["name"]
+                    log.info("Microfono del PC in ascolto: %s", self.microfono)
+                    self._ascolta(arrivi, vad)
+            except Exception as e:
+                log.warning("Microfono non disponibile (%s): riprovo tra 5 secondi", e)
+                time.sleep(5)
+
+    def _manda(self, frase: list[bytes], durante):
+        audio = np.frombuffer(b"".join(frase), dtype=np.int16).astype(np.float32) / 32768
+        self._loop.call_soon_threadsafe(self._coda.put_nowait, (audio, durante))
+
+    def _ascolta(self, arrivi: queue.Queue, vad):
+        prima = collections.deque(maxlen=12)  # 0,36 s prima dell'inizio: la prima sillaba non si perde
+        ultimi = collections.deque(maxlen=10)  # 0,3 s: l'inizio di chi le parla sopra
+        frase: list[bytes] = []
+        registrando, parlato_di_fila, silenzio, durante = False, 0, 0, False
+        sopra, sotto = False, 0  # una richiesta detta sopra di lei; blocchi di fila più bassi della sua eco
+        eco, parlava = Eco(), False
+        while True:
+            dati = arrivi.get()
+            if not self.attivo:
+                registrando, frase, parlato_di_fila, sopra = False, [], 0, False
+                prima.clear()
+                continue
+            try:
+                parlato = vad.is_speech(dati, FREQUENZA)
+            except Exception:
+                continue
+            ultimi.append(dati)
+            volume = livello(dati)
+            parla = time.time() < self.parla_fino
+            if parla and not parlava:
+                eco.azzera()  # una risposta nuova: la sua eco si rimisura (il volume può essere cambiato)
+            elif parlava and not parla and eco.picco >= 2:
+                log.info("Mentre parlavo: la mia voce rientrava a %.3f, un'altra voce fino a %.1f volte più forte",
+                         eco.livello, eco.picco)
+            parlava = parla
+            if parla and not sopra and self.abbassata():
+                eco.recenti.clear()  # con la sua voce bassa non si misura niente (e poi si riparte da zero)
+            elif parla and not sopra and eco.ascolta(volume, parlato, impara=True):
+                # qualcuno le parla sopra: la frase ricomincia da qui e la sua voce si abbassa subito
+                log.info("Una voce più forte della mia mentre parlo (%.1f volte la mia eco): abbasso e ascolto",
+                         eco.picco)
+                sopra, sotto, silenzio, registrando, durante, frase = True, 0, 0, True, True, list(ultimi)
+                self.abbassata_fino = time.time() + 10
+                if self.quando_sopra:
+                    self._loop.call_soon_threadsafe(self.quando_sopra)
+                continue
+            if sopra:
+                frase.append(dati)
+                silenzio = 0 if parlato else silenzio + 1
+                sotto = sotto + 1 if volume < eco.livello else 0  # sotto la sua eco (ormai abbassata): ha finito
+                durata = len(frase) * 0.03
+                if silenzio >= 22 or sotto >= 20 or durata > SOPRA_MASSIMO:
+                    if durata - max(silenzio, sotto) * 0.03 > 0.45:
+                        self._manda(frase, "sopra")
+                    sopra, registrando, parlato_di_fila, frase = False, False, 0, []
+                    prima.clear()
+                continue
+            if not registrando:
+                prima.append(dati)
+                parlato_di_fila = parlato_di_fila + 1 if parlato else 0
+                if parlato_di_fila >= 3:  # 90 ms di voce: inizia una frase
+                    registrando, frase, silenzio = True, list(prima), 0
+                    durante = time.time() < self.parla_fino  # Morgana sta parlando: vale solo se la interrompe
+                continue
+            frase.append(dati)
+            silenzio = 0 if parlato else silenzio + 1
+            durata = len(frase) * 0.03
+            if durante and durata > DURANTE_MASSIMO:  # lunga: è la sua voce dalle casse, non una richiesta
+                registrando, parlato_di_fila, frase = False, 0, []
+                prima.clear()
+                continue
+            if silenzio >= 22 or durata > 15:  # 0,66 s di silenzio = fine della frase
+                registrando, parlato_di_fila = False, 0
+                if durata - silenzio * 0.03 > (0.25 if durante else 0.45):  # «stop» è una parola sola
+                    self._manda(frase, durante)
+                frase = []
+                prima.clear()
+
+
+orecchio = Orecchio()

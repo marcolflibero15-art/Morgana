@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="it">
+<head>
+  <meta charset="utf-8">
+  <title>Morgana: fotogrammi della figura piccola</title>
+  <!-- La usa il PC (hud_figura.py, con un browser invisibile): disegna Morgana in 3D posa per posa, su fondo
+       trasparente, per la figura piccola seduta sulla barra delle app. Non è una pagina da aprire a mano. -->
+  <script type="importmap">
+    { "imports": { "three": "/static/lib/three/build/three.module.js",
+                   "three/addons/": "/static/lib/three/addons/" } }
+  </script>
+  <style>html, body { margin: 0; background: transparent; } canvas { display: block; }</style>
+</head>
+<body>
+  <canvas id="tela"></canvas>
+  <script type="module">
+    const q = new URLSearchParams(location.search);
+    const tela = document.getElementById('tela');
+    tela.width = Number(q.get('w') || 240); tela.height = Number(q.get('h') || 400);
+    tela.style.width = tela.width + 'px'; tela.style.height = tela.height + 'px';
+    window.errore = '';
+    try {
+      const { avviaAvatar } = await import('/static/avatar_vrm.js');
+      const avatar = await avviaAvatar(tela, { leggi: () => ({}), sprite: true });
+      await avatar.carica({ vrm: { url: q.get('m') } });
+      window.fai = (nome, f) => avatar.fotogramma(nome, f);
+      window.pronto = true;
+    } catch (e) { window.errore = String(e && e.stack || e); }
+  </script>
+</body>
+</html>

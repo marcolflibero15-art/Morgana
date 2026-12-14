@@ -1,0 +1,144 @@
+<!doctype html>
+<html lang="it">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#3b0d6b">
+  <title>Morgana</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'><defs><radialGradient id='g'><stop offset='0' stop-color='%23f5d0fe'/><stop offset='.5' stop-color='%23a855f7'/><stop offset='1' stop-color='%233b0764'/></radialGradient></defs><circle cx='32' cy='32' r='28' fill='url(%23g)'/></svg>">
+  <link rel="stylesheet" href="/static/lib/caratteri/caratteri.css">
+  <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@5.6.0/dist/maplibre-gl.css">
+  <link rel="stylesheet" href="/static/style.css">
+  <script type="importmap">
+    { "imports": {
+        "three": "/static/lib/three/build/three.module.js",
+        "three/addons/": "/static/lib/three/addons/"
+    } }
+  </script>
+</head>
+<body>
+  <canvas id="stelle" aria-hidden="true"></canvas>
+  <div id="griglia" aria-hidden="true"></div>
+
+  <!-- accensione "cinematografica": scintille che convergono, anelli che si disegnano, il nucleo che si accende,
+       il nome, un lampo e l'interfaccia che entra. Parte quando la finestra si apre (clic per saltarla) -->
+  <div id="avvio" aria-hidden="true">
+    <canvas id="avvio-scintille"></canvas>
+    <svg class="avvio-anelli" viewBox="0 0 200 200">
+      <circle class="av-1" cx="100" cy="100" r="92"/>
+      <circle class="av-2" cx="100" cy="100" r="80"/>
+      <circle class="av-3" cx="100" cy="100" r="68"/>
+    </svg>
+    <div class="avvio-nucleo"></div>
+    <div class="avvio-testo"><b>MORGANA</b><span>SISTEMI ONLINE</span></div>
+    <div class="avvio-lampo"></div>
+  </div>
+
+  <div class="layout">
+    <!-- SINISTRA: registro della conversazione (anche per chi non sente o non parla) -->
+    <aside id="chat" aria-label="Conversazione con Morgana">
+      <header class="chat-testa">
+        <span class="chat-titolo">Conversazione</span>
+        <div class="chat-azioni">
+          <button id="btn-testo" class="icona" title="Testo più grande / più piccolo" aria-label="Cambia dimensione del testo">A<small>A</small></button>
+          <button id="btn-pulisci" class="icona" title="Pulisci la chat (la memoria resta)" aria-label="Pulisci la chat">🧹</button>
+          <button id="btn-chat-via" class="icona" title="Nascondi la chat (le risposte restano nei sottotitoli; anche a voce: «nascondi la chat»)" aria-label="Nascondi la chat">⟨</button>
+        </div>
+      </header>
+      <div id="messaggi" role="log" aria-live="polite"></div>
+      <div id="allegato-chip" hidden></div>
+      <form id="modulo" autocomplete="off">
+        <label class="icona" title="Allega file o foto" aria-label="Allega file o foto">📎<input type="file" id="file" hidden></label>
+        <textarea id="input" rows="1" placeholder="Scrivi a Morgana…" aria-label="Messaggio per Morgana"></textarea>
+        <button type="submit" class="icona invia" title="Invia" aria-label="Invia">➤</button>
+      </form>
+    </aside>
+
+    <!-- CENTRO: Morgana -->
+    <main id="centro">
+      <!-- con la chat nascosta: la linguetta per riaprirla -->
+      <button id="btn-chat" type="button" title="Mostra la chat (anche a voce: «mostra la chat»)" aria-label="Mostra la chat"><span>💬</span><b>CHAT</b></button>
+      <div id="orologio" aria-label="Ora e data"><div class="ora">--:--</div><div class="data"></div></div>
+
+      <div id="barra-stato" title="Stato del computer">
+        <span id="st-cpu">CPU —</span><span id="st-ram">RAM —</span><span id="st-gpu"></span><span id="st-pc">⏱ —</span>
+      </div>
+
+      <section id="morgana" aria-label="Morgana" data-stato="attesa">
+        <canvas id="orb"></canvas>
+        <!-- il suo corpo olografico (⚙️ Impostazioni → Il mio aspetto): prende il posto della sfera -->
+        <canvas id="avatar3d" hidden aria-hidden="true"></canvas>
+        <!-- anelli olografici attorno all'orb: girano più veloci quando pensa, diventano azzurri quando ascolta -->
+        <svg class="anelli" viewBox="0 0 200 200" aria-hidden="true">
+          <circle class="a-guida" cx="100" cy="100" r="96"/>
+          <circle class="a-tacche" cx="100" cy="100" r="92.5"/>
+          <circle class="a-segmenti" cx="100" cy="100" r="98.5"/>
+          <circle class="a-scansione" cx="100" cy="100" r="88"/>
+          <circle class="a-interno" cx="100" cy="100" r="64"/>
+          <g class="a-mirini">
+            <path d="M100 0.5 l-3 -0.01 l3 5 l3 -5z"/><path d="M199.5 100 l0.01 -3 l-5 3 l5 3z"/>
+            <path d="M100 199.5 l-3 0.01 l3 -5 l3 5z"/><path d="M0.5 100 l-0.01 -3 l5 3 l-5 3z"/>
+          </g>
+        </svg>
+        <div class="nome">MORGANA</div>
+        <!-- cosa sta facendo, a colpo d'occhio: un segnale e una parola per ogni stato (ascolta, pensa, parla, pronta),
+             e mentre lavora cosa sta usando («Cerco sul web…») -->
+        <div id="stato" class="stato" aria-live="polite">
+          <span class="stato-segno" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>
+          <span id="stato-testo">Mi sto svegliando…</span>
+        </div>
+        <!-- in diretta: cosa sta facendo in sottofondo (3D, video), cosa tiene d'occhio, il prossimo impegno -->
+        <div id="in-diretta" aria-live="polite"></div>
+        <!-- i sottotitoli: cosa le hai detto (piccolo) e cosa risponde, una frase alla volta mentre parla -->
+        <div id="didascalia">
+          <div id="detto"></div>
+          <div id="sottotitolo" aria-hidden="true"></div>
+          <div id="sotto-azioni"></div>
+          <!-- dopo una risposta: 2-3 pulsanti per continuare («E domani?», «Aggiungi un bagno»…) -->
+          <div id="suggeriti"></div>
+        </div>
+      </section>
+
+      <section id="pannello" hidden>
+        <header>
+          <span id="pannello-titolo"></span>
+          <div id="pannello-azioni"></div>
+          <button id="chiudi-pannello" class="icona" aria-label="Chiudi pannello">✕</button>
+        </header>
+        <div id="pannello-corpo"></div>
+      </section>
+
+      <nav id="comandi" aria-label="Comandi">
+        <button id="btn-mic" class="grande" title="Parla con Morgana"><span>🎤</span>Parla</button>
+        <button id="btn-continuo" title="Ascolto sempre attivo: chiamala dicendo 'Morgana'"><span>👂</span>Ascolto continuo</button>
+        <button id="btn-voce" class="attivo" title="Morgana parla ad alta voce"><span>🔊</span>Voce</button>
+        <button id="btn-mappa" title="Mostra il globo"><span>🌍</span>Globo</button>
+        <button id="btn-agenda" title="Impegni e liste"><span>📋</span>Agenda</button>
+        <button id="btn-casa" title="La casa: luci, tapparelle, prese"><span>🏠</span>Casa</button>
+        <button id="btn-trading" title="Trading simulato in autonomia"><span>📈</span>Trading</button>
+        <button id="btn-spese" title="Le tue spese del mese"><span>💶</span>Spese</button>
+        <button id="btn-focus" title="Modalità concentrazione (pomodoro)"><span>🎯</span>Focus</button>
+        <button id="btn-diario" title="Il diario e il riepilogo della giornata"><span>📔</span>Diario</button>
+        <button id="btn-giochi" title="Giochi: allenatore di partite per tutti i giochi (League of Legends compreso), i tuoi giochi e le analisi"><span>🎮</span>Giochi</button>
+        <button id="btn-sistema" title="Stato del computer"><span>🖥️</span>PC</button>
+        <button id="btn-occhio" title="Cosa sto tenendo d'occhio per te (prezzi, meteo, novità sul web, il PC)"><span>👁️</span>Occhio</button>
+        <button id="btn-telefono" title="L'app di Morgana sul telefono: si collega con un codice di 6 cifre"><span>📲</span>Telefono</button>
+        <button id="btn-ologramma" title="Un progetto 3D come ologramma sopra la telecamera, comandato con le mani"><span>🛸</span>Ologramma</button>
+        <button id="btn-impostazioni" title="Impostazioni: la mia voce, il tutorial, il tema, il mio aspetto, quali tasti vedere"><span>⚙️</span>Impostazioni</button>
+      </nav>
+
+      <!-- ALTO A DESTRA: meteo in trasparenza -->
+      <div id="meteo" aria-label="Meteo"></div>
+    </main>
+  </div>
+
+  <!-- IN BASSO: breaking news -->
+  <footer id="notizie" aria-label="Ultime notizie">
+    <div class="etichetta"><span class="punto"></span>BREAKING · <span id="notizie-paese">Mondo</span></div>
+    <div class="nastro"><div id="nastro-testo">Carico le notizie…</div></div>
+  </footer>
+
+  <audio id="audio" crossorigin="anonymous"></audio>
+  <script type="module" src="/static/app.js"></script>
+</body>
+</html>

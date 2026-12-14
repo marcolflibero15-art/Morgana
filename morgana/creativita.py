@@ -1,0 +1,902 @@
+"""Creatività: immagini (scheda video del PC con Z-Image-Turbo, poi Pollinations / Cloudflare), video animati e
+modelli 3D (STL)."""
+import asyncio
+import base64
+import logging
+import random
+import re
+import shutil
+import subprocess
+import sys
+import time
+from pathlib import Path
+from urllib.parse import quote
+
+import httpx
+import numpy as np
+from PIL import Image
+
+from . import giochi_attivi, config, llm, voce
+
+log = logging.getLogger("morgana.creativita")
+FORMATI = {"quadrato": (1024, 1024), "orizzontale": (1280, 720), "verticale": (720, 1280)}
+FORMATI_PC = {"quadrato": (640, 640), "orizzontale": (768, 512), "verticale": (512, 768)}  # misure adatte al modello locale
+SENZA_FINESTRA = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
+
+
+def _nome_file(prefisso: str, estensione: str) -> Path:
+    return config.GENERATI / f"{prefisso}_{time.strftime('%Y%m%d_%H%M%S')}_{random.randint(100, 999)}.{estensione}"
+
+
+def _slug(testo: str) -> str:
+    return re.sub(r"[^a-zA-Z0-9]+", "_", testo).strip("_")[:40] or "modello"
+
+
+# --- Immagini -----------------------------------------------------------------
+# Prima di disegnare, la richiesta diventa una descrizione completa e fedele.
+# Il modello di immagini non sa chi sia «Hinata di Haikyuu»: se la descrizione dice «ragazzo, capelli arancioni
+# spettinati, divisa nera numero 10», lo disegna giusto.
+PROMPT_FEDELE = (
+    "You write prompts for an AI image generator that understands long, natural descriptions. From the user's request "
+    "(often in Italian) and a draft prompt, write ONE English prompt of 80 to 200 words, in plain descriptive "
+    "sentences (not a list of tags). Rules:\n"
+    "1. Keep EVERY element the user asked for: subjects, how many, colors, actions, places, style, mood, framing. "
+    "Nothing missing, nothing swapped.\n"
+    "2. Add nothing that changes the request: no extra characters or animals, no accessories, clothes or objects "
+    "the user did not mention (no glasses, hats, pets...), no different style. You may only add background, "
+    "lighting, camera and detail words.\n"
+    "3. Named characters, real people, places, brands or artworks: describe what they look like (gender, age, hair, "
+    "eyes, clothes and their colors, distinctive marks, typical style; landmarks for places), because the generator "
+    "may not know the names. Keep the name too.\n"
+    "4. If no style is requested, choose the one that fits (photo, anime, illustration...).\n"
+    "5. Order: first the main subject and what it is doing, then its details (faces, clothes, materials, textures), "
+    "then the setting, then light, colors and atmosphere, then the shot. For photos describe it like a photographer "
+    "(e.g. 85mm portrait lens, shallow depth of field, soft window light, golden hour, natural skin texture); for "
+    "illustrations the medium and technique (e.g. clean cel shading, watercolor wash, detailed digital painting); for "
+    "3D renders the render look (e.g. soft studio lighting, physically based materials).\n"
+    "6. Unless the request says otherwise: natural proportions, a clear well-lit face, simple natural hand poses; if "
+    "a whole person, animal or object is requested, all of it in frame (head and feet included) with space around.\n"
+    "7. Text to be written in the image goes in double quotes, exactly as the user wants it; no other writing, "
+    "letters, logos or watermarks anywhere.\n"
+    "Output only the prompt, no comments.")
+
+
+MODIFICA = ("\nThis is an EDIT of the previous image, whose prompt was:\n{precedente}\nWrite the complete prompt of the NEW "
+            "image: keep everything of the previous one that the user did not ask to change (the same person: same face, "
+            "age, hair, skin, clothes; the same place, light and style) and apply only the requested change.")
+
+
+async def prompt_fedele(richiesta: str, bozza: str, precedente: str = "") -> str:
+    """La descrizione per il disegno, fedele alla richiesta dell'utente (la bozza l'ha scritta il cervello).
+    `precedente`: la descrizione dell'immagine di prima, se questa è una sua modifica."""
+    if not richiesta:
+        return bozza
+    try:
+        sistema = PROMPT_FEDELE + (MODIFICA.format(precedente=precedente) if precedente else "")
+        msg, provider = await asyncio.wait_for(llm.chat(  # al massimo qualche secondo: se no va bene la bozza
+            [{"role": "system", "content": sistema},
+             {"role": "user", "content": f"User request: {richiesta}\nDraft prompt: {bozza}"}],
+            max_token=700, temperatura=0.3, preferisci="groq,groq3", locale=False), 12)
+        prompt = re.sub(r"^(prompt:\s*)", "", (msg.content or "").strip().strip('"'), flags=re.I).strip()
+        if len(prompt) >= 20:
+            log.info("Descrizione dell'immagine (%s): %s", provider, prompt[:400])
+            return prompt
+    except Exception as e:
+        log.warning("Descrizione dell'immagine non riscritta: %s", e)
+    return bozza
+
+
+# Il controllo di qualità, come un grafico prima di consegnare: un altro cervello guarda l'immagine e la confronta
+# con la richiesta. Se manca qualcosa o c'è un errore (mani con sei dita, due gatti invece di tre, scritte sbagliate)
+# la si rifà con le correzioni, al massimo due volte, e si tiene la migliore.
+CONTROLLO = (
+    "You are a strict art director checking an AI-generated image before it is shown to the client.\n"
+    "Client request (may be Italian): {richiesta}\nPrompt used: {descrizione}\n"
+    "Check: every requested subject/object is present with the right count, colors, action, place and style; "
+    "nothing important was swapped or invented instead; anatomy is correct (hands with five fingers, arms, legs, "
+    "eyes, faces, animals' limbs); no melted or deformed objects; requested text is spelled exactly; the framing does "
+    "not cut off what the request needs (a head, the feet of a full figure, the object's edges); no smudged areas, "
+    "garbled faces in the background or random letters that nobody asked for.\n"
+    'Reply ONLY with JSON: {{"score": 1-10, "serious": true/false, "problems": ["short problem", ...], "fix": '
+    '"English words to add to the prompt to fix the problems, as positive descriptions (e.g. \\"both hands with five '
+    'fingers, exactly three cats\\")"}}.\n'
+    '"serious" is true ONLY if a person would notice at first glance: something requested is missing or wrong (subject, '
+    'count, color, action, style), extra or missing fingers/limbs, a deformed face, misspelled requested text, the '
+    'main subject cut off by the frame, garbled writing over the subject. Small '
+    'details (a guitar string, a slightly odd paw, lighting taste) are NOT serious.')
+VOTO_BUONO = 7
+
+
+async def controlla_immagine(percorso: Path, richiesta: str, descrizione: str) -> dict | None:
+    """{"voto", "problemi", "correzioni"} oppure None se nessun cervello che vede è disponibile."""
+    import io
+    import json as _json
+
+    try:
+        with Image.open(percorso) as img:
+            img = img.convert("RGB")
+            img.thumbnail((896, 896))
+            buffer = io.BytesIO()
+            img.save(buffer, "JPEG", quality=88)
+        b64 = base64.b64encode(buffer.getvalue()).decode()
+        msg, provider = await asyncio.wait_for(llm.chat([{"role": "user", "content": [
+            {"type": "text", "text": CONTROLLO.format(richiesta=richiesta or descrizione, descrizione=descrizione)},
+            {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{b64}"}}]}],
+            visione=True, max_token=400, temperatura=0.1, attesa=30, locale=False), 60)
+        trovato = re.search(r"\{.*\}", msg.content or "", re.S)
+        dati = _json.loads(trovato.group(0)) if trovato else {}
+        try:
+            voto = int(float(dati.get("score")))
+        except (TypeError, ValueError):
+            voto = 0
+        if not 1 <= voto <= 10:
+            # Un cervello di riserva ha risposto senza voto: letto come «0», l'immagine veniva rifatta tre
+            # volte per niente. Una risposta senza voto vale «non controllata»: si consegna
+            log.info("Controllo dell'immagine (%s) senza un voto valido: la consegno così", provider)
+            return None
+        esito = {"voto": voto, "grave": bool(dati.get("serious", False)),
+                 "problemi": [str(p) for p in dati.get("problems", [])][:5], "correzioni": str(dati.get("fix", ""))[:300]}
+        log.info("Controllo dell'immagine (%s): voto %d%s %s", provider, esito["voto"],
+                 " GRAVE" if esito["grave"] else "", esito["problemi"])
+        return esito
+    except Exception as e:
+        log.info("Controllo dell'immagine non fatto: %s", e)
+        return None
+
+
+async def genera_immagine(descrizione: str, formato: str = "quadrato", seme: int | None = None,
+                          richiesta: str = "", riferimento: str | Path | None = None, forza: float = 0.6,
+                          precedente: str = "", controllo: bool = True, suffisso: str = "") -> Path:
+    """`richiesta`: le parole dell'utente, per una descrizione fedele (vedi prompt_fedele). `riferimento`: l'immagine
+    da modificare (si parte da lei), `forza` quanto cambiarla, `precedente` la sua descrizione. Con `controllo` un
+    cervello che vede la controlla e, se serve, la si rifà (al massimo tre tentativi in tutto). `suffisso`: parole
+    da aggiungere sempre in fondo (es. lo sfondo bianco per i modelli 3D)."""
+    descrizione = await prompt_fedele(richiesta, descrizione, precedente) + suffisso
+    seme = seme or random.randint(1, 999_999_999)
+    migliore, voto_migliore, tentativi = None, -1, 3 if controllo else 1
+    for tentativo in range(tentativi):
+        percorso = await _disegna(descrizione, formato, seme + tentativo * 7919, riferimento, forza)
+        if not controllo:
+            return percorso
+        esito = await controlla_immagine(percorso, richiesta, descrizione)
+        if esito is None:  # nessuno che possa guardarla: si consegna così
+            return percorso
+        if esito["voto"] > voto_migliore:
+            if migliore:
+                migliore.unlink(missing_ok=True)
+            migliore, voto_migliore = percorso, esito["voto"]
+        else:
+            percorso.unlink(missing_ok=True)
+        if esito["voto"] >= VOTO_BUONO and not esito["grave"]:  # piccoli difetti: si consegna
+            break
+        if esito["correzioni"] and esito["correzioni"].lower() not in descrizione.lower():
+            descrizione = f"{descrizione} {esito['correzioni'].strip().rstrip('.')}."
+        log.info("Immagine da rifare (tentativo %d, voto %d): %s", tentativo + 1, esito["voto"], esito["problemi"])
+    globals()["ultima_descrizione"] = descrizione
+    return migliore
+
+
+ultima_descrizione = ""  # la descrizione davvero usata per l'ultima immagine (per modificarla dopo)
+
+
+async def _disegna(descrizione: str, formato: str, seme: int, riferimento=None, forza: float = 0.6) -> Path:
+    """Un'immagine: sulla scheda video del PC (anche partendo da un'immagine di riferimento), se no online."""
+    larghezza, altezza = FORMATI.get(formato, FORMATI["quadrato"])
+    destinazione = _nome_file("immagine", "jpg")
+    errori = []
+
+    # 1) Sulla scheda video del PC: gratis, senza limiti, senza internet
+    if voce.locale_installata():
+        finita = None
+        try:
+            await asyncio.to_thread(voce.avvia_locale)
+            stato = await voce.stato_locale() if await voce.server_locale_pronto(40) else None
+            # Z-Image sale sulla scheda video un pezzo alla volta e ci sta insieme alla voce; il vecchio modello
+            # no: per lui la voce Qwen si fa da parte per qualche secondo
+            if not (stato or {}).get("z_image"):
+                finita = await voce.fai_posto_alle_immagini()
+            if stato is not None:
+                l, a = FORMATI_PC.get(formato, FORMATI_PC["quadrato"])
+                async with giochi_attivi.Lavoro(), httpx.AsyncClient(timeout=600) as c:  # la prima volta il modello si carica (~20 s)
+                    r = await c.post(f"http://127.0.0.1:{config.VOCE_LOCALE_PORTA}/immagine",
+                                     json={"descrizione": descrizione, "larghezza": l, "altezza": a, "seme": seme % 2**31,
+                                           "formato": formato, "riferimento": str(riferimento or ""), "forza": forza})
+                if r.status_code == 200:
+                    destinazione.write_bytes(r.content)
+                    return destinazione
+                errori.append(f"PC {r.status_code}: {r.text[:120]}")
+        except Exception as e:
+            errori.append(f"PC: {e}")
+        finally:
+            if finita:
+                finita()
+
+    # 2) Pollinations (online; ormai spesso chiede di pagare)
+    try:
+        if config.POLLINATIONS_KEY:
+            url = f"https://gen.pollinations.ai/image/{quote(descrizione, safe='')}"
+            parametri = {"width": larghezza, "height": altezza, "seed": seme, "key": config.POLLINATIONS_KEY}
+        else:
+            url = f"https://image.pollinations.ai/prompt/{quote(descrizione, safe='')}"
+            parametri = {"width": larghezza, "height": altezza, "seed": seme, "nologo": "true", "model": "flux"}
+        async with httpx.AsyncClient(timeout=180, follow_redirects=True) as c:
+            r = await c.get(url, params=parametri)
+        if r.status_code == 200 and r.headers.get("content-type", "").startswith("image"):
+            destinazione.write_bytes(r.content)
+            return destinazione
+        errori.append(f"Pollinations {r.status_code}")
+    except Exception as e:
+        errori.append(f"Pollinations: {e}")
+
+    # 2) Cloudflare Workers AI (gratis fino a ~200 immagini al giorno, serve account)
+    if config.CLOUDFLARE_ACCOUNT_ID and config.CLOUDFLARE_API_TOKEN:
+        try:
+            async with httpx.AsyncClient(timeout=120) as c:
+                r = await c.post(
+                    f"https://api.cloudflare.com/client/v4/accounts/{config.CLOUDFLARE_ACCOUNT_ID}"
+                    "/ai/run/@cf/black-forest-labs/flux-1-schnell",
+                    headers={"Authorization": f"Bearer {config.CLOUDFLARE_API_TOKEN}"},
+                    json={"prompt": descrizione, "steps": 8, "seed": seme % 2_000_000_000},  # 8: il massimo del modello
+                )
+            dati = r.json()
+            if dati.get("success"):
+                destinazione.write_bytes(base64.b64decode(dati["result"]["image"]))
+                return destinazione
+            errori.append(f"Cloudflare: {dati.get('errors')}")
+        except Exception as e:
+            errori.append(f"Cloudflare: {e}")
+
+    raise RuntimeError("Nessun servizio di immagini disponibile: " + "; ".join(errori))
+
+
+# --- Video ----------------------------------------------------------------------
+INQUADRATURE = [
+    "wide establishing shot, cinematic lighting",
+    "medium shot, cinematic, detailed",
+    "close-up detail shot, shallow depth of field",
+    "dramatic low angle, epic atmosphere",
+]
+
+
+# Il video è fatto di clip da 4 secondi, ognuna riparte dall'ultimo fotogramma della precedente: ogni clip ha la sua
+# parte della scena (inizio, svolgimento, fine), così il video racconta l'azione invece di ripetere lo stesso gesto.
+# Il modello del video segue meglio descrizioni complete: l'azione, poi com'è fatto chi si muove (ripetuto in ogni
+# parte, così resta uguale), l'ambiente, la telecamera, la luce.
+PROMPT_VIDEO = (
+    "You write prompts for an AI image-to-video model (LTX-Video). The video is made of {n} consecutive clip(s) of 4 "
+    "seconds; each clip starts from the last frame of the previous one. The first frame is already drawn from this "
+    "prompt: {immagine}\nFrom the user's request (often in Italian) write {n} English paragraph(s), one per clip, each "
+    "of 80 to 150 words, as a JSON list of strings. Each paragraph starts directly with the main action in one "
+    "sentence, then: the specific movements, gestures and expressions; how the subjects look (the same appearance as "
+    "in the first frame, described again in every paragraph); the background and how it moves (wind, water, lights, "
+    "smoke); the camera (static, slow push-in, pan, tracking shot...); light and colors. Together the paragraphs tell "
+    "the requested action from beginning to end, with smooth, natural, physically plausible motion and no cuts or "
+    "scene changes. Keep every element of the request, add nothing different. Output only the JSON list.")
+
+
+def _paragrafi(testo: str, n: int) -> list[str]:
+    """Le parti della scena scritte dal cervello: una lista JSON (o, se ha scritto solo testo, quel testo)."""
+    import json as _json
+
+    testo = (testo or "").strip()
+    trovato = re.search(r"\[.*\]", testo, re.S)
+    parti = []
+    if trovato:
+        try:
+            parti = [str(p).strip() for p in _json.loads(trovato.group(0)) if len(str(p).strip()) > 40]
+        except ValueError:
+            parti = []
+    if not parti and len(testo) > 40 and not testo.startswith(("[", "{")):
+        parti = [testo.strip('"')]
+    return (parti + parti[-1:] * n)[:n] if parti else []
+
+
+async def _prompt_video(richiesta: str, descrizione: str, n: int = 1) -> list[str]:
+    """Le descrizioni del movimento, una per clip."""
+    try:
+        msg, _ = await asyncio.wait_for(llm.chat(
+            [{"role": "system", "content": PROMPT_VIDEO.format(immagine=descrizione, n=n)},
+             {"role": "user", "content": f"User request: {richiesta or descrizione}"}],
+            max_token=700 + 300 * n, temperatura=0.4, preferisci="groq,groq3", locale=False), 20)
+        parti = _paragrafi(msg.content, n)
+        if parti:
+            return parti
+    except Exception as e:
+        log.info("Descrizione del movimento non scritta: %s", e)
+    return [f"{descrizione}. The subjects move naturally, gentle camera push-in, smooth cinematic motion."] * n
+
+
+async def _video_vero(descrizione: str, secondi: int, richiesta: str) -> Path:
+    """Clip vere (LTX-Video): la prima immagine con Z-Image (controllata), poi ogni clip riparte dall'ultimo fotogramma
+    della precedente con la sua parte della scena, e alla fine si uniscono e si rifiniscono."""
+    prima = await genera_immagine(descrizione, "orizzontale", richiesta=richiesta)
+    quante = max(1, min(3, round(secondi / 4)))  # da 4 a 12 secondi
+    movimenti = await _prompt_video(richiesta, ultima_descrizione or descrizione, quante)
+    for i, m in enumerate(movimenti):
+        log.info("Movimento del video (parte %d): %s", i + 1, m[:300])
+    clip, partenza = [], prima
+    # la voce resta sulla scheda video: il video lavora a pezzi e le sta accanto
+    for i in range(quante):
+        uscita = _nome_file(f"clip{i + 1}", "mp4")
+        async with giochi_attivi.Lavoro(), httpx.AsyncClient(timeout=1800) as c:
+            r = await c.post(f"http://127.0.0.1:{config.VOCE_LOCALE_PORTA}/video",
+                             json={"immagine": str(partenza), "descrizione": movimenti[i], "uscita": str(uscita),
+                                   "fotogrammi": 97, "seme": random.randint(1, 2**31 - 1)})
+        if r.status_code != 200:
+            if clip:
+                break  # le clip già fatte bastano
+            raise RuntimeError(f"il video non è riuscito: {r.text[:300]}")
+        esito = r.json()
+        clip.append(Path(esito["video"]))
+        partenza = Path(esito["ultimo"])
+    destinazione = _nome_file("video", "mp4")
+    try:
+        await asyncio.to_thread(_rifinisci_video, clip, destinazione)
+    except Exception as e:  # noqa: BLE001  la rifinitura è un di più: se non riesce, le clip unite come sono
+        log.warning("Rifinitura del video non riuscita (%s %s): unisco le clip come sono", e,
+                    str(getattr(e, "stderr", "") or "")[-300:])
+        _unisci_clip(clip, destinazione)
+    for p in clip:
+        p.unlink(missing_ok=True)
+        p.with_name(p.stem + "_ultimo.jpg").unlink(missing_ok=True)
+    return destinazione
+
+
+def _unisci_clip(clip: list[Path], destinazione: Path) -> None:
+    """Le clip una dopo l'altra, senza toccarle."""
+    import imageio_ffmpeg
+
+    if len(clip) == 1:
+        shutil.copyfile(clip[0], destinazione)
+        return
+    elenco = destinazione.with_suffix(".txt")
+    elenco.write_text("".join(f"file '{p.as_posix()}'\n" for p in clip), encoding="utf-8")
+    try:
+        subprocess.run([imageio_ffmpeg.get_ffmpeg_exe(), "-loglevel", "error", "-y", "-f", "concat", "-safe", "0", "-i",
+                        str(elenco), "-c", "copy", str(destinazione)], check=True, timeout=120, creationflags=SENZA_FINESTRA)
+    finally:
+        elenco.unlink(missing_ok=True)
+
+
+def _misura_video(percorso: Path) -> tuple[int, int, float]:
+    """(larghezza, altezza, secondi) di un video, letti da ffmpeg."""
+    import imageio_ffmpeg
+
+    r = subprocess.run([imageio_ffmpeg.get_ffmpeg_exe(), "-hide_banner", "-i", str(percorso)], capture_output=True,
+                       text=True, timeout=30, creationflags=SENZA_FINESTRA)
+    misura = re.search(r"Video:.*?, (\d{2,5})x(\d{2,5})\b", r.stderr or "")
+    durata = re.search(r"Duration: (\d+):(\d+):([\d.]+)", r.stderr or "")
+    if not misura:
+        raise RuntimeError("video illeggibile")
+    secondi = int(durata.group(1)) * 3600 + int(durata.group(2)) * 60 + float(durata.group(3)) if durata else 0.0
+    return int(misura.group(1)), int(misura.group(2)), secondi
+
+
+def _rifinisci_video(clip: list[Path], destinazione: Path, fps: int = 24) -> None:
+    """Le clip unite in un video solo e rifinito: dalla seconda clip in poi si toglie il primo fotogramma (è uguale
+    all'ultimo della clip prima: con il doppione, a ogni giunta il video «inciampava»), poi si porta a 720 righe
+    (1280x720 circa), si toglie il leggero tremolio dei granelli, un velo di nitidezza, una breve dissolvenza in
+    chiusura e una compressione di qualità che parte subito anche sul telefono."""
+    import imageio_ffmpeg
+
+    misure = [_misura_video(p) for p in clip]
+    larghezza, altezza, _ = misure[0]
+    totale = sum(s for _, _, s in misure) - (len(clip) - 1) / fps
+    lato = "-2:720" if larghezza >= altezza else "720:-2"
+    ingressi, filtri = [], []
+    for i, p in enumerate(clip):
+        ingressi += ["-i", str(p)]
+        filtri.append(f"[{i}:v]{'trim=start_frame=1,' if i else ''}setpts=PTS-STARTPTS,fps={fps},"
+                      f"scale={larghezza}:{altezza},setsar=1[c{i}]")
+    unite = "".join(f"[c{i}]" for i in range(len(clip))) + f"concat=n={len(clip)}:v=1:a=0[u]"
+    finale = (f"[u]scale={lato}:flags=lanczos,hqdn3d=1.2:1.2:3:3,unsharp=5:5:0.55:5:5:0,"
+              f"fade=t=out:st={max(0.0, totale - 0.45):.2f}:d=0.45,format=yuv420p[v]")
+    provvisorio = destinazione.with_name(destinazione.stem + "_rifinito.mp4")
+    try:
+        subprocess.run([imageio_ffmpeg.get_ffmpeg_exe(), "-loglevel", "error", "-y", *ingressi, "-filter_complex",
+                        ";".join(filtri + [unite, finale]), "-map", "[v]", "-c:v", "libx264", "-preset", "slow",
+                        "-crf", "17", "-movflags", "+faststart", str(provvisorio)],
+                       check=True, timeout=600, capture_output=True, creationflags=SENZA_FINESTRA)
+        if provvisorio.stat().st_size < 10_000:
+            raise RuntimeError("video rifinito vuoto")
+        provvisorio.replace(destinazione)
+    finally:
+        provvisorio.unlink(missing_ok=True)
+    log.info("Video rifinito: %d clip, %.1f s, da %dx%d a 720 righe", len(clip), totale, larghezza, altezza)
+
+
+async def genera_video(descrizione: str, scene: list[str] | None = None, secondi: int = 10, richiesta: str = "") -> Path:
+    """Video vero (clip animate dall'IA sulla scheda video) se il modello è scaricato; se no il video di prima:
+    alcune immagini coerenti animate con zoom lento e dissolvenze."""
+    if voce.locale_installata():
+        await asyncio.to_thread(voce.avvia_locale)
+        stato = await voce.stato_locale() if await voce.server_locale_pronto(40) else None
+        if (stato or {}).get("video"):
+            return await _video_vero(descrizione, secondi, richiesta)
+    if not scene:
+        scene = [f"{descrizione}, {inq}" for inq in INQUADRATURE]
+    scene = scene[:6]
+    seme = random.randint(1, 999_999)
+    immagini = []
+    for i, s in enumerate(scene):  # una alla volta: il servizio gratuito non ama le richieste in parallelo
+        immagini.append(await genera_immagine(s, "orizzontale", seme + i, controllo=False))
+    secondi = max(4, min(int(secondi or 10), 40))
+    return await asyncio.to_thread(_monta_video, immagini, secondi)
+
+
+def _monta_video(immagini: list[Path], secondi: int, fps: int = 24) -> Path:
+    import imageio.v2 as imageio
+
+    dimensione = (1280, 720)
+    grande = (int(dimensione[0] * 1.15), int(dimensione[1] * 1.15))
+    from PIL import ImageOps
+
+    # ritaglio al formato del video (16:9) invece di deformare le immagini
+    quadri = [ImageOps.fit(Image.open(p).convert("RGB"), grande, Image.LANCZOS) for p in immagini]
+    per_scena = max(2, int(secondi * fps / len(quadri)))
+    dissolvenza = min(int(0.7 * fps), per_scena // 3)
+
+    def ken_burns(img: Image.Image, t: float, verso: int) -> Image.Image:
+        # zoom lento dall'immagine intera al 87% centrale, con una leggera panoramica. Il ritaglio si fa con le
+        # frazioni di pixel (non arrotondato al pixel intero): niente tremolio, il movimento scorre liscio.
+        # Parte e arriva piano (ease in-out), come una telecamera vera
+        t = t * t * (3 - 2 * t)
+        z = 1 + 0.15 * t
+        w, h = grande[0] / z, grande[1] / z
+        x = (grande[0] - w) / 2 + verso * (grande[0] - w) * 0.3 * (t - 0.5)
+        y = (grande[1] - h) / 2
+        return img.transform(dimensione, Image.EXTENT, (x, y, x + w, y + h), Image.BICUBIC)
+
+    destinazione = _nome_file("video", "mp4")
+    scrittore = imageio.get_writer(str(destinazione), fps=fps, codec="libx264", quality=7, pixelformat="yuv420p",
+                                   ffmpeg_params=["-preset", "slow", "-movflags", "+faststart"])
+    try:
+        for i, img in enumerate(quadri):
+            verso = 1 if i % 2 == 0 else -1
+            for k in range(per_scena):
+                quadro = ken_burns(img, k / (per_scena - 1), verso)
+                if i < len(quadri) - 1 and k >= per_scena - dissolvenza:
+                    alfa = (k - (per_scena - dissolvenza) + 1) / (dissolvenza + 1)
+                    quadro = Image.blend(quadro, ken_burns(quadri[i + 1], 0, -verso), alfa)
+                scrittore.append_data(np.asarray(quadro))
+    finally:
+        scrittore.close()
+    return destinazione
+
+
+# --- Modelli 3D con l'IA: immagine -> forma vera (TripoSG), rifinita da Blender ---------------------------------
+# Per personaggi, animali, statuine e oggetti dalla forma complessa: prima un'immagine fatta apposta (un solo oggetto,
+# intero, su sfondo bianco, di tre quarti), poi la scheda video la trasforma in un modello 3D dettagliato. Il codice
+# OpenSCAD resta per i pezzi tecnici con le misure (scatole, supporti, staffe).
+# Il modello 3D nasce dalla sagoma e dalle ombre dell'immagine: un oggetto solo, tutto dentro con un po' di spazio
+# attorno (se è tagliato, nel 3D manca quel pezzo), visto di tre quarti e un po' dall'alto (si capiscono davanti, lato
+# e sopra), luce morbida senza ombre portate (un'ombra diventerebbe un pezzo), materiali opachi (riflessi e
+# trasparenze confondono la forma), parti robuste (quelle sottilissime si rompono in stampa)
+PER_IL_3D = (", a single isolated object, the whole object fully visible and centered with empty space around it, "
+             "three-quarter front view from slightly above, plain pure white background, soft diffuse studio lighting, "
+             "no cast shadows, no floor or ground, no text, crisp clean silhouette, solid opaque matte materials, "
+             "sturdy well-defined parts, highly detailed figurine")
+# I modelli uscivano a volte «non stagni» (stagno=False nel registro: buchi o spigoli aperti che lo slicer
+# rifiuta o stampa male). Se dopo la pulizia non è chiuso, o se si vuole il piedistallo, il modello si «rifonde» in
+# un solido unico (rimesh a voxel, un decimo di millimetro circa: i dettagli restano), si tolgono i frammenti volanti
+# e si alleggerisce. Stampa STAGNO=1/0 e FACCE=n: li legge rifinisci_con_blender.
+RIFINITURA_BLENDER = r'''
+import sys, bpy, bmesh
+argomenti = sys.argv[sys.argv.index("--") + 1:]
+ingresso, uscita = argomenti[:2]
+altezza = float(argomenti[2]) if len(argomenti) > 2 else 100.0
+con_base = len(argomenti) > 3 and argomenti[3] == "1"
+bpy.ops.wm.read_factory_settings(use_empty=True)
+bpy.ops.wm.stl_import(filepath=ingresso)
+oggetto = bpy.context.selected_objects[0]
+bpy.context.view_layer.objects.active = oggetto
+
+def pulisci():
+    bpy.ops.object.mode_set(mode="EDIT")
+    bpy.ops.mesh.select_all(action="SELECT")
+    bpy.ops.mesh.remove_doubles(threshold=0.02)        # punti doppi: un pezzo solo, senza crepe
+    bpy.ops.mesh.delete_loose()                         # frammenti sparsi che lo slicer non saprebbe stampare
+    bpy.ops.mesh.fill_holes(sides=0)                    # chiuso, «stagno»: si stampa senza buchi
+    bpy.ops.mesh.normals_make_consistent(inside=False)  # tutte le facce verso fuori
+    bpy.ops.object.mode_set(mode="OBJECT")
+
+def stagno(o):
+    bm = bmesh.new(); bm.from_mesh(o.data)
+    chiuso = len(bm.edges) > 0 and all(e.is_manifold for e in bm.edges)
+    bm.free()
+    return chiuso
+
+def limiti(o):
+    vs = [o.matrix_world @ v.co for v in o.data.vertices]
+    return [min(v[i] for v in vs) for i in range(3)], [max(v[i] for v in vs) for i in range(3)]
+
+pulisci()
+if con_base:  # un piedistallo rotondo che entra un po' nei piedi: rifuso insieme diventa un pezzo solo
+    lo, hi = limiti(oggetto)
+    raggio = max(hi[0] - lo[0], hi[1] - lo[1]) / 2 * 0.85 + 3
+    spessore = max(3.0, altezza * 0.04)
+    bpy.ops.mesh.primitive_cylinder_add(vertices=128, radius=raggio, depth=spessore,
+                                        location=((lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2, lo[2] - spessore / 2 + 0.8))
+    base = bpy.context.active_object
+    bpy.ops.object.select_all(action="DESELECT")
+    base.select_set(True); oggetto.select_set(True)
+    bpy.context.view_layer.objects.active = oggetto
+    bpy.ops.object.join()
+if con_base or not stagno(oggetto):
+    # la grana della rifusione viene dalla superficie: al massimo circa 1,2 milioni di facce (una griglia fissa
+    # finissima su un oggetto grande ne faceva decine di milioni e 30 GB di RAM)
+    bm = bmesh.new(); bm.from_mesh(oggetto.data)
+    superficie = sum(f.calc_area() for f in bm.faces)
+    bm.free()
+    rifusione = oggetto.modifiers.new("chiudi", "REMESH")
+    rifusione.mode = "VOXEL"
+    rifusione.voxel_size = max(0.12, (2.0 * superficie / 1200000) ** 0.5)
+    rifusione.adaptivity = 0.0
+    bpy.ops.object.modifier_apply(modifier=rifusione.name)
+    facce = len(oggetto.data.polygons)
+    if facce > 170000:  # più leggero per lo slicer (e per separare i pezzi qui sotto), la forma resta
+        alleggerisci = oggetto.modifiers.new("alleggerisci", "DECIMATE")
+        alleggerisci.ratio = 170000 / facce
+        bpy.ops.object.modifier_apply(modifier=alleggerisci.name)
+    # i frammenti volanti (polvere dell'IA): restano solo i pezzi grandi
+    bpy.ops.object.mode_set(mode="EDIT")
+    bpy.ops.mesh.select_all(action="SELECT")
+    bpy.ops.mesh.separate(type="LOOSE")
+    bpy.ops.object.mode_set(mode="OBJECT")
+    pezzi = [o for o in bpy.context.scene.objects if o.type == "MESH"]
+    grande = max(len(o.data.vertices) for o in pezzi)
+    for o in pezzi:
+        if len(o.data.vertices) < grande * 0.02:
+            bpy.data.objects.remove(o, do_unlink=True)
+    pezzi = [o for o in bpy.context.scene.objects if o.type == "MESH"]
+    bpy.ops.object.select_all(action="DESELECT")
+    for o in pezzi:
+        o.select_set(True)
+    oggetto = max(pezzi, key=lambda o: len(o.data.vertices))
+    bpy.context.view_layer.objects.active = oggetto
+    if len(pezzi) > 1:
+        bpy.ops.object.join()
+    pulisci()
+bpy.ops.object.transform_apply(location=True, rotation=True, scale=True)
+lo, hi = limiti(oggetto)
+oggetto.location = (-(lo[0] + hi[0]) / 2, -(lo[1] + hi[1]) / 2, -lo[2])  # appoggiato sul piano, al centro
+bpy.ops.object.transform_apply(location=True, rotation=False, scale=False)
+bpy.ops.object.select_all(action="DESELECT")
+oggetto.select_set(True)
+print("STAGNO=" + ("1" if stagno(oggetto) else "0"))
+print("FACCE=%d" % len(oggetto.data.polygons))
+bpy.ops.wm.stl_export(filepath=uscita, export_selected_objects=True)
+'''
+
+
+def trova_blender() -> str | None:
+    """Blender installato (il più recente), anche quello di Steam."""
+    candidati = sorted(Path(r"C:\Program Files\Blender Foundation").glob("Blender */blender.exe"), reverse=True)
+    candidati += [Path(r"C:\Program Files (x86)\Steam\steamapps\common\Blender\blender.exe")]
+    return next((str(c) for c in candidati if c.exists()), shutil.which("blender"))
+
+
+ultimo_stagno = None  # l'ultima rifinitura: il modello è chiuso (stampabile)? None = non si sa
+
+
+def rifinisci_con_blender(stl: Path, altezza_mm: float = 100, base: bool = False) -> bool:
+    """Blender in sottofondo (senza finestre): toglie i difetti che rovinano una stampa, lo chiude se serve e
+    (base=True) gli mette il piedistallo. False se Blender non c'è o non ce l'ha fatta."""
+    global ultimo_stagno
+    ultimo_stagno = None
+    blender = trova_blender()
+    if not blender:
+        return False
+    script = stl.with_suffix(".rifinitura.py")
+    script.write_text(RIFINITURA_BLENDER, encoding="utf-8")
+    rifinito = stl.with_name(stl.stem + "_rifinito.stl")
+    try:
+        # priorità bassa: se intanto l'utente usa il PC (o gioca), Blender gli lascia il passo
+        r = subprocess.run([blender, "--background", "--factory-startup", "--python", str(script), "--", str(stl),
+                            str(rifinito), f"{float(altezza_mm):.1f}", "1" if base else "0"],
+                           capture_output=True, text=True, timeout=600,
+                           creationflags=SENZA_FINESTRA | subprocess.BELOW_NORMAL_PRIORITY_CLASS)
+        if r.returncode == 0 and rifinito.exists() and rifinito.stat().st_size > 1000:
+            rifinito.replace(stl)
+            esito = re.search(r"STAGNO=(\d)", r.stdout or "")
+            ultimo_stagno = bool(int(esito.group(1))) if esito else None
+            facce = re.search(r"FACCE=(\d+)", r.stdout or "")
+            log.info("Blender: modello %s, %s facce", "chiuso" if ultimo_stagno else "NON chiuso",
+                     facce.group(1) if facce else "?")
+            return True
+        log.warning("Blender non ha rifinito il modello: %s", (r.stderr or r.stdout)[-600:])
+        return False
+    except subprocess.TimeoutExpired:  # (subprocess.run chiude Blender da solo): resta il modello com'era
+        log.warning("Blender ci mette troppo a rifinire il modello: lo lascio com'è")
+        return False
+    finally:
+        script.unlink(missing_ok=True)
+        rifinito.unlink(missing_ok=True)
+
+
+def apri_in_blender(percorso: str | Path) -> bool:
+    """Apre il modello in Blender per modificarlo a mano (solo quando l'utente lo chiede)."""
+    blender = trova_blender()
+    if not blender or not Path(percorso).exists():
+        return False
+    p = str(Path(percorso)).replace("\\", "/")
+    importa = "bpy.ops.wm.stl_import" if p.lower().endswith(".stl") else "bpy.ops.import_scene.gltf"
+    subprocess.Popen([blender, "--python-expr",
+                      f"import bpy; bpy.ops.wm.read_factory_settings(use_empty=True); {importa}(filepath=r'{p}')"])
+    return True
+
+
+async def modello_3d_ia(descrizione: str, richiesta: str = "", altezza_mm: float = 100,
+                        immagine: str | Path | None = None, base: bool = False) -> dict:
+    """{"stl", "glb", "immagine", "misure_mm", "blender", "stagno", "base"}: il modello 3D dalla descrizione (o da
+    un'immagine). base=True: con il piedistallo."""
+    if not voce.locale_installata():
+        raise RuntimeError("serve il programma della scheda video di Morgana (installalo dal pannello Voci)")
+    await asyncio.to_thread(voce.avvia_locale)
+    stato = await voce.stato_locale() if await voce.server_locale_pronto(40) else None
+    if not (stato or {}).get("modello3d"):
+        raise RuntimeError("sto ancora scaricando il modello per il 3D (circa 8 GB, si scarica da solo in "
+                           "sottofondo): riprova più tardi, oppure per un pezzo tecnico uso OpenSCAD")
+    if immagine is None:
+        immagine = await genera_immagine(descrizione, "quadrato", richiesta=(
+            f"{richiesta} (è l'immagine da cui fare un modello 3D: un solo oggetto intero su sfondo bianco)"
+            if richiesta else ""), suffisso=PER_IL_3D)
+    base = _nome_file(_slug(descrizione.split(",")[0]), "3d").with_suffix("")
+    # la voce resta sulla scheda video: il 3D lavora a pezzi e le sta accanto
+    async with giochi_attivi.Lavoro(), httpx.AsyncClient(timeout=1800) as c:  # di solito 1-3 minuti; la prima volta carica il modello
+        r = await c.post(f"http://127.0.0.1:{config.VOCE_LOCALE_PORTA}/modello3d",
+                         json={"immagine": str(immagine), "uscita": str(base), "altezza_mm": altezza_mm})
+    if r.status_code != 200:
+        raise RuntimeError(f"il modello 3D non è riuscito: {r.text[:300]}")
+    esito = r.json()
+    stl = Path(esito["stl"])
+    blender = await asyncio.to_thread(rifinisci_con_blender, stl, altezza_mm, base)
+    stagno = ultimo_stagno if blender else esito.get("stagno")
+    misure = esito["misure_mm"]
+    if blender:
+        misure = _misure_stl(stl) or misure  # con il piedistallo è un po' più largo e più alto
+    log.info("Modello 3D (IA%s): %s, %s mm, stagno=%s", " + Blender" if blender else "", stl.name, misure, stagno)
+    return {"stl": stl, "glb": Path(esito["glb"]), "immagine": Path(immagine), "misure_mm": misure,
+            "blender": blender, "stagno": stagno, "base": base and blender}
+
+
+def stima_stampa(stl: Path) -> dict | None:
+    """Quanto filamento (PLA) e quanto tempo, circa, con le impostazioni più comuni (pareti 2-3, riempimento 15%,
+    strato 0,2 mm). Solo un'idea: il numero giusto lo dà lo slicer. None se il modello non è un solido chiuso."""
+    try:
+        dati = stl.read_bytes()
+        n = int(np.frombuffer(dati[80:84], dtype="<u4")[0])
+        t = np.frombuffer(dati[84:84 + n * 50], dtype=[("n", "<f4", (3,)), ("v", "<f4", (9,)), ("a", "<u2")])["v"]
+        t = t.reshape(-1, 3, 3).astype(np.float64)
+        volume = abs(np.einsum("ij,ij->i", t[:, 0], np.cross(t[:, 1], t[:, 2])).sum()) / 6000.0  # cm³
+        superficie = np.linalg.norm(np.cross(t[:, 1] - t[:, 0], t[:, 2] - t[:, 0]), axis=1).sum() / 200.0  # cm²
+    except Exception:  # noqa: BLE001
+        return None
+    if volume <= 0.05:
+        return None
+    # pareti (circa 1,2 mm su tutta la superficie, non più del pezzo intero) + 15% del resto
+    pareti = min(volume, superficie * 0.12)
+    grammi = (pareti + (volume - pareti) * 0.15) * 1.24
+    ore = max(0.3, grammi / 11.0)  # una stampante comune fa circa 10-12 g all'ora
+    return {"grammi": int(round(float(grammi))), "ore": round(float(ore), 1), "volume_cm3": round(float(volume), 1)}
+
+
+def stima_a_parole(stl: Path) -> str:
+    s = stima_stampa(stl)
+    if not s:
+        return ""
+    ore = s["ore"]
+    tempo = f"{round(ore * 60)} minuti" if ore < 1 else f"{ore:.1f} ore".replace(".0 ", " ").replace(".", ",")
+    return f" Per stamparlo servono circa {s['grammi']} g di PLA e {tempo} (stima: il numero giusto lo dà lo slicer)."
+
+
+def _misure_stl(stl: Path) -> list[float] | None:
+    """Larghezza, profondità e altezza (mm) di un STL binario."""
+    try:
+        dati = stl.read_bytes()
+        n = int(np.frombuffer(dati[80:84], dtype="<u4")[0])
+        tri = np.frombuffer(dati[84:84 + n * 50], dtype=[("n", "<f4", (3,)), ("v", "<f4", (9,)), ("a", "<u2")])
+        v = tri["v"].reshape(-1, 3)
+        return [round(float(x), 1) for x in (v.max(axis=0) - v.min(axis=0))]
+    except Exception:  # noqa: BLE001
+        return None
+
+
+# --- Modelli 3D da codice (OpenSCAD) ------------------------------------------------
+CARTELLA_OPENSCAD = config.MODELLI_LOCALI.parent / "openscad"  # versione portatile, senza installazione
+
+
+def trova_openscad() -> str | None:
+    portatili = sorted(CARTELLA_OPENSCAD.glob("*/openscad.exe"), reverse=True)  # la più recente per prima
+    candidati = [
+        config.OPENSCAD_PERCORSO,
+        *map(str, portatili),
+        shutil.which("openscad"),
+        r"C:\Program Files\OpenSCAD\openscad.exe",
+        r"C:\Program Files (x86)\OpenSCAD\openscad.exe",
+        r"C:\Program Files\OpenSCAD (Nightly)\openscad.exe",
+    ]
+    for c in candidati:
+        if c and Path(c).exists():
+            return c
+    return None
+
+
+def _openscad(nome: str, codice: str) -> tuple[Path | None, Path, str | None]:
+    base = _nome_file(_slug(nome), "scad")
+    base.write_text(codice, encoding="utf-8")
+    eseguibile = trova_openscad()
+    if not eseguibile:
+        return None, base, "OPENSCAD_NON_INSTALLATO"
+    stl = base.with_suffix(".stl")
+    r = subprocess.run(
+        [eseguibile, "-o", str(stl), str(base)],
+        capture_output=True, text=True, timeout=300, creationflags=SENZA_FINESTRA,
+    )
+    if r.returncode != 0 or not stl.exists():
+        return None, base, (r.stderr or r.stdout or "errore sconosciuto")[-1500:]
+    return stl, base, None
+
+
+async def modello_da_codice(nome: str, codice: str):
+    return await asyncio.to_thread(_openscad, nome, codice)
+
+
+# --- Modelli 3D da immagine (rilievo o litofania) -------------------------------------
+def immagine_a_stl(percorso_immagine: str | Path, tipo: str = "litofania", larghezza_mm: float = 100) -> Path:
+    """Trasforma una foto in un modello stampabile.
+    - litofania: lastra sottile che, illuminata da dietro, mostra la foto (scuro = più spesso)
+    - rilievo: bassorilievo, le parti chiare sono più alte
+    """
+    larghezza_mm = max(20.0, min(float(larghezza_mm or 100), 250.0))
+    img = Image.open(percorso_immagine).convert("L")
+    passo = 0.4 if larghezza_mm <= 120 else larghezza_mm / 300  # millimetri per pixel
+    px_w = int(larghezza_mm / passo)
+    px_h = max(2, int(px_w * img.height / img.width))
+    a = np.asarray(img.resize((px_w, px_h), Image.LANCZOS), dtype=np.float32) / 255.0
+    if tipo == "rilievo":
+        z = 2.0 + a * 3.0
+    else:
+        z = 0.8 + (1.0 - a) * 2.4
+    z = np.flipud(z)  # la parte alta dell'immagine va verso +Y
+    destinazione = _nome_file(f"{tipo}", "stl")
+    _scrivi_stl(_triangoli_da_altezze(z, passo), destinazione)
+    return destinazione
+
+
+def _triangoli_da_altezze(z: np.ndarray, passo: float) -> np.ndarray:
+    """Superficie chiusa (stampabile): sopra la mappa di altezze, sotto un piano, ai lati le pareti."""
+    righe, colonne = z.shape
+    X, Y = np.meshgrid(np.arange(colonne) * passo, np.arange(righe) * passo)
+    sopra = np.stack([X, Y, z], axis=-1)
+    sotto = np.stack([X, Y, np.zeros_like(z)], axis=-1)
+    blocchi = []
+
+    def griglia(v, su: bool):
+        a, b, c, d = v[:-1, :-1], v[:-1, 1:], v[1:, :-1], v[1:, 1:]
+        if su:
+            blocchi.extend([np.stack([a, b, d], -2), np.stack([a, d, c], -2)])
+        else:
+            blocchi.extend([np.stack([a, d, b], -2), np.stack([a, c, d], -2)])
+
+    def parete(pT, qT, p0, q0, verso: bool):
+        if verso:
+            blocchi.extend([np.stack([p0, q0, qT], -2), np.stack([p0, qT, pT], -2)])
+        else:
+            blocchi.extend([np.stack([q0, p0, pT], -2), np.stack([q0, pT, qT], -2)])
+
+    griglia(sopra, True)
+    griglia(sotto, False)
+    parete(sopra[0, :-1], sopra[0, 1:], sotto[0, :-1], sotto[0, 1:], True)        # davanti
+    parete(sopra[-1, :-1], sopra[-1, 1:], sotto[-1, :-1], sotto[-1, 1:], False)   # dietro
+    parete(sopra[:-1, 0], sopra[1:, 0], sotto[:-1, 0], sotto[1:, 0], False)       # sinistra
+    parete(sopra[:-1, -1], sopra[1:, -1], sotto[:-1, -1], sotto[1:, -1], True)    # destra
+    return np.concatenate([b.reshape(-1, 3, 3) for b in blocchi])
+
+
+def _scrivi_stl(triangoli: np.ndarray, percorso: Path):
+    t = triangoli.astype(np.float32)
+    normali = np.cross(t[:, 1] - t[:, 0], t[:, 2] - t[:, 0])
+    lunghezze = np.linalg.norm(normali, axis=1, keepdims=True)
+    normali = normali / np.where(lunghezze == 0, 1, lunghezze)
+    dati = np.zeros(len(t), dtype=[("n", "<f4", (3,)), ("v", "<f4", (9,)), ("a", "<u2")])
+    dati["n"] = normali
+    dati["v"] = t.reshape(-1, 9)
+    with open(percorso, "wb") as f:
+        f.write(b"STL creato da Morgana".ljust(80, b" "))
+        f.write(np.uint32(len(t)).tobytes())
+        f.write(dati.tobytes())
+
+
+# --- I pezzi di un modello 3D: il nome vero e a cosa serve ognuno (per l'ologramma) --------------------------------
+# I file STL non hanno nomi («Pezzo 1, 2…»). La pagina dell'ologramma prepara un'immagine sola: nel riquadro 0 il
+# modello intero, negli altri lo stesso modello con un pezzo alla volta in arancione. Un cervello che vede dice cos'è
+# l'oggetto e, per ogni riquadro, il nome del pezzo e a cosa serve. La risposta resta salvata: la volta dopo è subito
+# pronta, senza consumare altro.
+PEZZI_3D = (
+    "This picture is a contact sheet of renders of ONE 3D model, with a number in the corner of each tile. Tile 0 "
+    "shows the whole model in grey.{altri}\nModel file name: «{modello}». Part names found in the file (often generic "
+    "or missing): {nomi}.\n"
+    "Identify the object{cosa}. Reply ONLY with JSON: "
+    '{{"oggetto": {{"nome": "...", "funzione": "..."}}, "pezzi": [{{"n": 1, "nome": "...", "funzione": "..."}}]}}\n'
+    'Write in Italian. "nome": 1 to 3 words, the usual name of that object or part (e.g. «Ruota anteriore», '
+    '«Coperchio», «Staffa di fissaggio», «Braccio sinistro»); a meaningful file name may be used, translated. '
+    '"funzione": what it does or what it is for, at most 12 plain words. If unsure, give the most likely answer and '
+    'start the function with «Probabilmente». No brands.')
+PEZZI_FILE = config.DATI / "pezzi_ologrammi.json"
+MAX_PEZZI_SALVATI = 300
+
+
+def _pulisci_testo(testo, massimo: int) -> str:
+    t = re.sub(r"\s+", " ", str(testo or "")).strip().strip("\"'«»").strip()
+    return (t[:1].upper() + t[1:])[:massimo] if t else ""
+
+
+async def riconosci_pezzi(immagine_b64: str, nome_modello: str, nomi: list[str]) -> dict | None:
+    """{"oggetto": {"nome", "funzione"}, "pezzi": [{"n", "nome", "funzione"}]} oppure None (nessun cervello che vede,
+    o una risposta senza senso)."""
+    import json as _json
+
+    n = len(nomi)
+    testo = PEZZI_3D.format(
+        altri=(f" Tiles 1 to {n} show the same model with ONE part highlighted in orange (the rest faint)." if n > 1
+               else ""),
+        modello=_pulisci_testo(nome_modello, 80) or "?",
+        nomi=", ".join(f"{i + 1}: {_pulisci_testo(x, 40)}" for i, x in enumerate(nomi)) if n > 1 else "-",
+        cosa=" and every highlighted part (one entry per tile, n = tile number)" if n > 1
+        else ' and say what it is for ("pezzi" can be empty)')
+    try:
+        msg, provider = await asyncio.wait_for(llm.chat([{"role": "user", "content": [
+            {"type": "text", "text": testo},
+            {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{immagine_b64}"}}]}],
+            visione=True, max_token=1200, temperatura=0.2, attesa=40, locale=False), 90)
+        trovato = re.search(r"\{.*\}", msg.content or "", re.S)
+        dati = _json.loads(trovato.group(0)) if trovato else {}
+    except Exception as e:  # noqa: BLE001
+        log.info("Pezzi del modello non riconosciuti: %s", e)
+        return None
+    oggetto = dati.get("oggetto") if isinstance(dati.get("oggetto"), dict) else {}
+    esito = {"oggetto": {"nome": _pulisci_testo(oggetto.get("nome"), 50),
+                         "funzione": _pulisci_testo(oggetto.get("funzione"), 160)}, "pezzi": []}
+    visti = set()
+    for p in dati.get("pezzi") or []:
+        try:
+            k = int(p.get("n"))
+        except (AttributeError, TypeError, ValueError):
+            continue
+        nome = _pulisci_testo(p.get("nome"), 40)
+        if 1 <= k <= n and nome and k not in visti:
+            visti.add(k)
+            esito["pezzi"].append({"n": k, "nome": nome, "funzione": _pulisci_testo(p.get("funzione"), 140)})
+    if not esito["oggetto"]["nome"] and not esito["pezzi"]:
+        return None
+    log.info("Pezzi del modello «%s» riconosciuti (%s): %s; %d pezzi", nome_modello[:60], provider,
+             esito["oggetto"]["nome"], len(esito["pezzi"]))
+    return esito
+
+
+def pezzi_salvati(chiave: str) -> dict | None:
+    import json as _json
+
+    try:
+        return _json.loads(PEZZI_FILE.read_text(encoding="utf-8")).get(chiave)
+    except (OSError, ValueError, AttributeError):
+        return None
+
+
+def salva_pezzi(chiave: str, esito: dict) -> None:
+    """Le risposte più recenti restano (al massimo MAX_PEZZI_SALVATI modelli)."""
+    import json as _json
+
+    try:
+        tutti = _json.loads(PEZZI_FILE.read_text(encoding="utf-8"))
+        if not isinstance(tutti, dict):
+            tutti = {}
+    except (OSError, ValueError):
+        tutti = {}
+    tutti.pop(chiave, None)
+    tutti[chiave] = esito
+    tutti = dict(list(tutti.items())[-MAX_PEZZI_SALVATI:])
+    temporaneo = PEZZI_FILE.with_suffix(".tmp")
+    temporaneo.write_text(_json.dumps(tutti, ensure_ascii=False), encoding="utf-8")
+    temporaneo.replace(PEZZI_FILE)

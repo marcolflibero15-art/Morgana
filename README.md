@@ -1,0 +1,39 @@
+# Morgana
+
+Morgana è un'assistente personale per Windows e Android, in italiano. Parla e ascolta, ha un volto olografico e
+una sola memoria condivisa tra computer e telefono.
+
+## Cosa sa fare
+
+- **Sul PC**: apre e chiude app, sistema le finestre (anche con i gesti delle mani davanti alla webcam), mette la
+  musica con qualsiasi app, legge documenti e schermate, cerca sul web le informazioni aggiornate.
+- **Agenda**: promemoria, impegni, liste, spese, diario, avvisi all'ora giusta.
+- **Telefono**: un'app Android che continua la stessa conversazione, con chiamate e avvisi di Morgana; senza PC
+  acceso funziona anche da sola.
+- **Ologramma e 3D**: il volto olografico, modelli 3D da smontare e guardare da vicino, immagini disegnate sulla
+  scheda video.
+- **Sicurezza**: chiede conferma prima delle azioni delicate, riconosce la voce del proprietario e non manda niente
+  a nessuno senza il suo sì.
+
+La guida completa, con tutte le frasi da dire, è in [GUIDA.html](GUIDA.html).
+
+## Cosa serve
+
+- Windows 10 o 11 e Python 3.11 (se manca, `installa.bat` lo installa).
+- Una chiave gratuita di **Groq** (il cervello). Facoltative: **Google Gemini** (la vista), **OpenRouter**
+  (cervelli di riserva), **ElevenLabs** (la voce più naturale). Nessuna chiede la carta di credito.
+- Facoltativi: una webcam per i gesti, una scheda video NVIDIA per la voce e le immagini sul PC.
+
+## Installazione
+
+1. Scarica il progetto (**Code → Download ZIP**) ed estrailo.
+2. Doppio clic su `installa.bat`.
+3. Avvia Morgana con l'icona sul Desktop o con `avvia_morgana.bat`. Al primo avvio si apre la schermata delle
+   chiavi: sotto ogni servizio c'è il link per farne una gratis.
+
+L'app per Android si crea con `app_telefono/crea_app.ps1` (servono Java 17 e gli strumenti Android).
+
+## I tuoi dati
+
+Chiavi, impostazioni, memoria e conversazioni restano sul tuo PC, in `%LOCALAPPDATA%\Morgana`: in questo progetto
+non c'è niente di personale.

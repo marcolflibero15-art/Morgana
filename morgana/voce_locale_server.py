@@ -1,0 +1,711 @@
+"""Il programma della scheda video di Morgana: immagini (Z-Image), video (LTX), modelli 3D (TripoSG), sfondi tolti.
+
+Gira in un ambiente Python separato (in AppData\\Local\\Morgana\\voce_locale, fuori da OneDrive): Morgana lo avvia da
+sola e gli chiede i lavori su http://127.0.0.1:<porta>. Si chiude quando si chiude Morgana.
+La voce (Qwen3-TTS) sta nel suo programma, voce_qwen_server.py.
+"""
+import argparse
+import io
+import json
+import os
+import sys
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+from voce_comune import (chiamata_di_morgana, codifica_utf8, niente_rallentamenti, precedenza_alla_voce,
+                         sorveglia_morgana)
+
+codifica_utf8()
+parser = argparse.ArgumentParser()
+parser.add_argument("--porta", type=int, default=8766)
+parser.add_argument("--genitore", type=int, default=0)
+parser.add_argument("--modelli", default="")
+args = parser.parse_args()
+if args.modelli:
+    os.environ["HF_HOME"] = args.modelli  # i modelli scaricati restano nella cartella della voce locale
+os.environ["HF_HUB_DISABLE_XET"] = "1"  # il download «xet» su questo PC si fermava: quello classico riprende da solo
+
+import numpy as np  # noqa: E402
+import torch  # noqa: E402
+
+_errore = ""  # l'ultimo errore grave (lo si vede in /stato)
+
+
+# --- Immagini (scheda video) -------------------------------------------------------------
+# Z-Image-Turbo (Tongyi-MAI, licenza Apache 2.0): segue la descrizione come le IA online (capisce frasi lunghe e
+# dettagliate, scrive anche le scritte), 1024 pixel in 8 passi. I pesi stanno in RAM "compressi" a 8 bit (fp8) e
+# salgono sulla scheda video un blocco alla volta: così ci sta negli 8 GB insieme alla voce Qwen.
+# Finché non è scaricato si usa il vecchio Stable Diffusion 1.5 (DreamShaper 8).
+_immagini = None
+_z_image = False  # True: _immagini è Z-Image-Turbo
+_ultimo_uso_immagini = 0.0
+# RLock e non Lock: il 3D e il video, con la scheda video già presa, chiamano immagini_nella_ram() che la riprende.
+# Con un Lock normale restavano fermi per sempre ad aspettare sé stessi (le prove, ferme 20 minuti)
+_lock_immagini = threading.RLock()
+MODELLO_IMMAGINI = "Tongyi-MAI/Z-Image-Turbo"
+MODELLO_IMMAGINI_VECCHIO = "Lykon/dreamshaper-8"
+NEGATIVO = "blurry, lowres, deformed, bad anatomy, extra limbs, text, watermark, signature"
+MISURE = {"quadrato": (1024, 1024), "orizzontale": (1280, 720), "verticale": (720, 1280)}
+
+
+# il "disegnatore" a 16 bit in un file solo (12 GB) dal repository di ComfyUI: gli stessi pesi di quello ufficiale
+# a 32 bit (25 GB), che tanto la scheda video usa a 16 bit; metà download
+DISEGNATORE_16BIT = ("Comfy-Org/Z-Image-Turbo", "split_files/diffusion_models/z_image_turbo_bf16.safetensors")
+FILE_Z_IMAGE = ["*.json", "tokenizer/*", "text_encoder/*.safetensors", "vae/*.safetensors"]  # quelli che servono
+_z_trovato: tuple[str, str] = ("", "")
+
+
+def _completo(radice: str, indice: str) -> bool:
+    """Tutti i pezzi elencati nell'indice di un modello ci sono."""
+    try:
+        with open(os.path.join(radice, indice), encoding="utf-8") as f:
+            pezzi = set(json.load(f)["weight_map"].values())
+    except (OSError, ValueError, KeyError):
+        return False
+    return all(os.path.exists(os.path.join(radice, os.path.dirname(indice), p)) for p in pezzi)
+
+
+def cartella_z_image() -> tuple[str, str]:
+    """(cartella di Z-Image-Turbo, file del disegnatore a 16 bit o "") se il download è completo, ("", "") se no."""
+    global _z_trovato
+    from huggingface_hub import hf_hub_download, snapshot_download
+
+    if _z_trovato[0]:
+        return _z_trovato
+    try:
+        radice = os.path.abspath(snapshot_download(MODELLO_IMMAGINI, local_files_only=True, allow_patterns=FILE_Z_IMAGE))
+    except Exception:  # noqa: BLE001
+        return "", ""
+    if not (_completo(radice, "text_encoder/model.safetensors.index.json")
+            and os.path.exists(os.path.join(radice, "vae", "diffusion_pytorch_model.safetensors"))):
+        return "", ""
+    try:
+        disegnatore = hf_hub_download(*DISEGNATORE_16BIT, local_files_only=True)
+    except Exception:  # noqa: BLE001
+        disegnatore = ""
+    if disegnatore or _completo(radice, "transformer/diffusion_pytorch_model.safetensors.index.json"):
+        _z_trovato = (radice, disegnatore)
+    return _z_trovato
+
+
+def _carica_z_image(cartella: str, disegnatore: str):
+    from diffusers import ZImagePipeline, ZImageTransformer2DModel
+    from diffusers.hooks import apply_group_offloading, apply_layerwise_casting
+
+    extra = {}
+    if disegnatore:
+        extra["transformer"] = ZImageTransformer2DModel.from_single_file(
+            disegnatore, config=cartella, subfolder="transformer", torch_dtype=torch.bfloat16, local_files_only=True)
+    pipe = ZImagePipeline.from_pretrained(cartella, torch_dtype=torch.bfloat16, local_files_only=True, **extra)
+    gpu, cpu = torch.device("cuda"), torch.device("cpu")
+    # pesi a 8 bit (si calcola comunque a 16): metà memoria, qualità quasi identica. Il disegnatore sa da sé quali
+    # suoi pezzi delicati restano a 16 bit (il tempo e la descrizione)
+    pipe.transformer.enable_layerwise_casting(storage_dtype=torch.float8_e4m3fn, compute_dtype=torch.bfloat16)
+    apply_layerwise_casting(pipe.text_encoder, storage_dtype=torch.float8_e4m3fn, compute_dtype=torch.bfloat16)
+    for parte in (pipe.transformer, pipe.text_encoder):
+        # un blocco alla volta sulla scheda video, il successivo arriva mentre si calcola il precedente
+        apply_group_offloading(parte, onload_device=gpu, offload_device=cpu, offload_type="block_level",
+                               num_blocks_per_group=1, use_stream=True)
+    pipe.vae.to(gpu)
+    pipe.vae.enable_tiling()  # l'immagine finale si "sviluppa" a riquadri: meno memoria, accanto alla voce
+    print(f"immagini: precedenza alla voce su {precedenza_alla_voce(pipe.transformer, pipe.text_encoder)} blocchi",
+          flush=True)
+    return pipe
+
+
+def _carica_vecchio():
+    from diffusers import DPMSolverMultistepScheduler, StableDiffusionPipeline
+
+    try:
+        pipe = StableDiffusionPipeline.from_pretrained(MODELLO_IMMAGINI_VECCHIO, torch_dtype=torch.float16, variant="fp16")
+    except Exception:  # noqa: BLE001
+        pipe = StableDiffusionPipeline.from_pretrained(MODELLO_IMMAGINI_VECCHIO, torch_dtype=torch.float16)
+    pipe.scheduler = DPMSolverMultistepScheduler.from_config(
+        pipe.scheduler.config, use_karras_sigmas=True, algorithm_type="dpmsolver++", final_sigmas_type="sigma_min")
+    return pipe
+
+
+def _misura(formato: str, larghezza: int, altezza: int) -> tuple[int, int]:
+    if formato not in MISURE:
+        formato = "orizzontale" if larghezza > altezza * 1.2 else "verticale" if altezza > larghezza * 1.2 else "quadrato"
+    return MISURE[formato]
+
+
+_modifica = None  # lo stesso Z-Image, per «modifica l'immagine di prima» (parte da quella invece che da zero)
+
+
+def _misura_di(immagine) -> tuple[int, int]:
+    """La misura più vicina a quella di un'immagine, multipla di 16 (come vuole il modello), circa 1 megapixel."""
+    l, a = immagine.size
+    scala = (1024 * 1024 / (l * a)) ** 0.5
+    return max(512, int(l * scala) // 16 * 16), max(512, int(a * scala) // 16 * 16)
+
+
+PAUSA_GIOCO = threading.Event()  # la accende Morgana quando l'utente è in partita (modalità gioco)
+
+
+def niente_gioco():
+    if PAUSA_GIOCO.is_set():
+        raise RuntimeError("PAUSA_GIOCO: L'utente sta giocando, la scheda video è del gioco")
+
+
+def _ferma_se_gioca(pipe, passo, t, argomenti):
+    """Controllo a ogni passo del 3D e del video: se comincia una partita ci si ferma subito (si rifà dopo)."""
+    niente_gioco()
+    return argomenti
+
+
+def genera_immagine(descrizione: str, larghezza: int, altezza: int, seme: int, formato: str = "",
+                    riferimento: str = "", forza: float = 0.6) -> bytes:
+    """`riferimento`: un'immagine da cui partire (la stessa scena o persona, cambiata come dice la descrizione);
+    `forza`: quanto cambiarla (0.4 = poco, 0.8 = molto)."""
+    global _immagini, _z_image, _ultimo_uso_immagini, _modifica
+    niente_gioco()
+
+    with _lock_immagini:
+        if _immagini is None:
+            cartella, disegnatore = cartella_z_image()
+            if cartella:
+                _immagini, _z_image = _carica_z_image(cartella, disegnatore), True
+            else:
+                _immagini, _z_image = _carica_vecchio(), False
+        _ultimo_uso_immagini = time.time()
+        inizio = time.time()
+        if _z_image:
+            _immagini.vae.to("cuda")  # dopo i 5 minuti di riposo era tornato nella RAM
+        if _z_image and riferimento and os.path.exists(riferimento):
+            from diffusers import ZImageImg2ImgPipeline
+            from PIL import Image
+
+            if _modifica is None:  # stessi pezzi già caricati: niente memoria in più
+                _modifica = ZImageImg2ImgPipeline(**_immagini.components)
+            partenza = Image.open(riferimento).convert("RGB")
+            larghezza, altezza = _misura(formato, larghezza, altezza) if formato in MISURE else _misura_di(partenza)
+            partenza = partenza.resize((larghezza, altezza), Image.LANCZOS)
+            forza = max(0.2, min(0.9, float(forza)))
+            # il modello fa solo una parte dei passi (quelli della «forza»): così ne fa comunque circa 9
+            immagine = _modifica(prompt=descrizione, image=partenza, strength=forza, width=larghezza, height=altezza,
+                                 num_inference_steps=max(9, round(9 / forza)), guidance_scale=0.0,
+                                 generator=torch.Generator("cpu").manual_seed(seme)).images[0]
+            torch.cuda.empty_cache()
+        elif _z_image:
+            larghezza, altezza = _misura(formato, larghezza, altezza)
+            # Turbo: 9 passi (8 calcoli del modello) e niente "guidance", come indicano i suoi autori
+            immagine = _immagini(prompt=descrizione, width=larghezza, height=altezza, num_inference_steps=9,
+                                 guidance_scale=0.0, generator=torch.Generator("cpu").manual_seed(seme)).images[0]
+            torch.cuda.empty_cache()
+        else:
+            _immagini.to("cuda")
+            immagine = _immagini(descrizione, negative_prompt=NEGATIVO, num_inference_steps=22, guidance_scale=6.5,
+                                 width=larghezza, height=altezza,
+                                 generator=torch.Generator("cuda").manual_seed(seme)).images[0]
+        print(f"immagine {larghezza}x{altezza} ({'Z-Image' if _z_image else 'SD 1.5'}) in {time.time() - inizio:.1f}s",
+              flush=True)
+    buffer = io.BytesIO()
+    immagine.save(buffer, "JPEG", quality=94)
+    return buffer.getvalue()
+
+
+# --- Modelli 3D da un'immagine (TripoSG, VAST-AI, licenza MIT) ---------------------------------------------------
+# Da una foto o da un'immagine creata (un oggetto, un personaggio, un animale) fa un modello 3D vero, con la sua forma
+# dettagliata, invece dei solidi semplici del codice. Lo sfondo lo toglie RMBG-1.4 (Bria, uso personale).
+# La voce di Morgana resta sulla scheda video: il «cervello» del 3D (2,7 GB) sta nella
+# RAM e sale sulla scheda un blocco alla volta (group offload, come Z-Image e il video); il lettore d'immagini DINOv2
+# sale solo per il momento in cui guarda la foto. Così bastano ~2 GB accanto alla voce, invece di 5.
+CARTELLA_TRIPOSG = os.path.join(os.environ.get("LOCALAPPDATA", ""), "Morgana", "voce_locale", "triposg")  # il codice
+_triposg = None
+_rmbg = None
+_triposg_a_pezzi = False
+
+
+def _carica_triposg():
+    global _triposg, _rmbg, _triposg_a_pezzi
+    from diffusers.hooks import apply_group_offloading
+    from huggingface_hub import snapshot_download
+
+    for cartella in (CARTELLA_TRIPOSG, os.path.join(CARTELLA_TRIPOSG, "scripts")):
+        if cartella not in sys.path:
+            sys.path.insert(0, cartella)
+    from briarmbg import BriaRMBG
+    from triposg.pipelines.pipeline_triposg import TripoSGPipeline
+    # diffusers 0.42 carica i pezzi «di terzi» nominati in model_index.json solo se sono già importati (per sicurezza
+    # non esegue da solo codice che il modello nomina): si importano qui, dal codice di TripoSG già installato
+    import triposg.models.autoencoders.autoencoder_kl_triposg  # noqa: F401
+    import triposg.models.transformers.triposg_transformer  # noqa: F401
+    import triposg.schedulers.scheduling_rectified_flow  # noqa: F401
+
+    if _triposg is None:
+        cartella = cartella_diretta("VAST-AI/TripoSG") or snapshot_download("VAST-AI/TripoSG", local_files_only=True)
+        _triposg = TripoSGPipeline.from_pretrained(cartella, torch_dtype=torch.float16)
+        # tutto a 16 bit: alcuni pezzi arrivano a 32 e poi «mat1 and mat2 must have the same dtype» (prova)
+        _triposg.to("cpu", torch.float16)
+        _rmbg = BriaRMBG.from_pretrained(snapshot_download("briaai/RMBG-1.4"))
+        _rmbg.eval()
+    if not _triposg_a_pezzi:
+        gpu, cpu = torch.device("cuda"), torch.device("cpu")
+        apply_group_offloading(_triposg.transformer, onload_device=gpu, offload_device=cpu, offload_type="block_level",
+                               num_blocks_per_group=1, use_stream=True)
+        # DINOv2 guarda la foto una volta sola: sale tutto insieme, poi torna giù (niente fretta, niente «stream»)
+        apply_group_offloading(_triposg.image_encoder_dinov2, onload_device=gpu, offload_device=cpu,
+                               offload_type="block_level", num_blocks_per_group=1)
+        blocchi = precedenza_alla_voce(_triposg.transformer, _triposg.vae, sposta=(_triposg.vae,))
+        print(f"3D: precedenza alla voce su {blocchi} blocchi", flush=True)
+        _triposg_a_pezzi = True
+    _triposg.vae.to("cuda")  # piccolo (0,5 GB): serve alla fine per tirare fuori la superficie
+
+
+def _triposg_nella_ram():
+    """Le parti del 3D che stanno intere sulla scheda video tornano nella RAM (il resto ci torna da solo)."""
+    if _triposg is not None:
+        _triposg.vae.to("cpu")
+    if _rmbg is not None:
+        _rmbg.to("cpu")
+    torch.cuda.empty_cache()
+
+
+# GB liberi VERI sulla scheda video (con il 3D già caricato a pezzi) per lavorare con 2048 o 1536 punti.
+# con la voce caricata (1,0 GB liberi) 2048 punti andavano a 1,1 s per passo: va bene. Sotto, meno punti.
+PUNTI_GB = {2048: 0.9, 1536: 0.6}
+MINIMO_GB = 0.5  # sotto questo la scheda è davvero piena (un gioco, un programma pesante): meglio dirlo subito
+
+
+def libera_gb() -> float:
+    """GB liberi sulla scheda video contando TUTTI i programmi. Su Windows torch.cuda.mem_get_info vede solo questo
+    programma: diceva 7 GB liberi con la voce Qwen caricata (un altro programma) e ne restava 1,5."""
+    import subprocess
+
+    try:
+        r = subprocess.run(["nvidia-smi", "--query-gpu=memory.free", "--format=csv,noheader,nounits"],
+                           capture_output=True, text=True, timeout=5, creationflags=0x08000000)  # senza finestra
+        return int(r.stdout.split()[0]) / 1024
+    except Exception:  # noqa: BLE001
+        return torch.cuda.mem_get_info()[0] / 1e9
+
+
+def scheda_libera(serve_gb: float, cosa: str):
+    """Su Windows, se la scheda video è piena, il driver NVIDIA non dà errore: sposta tutto nella memoria normale e
+    diventa lentissimo (un modello 3D è rimasto fermo 20 minuti). Se proprio non c'è posto, lo si dice."""
+    if not torch.cuda.is_available():
+        return
+    torch.cuda.empty_cache()
+    libera = libera_gb()
+    print(f"{cosa}: scheda video libera {libera:.1f} GB (ne servono almeno {serve_gb})", flush=True)
+    if libera < serve_gb:
+        raise RuntimeError(f"la scheda video è occupata (libera {libera:.1f} GB, per {cosa} ne servono almeno "
+                           f"{serve_gb}): chiudi i giochi o i programmi pesanti e riprova")
+
+
+PIATTO_MM = 220.0  # il lato più lungo che entra nelle stampanti più comuni
+
+
+def _liscia(forma, passi: int = 12) -> None:
+    """La superficie esce dai «cubetti» (marching cubes) con dei gradini piccoli: una lisciatura Taubin li toglie senza
+    far dimagrire la forma (su una sfera di prova lo scarto dal tondo vero scende di circa il 40%, il volume resta
+    quello). Nessun punto si sposta più di tre quarti di cubetto: dove la superficie è strana non nascono punte."""
+    import trimesh
+
+    try:
+        prima = forma.vertices.copy()
+        trimesh.smoothing.filter_taubin(forma, lamb=0.5, nu=0.52, iterations=passi)
+        spostamento = forma.vertices - prima
+        limite = max(forma.extents) / 512 * 0.75
+        norma = np.linalg.norm(spostamento, axis=1)
+        troppo = norma > limite
+        spostamento[troppo] *= (limite / norma[troppo])[:, None]
+        forma.vertices = prima + spostamento
+    except Exception as e:  # la forma resta com'era
+        print(f"3D: lisciatura non riuscita ({e})", flush=True)
+
+
+def genera_modello3d(immagine: str, uscita: str, altezza_mm: float = 100, facce: int = 150000, seme: int = 0) -> dict:
+    """Immagine -> modello 3D: un file .glb (per vederlo) e uno .stl alto `altezza_mm` (per stamparlo)."""
+    import trimesh
+
+    niente_gioco()
+    with _lock_immagini:
+        inizio = time.time()
+        immagini_nella_ram()  # le immagini lasciano libera la scheda video (la voce resta)
+        scheda_libera(MINIMO_GB, "il modello 3D")
+        print("3D: carico TripoSG...", flush=True)
+        _carica_triposg()
+        from image_process import prepare_image
+
+        try:
+            print(f"3D: tolgo lo sfondo ({time.time() - inizio:.0f}s)", flush=True)
+            _rmbg.to("cuda")
+            foto = prepare_image(immagine, bg_color=np.array([1.0, 1.0, 1.0]), rmbg_net=_rmbg)
+            _rmbg.to("cpu")
+            torch.cuda.empty_cache()
+            # se la scheda è piena Windows non dà errore ma sposta tutto nella RAM e si va a 18-42 s per passo invece
+            # di meno di un secondo: con poco posto meno dettagli (i «punti» sono la memoria di lavoro del modello)
+            libera = libera_gb()
+            punti = 2048 if libera >= PUNTI_GB[2048] else 1536 if libera >= PUNTI_GB[1536] else 1024
+            print(f"3D: costruisco la forma, 50 passi, {punti} punti (libera {libera:.1f} GB, "
+                  f"{time.time() - inizio:.0f}s)", flush=True)
+            with torch.no_grad():
+                uscita_modello = _triposg(image=foto, generator=torch.Generator(device="cuda").manual_seed(seme),
+                                          num_inference_steps=50, guidance_scale=7.0, num_tokens=punti,
+                                          callback_on_step_end=_ferma_se_gioca,
+                                          use_flash_decoder=False).samples[0]  # senza «diso»: va anche su Windows
+            print(f"3D: superficie pronta ({time.time() - inizio:.0f}s)", flush=True)
+            forma = trimesh.Trimesh(uscita_modello[0].astype(np.float32), np.ascontiguousarray(uscita_modello[1]))
+        finally:
+            _triposg_nella_ram()  # la scheda video resta libera per la voce e per giocare
+        _liscia(forma)
+        if len(forma.faces) > facce:  # più leggero per lo slicer e per l'anteprima, senza perdere la forma
+            import pymeshlab
+
+            insieme = pymeshlab.MeshSet()
+            insieme.add_mesh(pymeshlab.Mesh(vertex_matrix=forma.vertices, face_matrix=forma.faces))
+            insieme.meshing_merge_close_vertices()
+            # triangoli ben fatti (niente aghi), nessuno girato al contrario, la forma resta chiusa com'era
+            # e le parti piatte restano piatte
+            insieme.meshing_decimation_quadric_edge_collapse(targetfacenum=facce, qualitythr=0.5, preservenormal=True,
+                                                             preservetopology=True, optimalplacement=True,
+                                                             planarquadric=True, autoclean=True)
+            m = insieme.current_mesh()
+            forma = trimesh.Trimesh(m.vertex_matrix(), m.face_matrix())
+        # in piedi (TripoSG ha l'asse Y in alto, le stampanti Z), appoggiato sul piano e alto quanto chiesto
+        forma.apply_transform(trimesh.transformations.rotation_matrix(np.pi / 2, [1, 0, 0]))
+        minimo, massimo = forma.bounds
+        forma.apply_translation([-(minimo[0] + massimo[0]) / 2, -(minimo[1] + massimo[1]) / 2, -minimo[2]])
+        forma.apply_scale(float(altezza_mm) / max(forma.extents[2], 1e-6))
+        # Un'auto «alta 10 cm» è uscita lunga 41 cm, più grande del piatto di quasi tutte le stampanti
+        # (22-25 cm): se un lato supera i 22 cm, tutto si rimpicciolisce in proporzione
+        if max(forma.extents) > PIATTO_MM:
+            forma.apply_scale(PIATTO_MM / max(forma.extents))
+        forma.export(uscita + ".stl")
+        forma.export(uscita + ".glb")
+        print(f"modello 3D: {len(forma.faces)} facce, {forma.extents.round(1)} mm, stagno={forma.is_watertight}, "
+              f"in {time.time() - inizio:.1f}s", flush=True)
+        return {"stl": uscita + ".stl", "glb": uscita + ".glb", "facce": int(len(forma.faces)),
+                "misure_mm": [round(float(x), 1) for x in forma.extents], "stagno": bool(forma.is_watertight)}
+
+
+# --- Video veri (LTX-Video 2B 0.9.8 distillato, Lightricks, licenza LTX Open Weights) ------------------------------
+# Da un'immagine (fatta prima con Z-Image, così è bella e fedele) a una clip di circa 4 secondi che si muove davvero.
+# Come per Z-Image: pesi a 8 bit nella RAM, un blocco alla volta sulla scheda video; il lettore di testo T5 (grande)
+# lavora a pezzi anche lui. 8 passi distillati: circa un minuto per clip sulla RTX 3070.
+FILE_LTX = ("Lightricks/LTX-Video", "ltxv-2b-0.9.8-distilled.safetensors")
+LETTORE_T5 = "city96/t5-v1_1-xxl-encoder-bf16"
+_video = None
+PASSI_DISTILLATI = [1000, 993, 987, 981, 975, 909, 725, 0.03]  # quelli indicati da Lightricks per i modelli distillati
+
+
+def _carica_video():
+    global _video
+    from diffusers import AutoencoderKLLTXVideo, FlowMatchEulerDiscreteScheduler, LTXConditionPipeline, LTXVideoTransformer3DModel
+    from diffusers.hooks import apply_group_offloading
+    from transformers import T5EncoderModel, T5TokenizerFast
+
+    if _video is not None:
+        return _video
+    base, t5 = cartella_diretta(FILE_LTX[0]), cartella_diretta(LETTORE_T5)  # scaricati per intero (vedi scarica)
+    pesi = os.path.join(base, FILE_LTX[1])
+    trasformatore = LTXVideoTransformer3DModel.from_single_file(pesi, torch_dtype=torch.bfloat16)
+    vae = AutoencoderKLLTXVideo.from_single_file(pesi, torch_dtype=torch.bfloat16)
+    lettore = T5EncoderModel.from_pretrained(t5, torch_dtype=torch.bfloat16)
+    # i passi «distillati» sono già fissati (PASSI_DISTILLATI): lo spostamento automatico va spento, se no diffusers
+    # chiede «mu» e si ferma (prova)
+    regolatore = FlowMatchEulerDiscreteScheduler.from_pretrained(base, subfolder="scheduler", use_dynamic_shifting=False)
+    pipe = LTXConditionPipeline(scheduler=regolatore,
+                                vae=vae, text_encoder=lettore, tokenizer=T5TokenizerFast.from_pretrained(base, subfolder="tokenizer"),
+                                transformer=trasformatore)
+    gpu, cpu = torch.device("cuda"), torch.device("cpu")
+    pipe.transformer.enable_layerwise_casting(storage_dtype=torch.float8_e4m3fn, compute_dtype=torch.bfloat16)
+    # il lettore T5 resta in bf16 (a pezzi, nella RAM): con i pesi in fp8 i suoi strati «tenuti in fp32» davano
+    # «expected mat1 and mat2 to have the same dtype» (prova); a blocchi sulla scheda ci sta lo stesso
+    apply_group_offloading(pipe.transformer, onload_device=gpu, offload_device=cpu, offload_type="block_level",
+                           num_blocks_per_group=1, use_stream=True)
+    # nel T5 i blocchi stanno un livello più sotto (encoder.block): senza dirlo, diffusers lo caricava TUTTO insieme
+    # (9,5 GB su una scheda da 8) e la scheda restava piena per mezzo video (prova). Senza «stream»: con
+    # lo stream diffusers si confonde sul pezzo condiviso (shared = encoder.embed_tokens); legge una frase sola, basta
+    apply_group_offloading(pipe.text_encoder, onload_device=gpu, offload_device=cpu, offload_type="block_level",
+                           num_blocks_per_group=1, block_modules=["encoder"])
+    # lo «sviluppatore» (VAE) pesa 2,3 GB: intero sulla scheda per tutto il video riempiva la scheda e la voce andava a
+    # metà velocità; a blocchi rallentava tutto (prove). Ora il codificatore (1,3 GB) sale solo per
+    # leggere l'immagine di partenza, il decodificatore (1 GB) solo per sviluppare i fotogrammi alla fine
+    vae = pipe.vae
+    for nome, figlio in vae.named_children():
+        if nome not in ("encoder", "decoder"):
+            figlio.to(gpu)
+    for nome, valore in list(vae.named_buffers(recurse=False)):
+        vae._buffers[nome] = valore.to(gpu)
+
+    def sali(modulo, *_):
+        if next(modulo.parameters()).device.type != "cuda":
+            modulo.to(gpu)
+
+    def scendi(modulo, *_):
+        modulo.to(cpu)
+        torch.cuda.empty_cache()
+
+    vae.encoder.register_forward_pre_hook(sali)
+    vae.encoder.register_forward_hook(scendi)
+    vae.decoder.register_forward_pre_hook(sali)  # torna nella RAM a fine video (genera_video_ltx)
+    # riquadri da 256 invece di 512: lo sviluppo finale occupa meno memoria accanto alla voce
+    vae.enable_tiling(tile_sample_min_height=256, tile_sample_min_width=256, tile_sample_stride_height=192,
+                      tile_sample_stride_width=192)
+    # i fotogrammi si «sviluppano» a gruppi di 16 invece che tutti e 97 insieme: molta meno memoria
+    vae.use_framewise_decoding = True
+    # mentre la voce parla, anche il codificatore/decodificatore (se è sulla scheda in quel momento) va nella RAM
+    blocchi = precedenza_alla_voce(pipe.transformer, pipe.text_encoder, pipe.vae, sposta=(vae.encoder, vae.decoder))
+    print(f"video: precedenza alla voce su {blocchi} blocchi", flush=True)
+    _video = pipe
+    return pipe
+
+
+# Le misure del video (multiple di 32, come vuole il modello, tutte di circa 400 mila punti: stesso tempo e stessa
+# memoria): quella con la forma più vicina all'immagine di partenza
+MISURE_VIDEO = [(832, 480), (768, 512), (640, 640), (512, 768), (480, 832)]
+
+
+def misura_video(larghezza: int, altezza: int) -> tuple[int, int]:
+    forma = larghezza / max(1, altezza)
+    return min(MISURE_VIDEO, key=lambda m: abs(m[0] / m[1] - forma))
+
+
+def genera_video_ltx(immagine: str, descrizione: str, uscita: str, fotogrammi: int = 97, seme: int = 0) -> dict:
+    """Una clip da un'immagine: `fotogrammi` (multipli di 8 più 1: 97 = 4 secondi a 24 al secondo)."""
+    from diffusers.pipelines.ltx.pipeline_ltx_condition import LTXVideoCondition
+    from diffusers.utils import export_to_video
+    from PIL import Image
+
+    niente_gioco()
+    with _lock_immagini:
+        inizio = time.time()
+        immagini_nella_ram()
+        _triposg_nella_ram()  # la scheda video serve al video (la voce resta)
+        scheda_libera(MINIMO_GB, "il video")  # a pezzi (group offload): sta accanto alla voce
+        print("video: carico LTX...", flush=True)
+        pipe = _carica_video()
+        print(f"video: genero ({time.time() - inizio:.0f}s)", flush=True)
+        from PIL import ImageOps
+
+        partenza = Image.open(immagine).convert("RGB")
+        larghezza, altezza = misura_video(partenza.width, partenza.height)
+        # ritagliata giusta, non schiacciata: un'immagine 16:9 messa in 768x512 usciva con tutto più stretto
+        partenza = ImageOps.fit(partenza, (larghezza, altezza), Image.LANCZOS)
+        fotogrammi = max(25, min(161, (int(fotogrammi) - 1) // 8 * 8 + 1))
+
+        def passo_fatto(p, passo, t, argomenti):
+            print(f"video: passo {passo + 1}/{len(PASSI_DISTILLATI)} ({time.time() - inizio:.0f}s, scheda: "
+                  f"{torch.cuda.memory_allocated() / 2**30:.1f} GB usati, {torch.cuda.memory_reserved() / 2**30:.1f} "
+                  f"tenuti)", flush=True)
+            return _ferma_se_gioca(p, passo, t, argomenti)
+
+        try:
+            quadri = pipe(conditions=[LTXVideoCondition(image=partenza, frame_index=0)], prompt=descrizione,
+                          negative_prompt="worst quality, inconsistent motion, blurry, jittery, distorted, watermark",
+                          width=larghezza, height=altezza, num_frames=fotogrammi, timesteps=PASSI_DISTILLATI,
+                          guidance_scale=1.0, decode_timestep=0.05, decode_noise_scale=0.025, image_cond_noise_scale=0.0,
+                          callback_on_step_end=passo_fatto,
+                          generator=torch.Generator("cpu").manual_seed(seme), output_type="pil").frames[0]
+        finally:
+            pipe.vae.encoder.to("cpu")  # finito il video la scheda torna libera per la voce
+            pipe.vae.decoder.to("cpu")
+            torch.cuda.empty_cache()
+        export_to_video(quadri, uscita, fps=24, quality=9)  # quasi senza perdite: la rifinitura viene dopo
+        ultimo = uscita.rsplit(".", 1)[0] + "_ultimo.jpg"
+        quadri[-1].save(ultimo, quality=95)  # per continuare con la clip successiva
+        print(f"video {larghezza}x{altezza}, {len(quadri)} fotogrammi in {time.time() - inizio:.1f}s", flush=True)
+        return {"video": uscita, "ultimo": ultimo, "secondi": round(len(quadri) / 24, 1)}
+
+
+# --- I modelli nuovi si scaricano da soli, in sottofondo -------------------------
+# Uno alla volta, finché non ci sono tutti: se il PC si spegne a metà, alla prossima accensione si continua.
+# I modelli grandi in cartelle «dirette» (modelli\diretti\<nome>): lì un download interrotto riprende da dove era
+# (nella cache normale ripartiva da zero a ogni riavvio, e con la linea lenta erano ore perse)
+DIRETTI = os.path.join(args.modelli or ".", "diretti")
+GRANDI = {"VAST-AI/TripoSG", "Lightricks/LTX-Video", "city96/t5-v1_1-xxl-encoder-bf16"}
+DA_SCARICARE = [
+    ("3D", "VAST-AI/TripoSG", None), ("3D", "briaai/RMBG-1.4", ["*.json", "*.py", "model.safetensors"]),
+    ("video","Lightricks/LTX-Video", ["ltxv-2b-0.9.8-distilled.safetensors", "model_index.json", "scheduler/*",
+                                      "tokenizer/*"]),
+    ("video", LETTORE_T5, None),
+]
+_scaricati: dict[str, bool] = {}
+_scaricando = ""
+
+
+def cartella_diretta(repo: str) -> str:
+    """La cartella di un modello grande se è scaricato per intero, "" se no."""
+    cartella = os.path.join(DIRETTI, repo.replace("/", "--"))
+    return cartella if os.path.exists(os.path.join(cartella, ".completo")) else ""
+
+
+def _presente(repo: str, schemi) -> bool:
+    from huggingface_hub import snapshot_download
+
+    if repo in GRANDI:
+        return bool(cartella_diretta(repo))
+    try:
+        cartella = snapshot_download(repo, local_files_only=True, allow_patterns=schemi)
+        return any(f.endswith((".safetensors", ".pth", ".bin", ".pt")) for _, _, nomi in os.walk(cartella) for f in nomi)
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def scarica(repo: str, schemi):
+    from huggingface_hub import snapshot_download
+
+    if repo in GRANDI:  # nella cartella diretta: riprende dai pezzi già scaricati, anche dopo un riavvio
+        from scaricatore import scarica_modello
+
+        scarica_modello(repo, os.path.join(DIRETTI, repo.replace("/", "--")), schemi,
+                        avvisa=lambda testo: print(testo, flush=True))
+    else:
+        snapshot_download(repo, allow_patterns=schemi)
+
+
+def pronto(parte: str) -> bool:
+    """Tutti i modelli di una funzione («3D», «video») sono sul disco."""
+    if parte not in _scaricati:
+        _scaricati[parte] = all(_presente(r, s) for p, r, s in DA_SCARICARE if p == parte)
+    return _scaricati[parte]
+
+
+def scarica_mancanti():
+    global _scaricando
+
+    time.sleep(60)  # prima la voce e le immagini: i download dopo, con calma
+    for parte, repo, schemi in DA_SCARICARE:
+        while not _presente(repo, schemi):
+            _scaricando = repo
+            try:
+                scarica(repo, schemi)
+                print(f"scaricato {repo}", flush=True)
+            except RuntimeError as e:  # GiaInCorso: lo sta scaricando un altro programma, si aspetta che finisca
+                if type(e).__name__ != "GiaInCorso":
+                    print(f"download di {repo} interrotto ({e}): riprovo tra un minuto", flush=True)
+                time.sleep(60)
+            except Exception as e:  # noqa: BLE001
+                print(f"download di {repo} interrotto ({e}): riprovo tra un minuto", flush=True)
+                time.sleep(60)
+        _scaricati.pop(parte, None)  # ricontrollato alla prossima domanda
+    _scaricando = ""
+
+
+def immagini_nella_ram():
+    with _lock_immagini:
+        if _immagini is not None and _ultimo_uso_immagini:
+            if not _z_image:  # Z-Image è già in RAM: sulla scheda video sale solo mentre disegna
+                _immagini.to("cpu")
+            else:  # resta solo il suo «sviluppatore» (VAE): torna nella RAM anche lui, ogni MB serve alla voce
+                _immagini.vae.to("cpu")
+            torch.cuda.empty_cache()
+            globals()["_ultimo_uso_immagini"] = 0.0
+
+
+def libera_scheda_video():
+    """Dopo 5 minuti senza immagini, il modello torna nella RAM: la scheda video resta libera (es. per giocare)."""
+    while True:
+        time.sleep(30)
+        if _ultimo_uso_immagini and time.time() - _ultimo_uso_immagini > 300:
+            immagini_nella_ram()
+
+
+RIPOSO = 600  # secondi senza lavoro: poi il programma si chiude da solo
+_attivita = {"ultima": time.time(), "in_corso": 0}
+_lock_attivita = threading.Lock()
+
+
+def segna_attivita(cambio: int = 0):
+    with _lock_attivita:
+        _attivita["in_corso"] = max(0, _attivita["in_corso"] + cambio)
+        _attivita["ultima"] = time.time()
+
+
+def chiudi_se_inutile():
+    """Niente di superfluo acceso a consumare RAM, scheda video e memoria. Dopo 10
+    minuti senza lavoro il programma si chiude: libera la RAM (Z-Image da solo ne tiene diversi GB anche dopo aver
+    lasciato la scheda video) e la scheda video. Morgana lo riaccende alla prossima immagine, video o modello 3D
+    (vedi voce.avvia_locale): la prima volta ci mette una ventina di secondi in più a caricare il modello."""
+    while True:
+        time.sleep(30)
+        with _lock_attivita:
+            libero = (_attivita["in_corso"] == 0 and not _scaricando
+                      and time.time() - _attivita["ultima"] > RIPOSO)
+        if libero:
+            print(f"{RIPOSO // 60} minuti senza lavoro: mi chiudo (Morgana mi riaccende quando serve)", flush=True)
+            os._exit(0)
+
+
+class Gestore(BaseHTTPRequestHandler):
+    def _rispondi(self, codice: int, corpo: bytes, tipo: str):
+        self.send_response(codice)
+        self.send_header("Content-Type", tipo)
+        self.send_header("Content-Length", str(len(corpo)))
+        self.end_headers()
+        self.wfile.write(corpo)
+
+    def do_GET(self):
+        if not chiamata_di_morgana(self.headers):  # una pagina web aperta nel browser non può chiedere lavori
+            self._rispondi(403, b"", "text/plain")
+            return
+        segna_attivita()  # «/stato» lo chiede Morgana subito prima di un lavoro: intanto non ci si chiude
+        if self.path == "/stato":
+            stato = {"pronta": True, "errore": _errore, "gpu": torch.cuda.is_available(),
+                     "z_image": _z_image or bool(cartella_z_image()[0]), "video": _video is not None or pronto("video"),
+                     "modello3d": _triposg is not None or pronto("3D"),
+                     "scaricando": _scaricando}
+            self._rispondi(200, json.dumps(stato).encode(), "application/json")
+        else:
+            self._rispondi(404, b"", "text/plain")
+
+    def do_POST(self):
+        if not chiamata_di_morgana(self.headers):  # es. un sito che prova a far scrivere file dove vuole lui
+            self.close_connection = True
+            self._rispondi(403, b"", "text/plain")
+            return
+        segna_attivita(+1)  # finché un lavoro è in corso il programma non si chiude, per quanto duri
+        try:
+            self._post()
+        finally:
+            segna_attivita(-1)
+
+    def _post(self):
+        try:
+            richiesta = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))) or b"{}")
+            if self.path == "/immagine":
+                jpeg = genera_immagine(richiesta.get("descrizione", ""), int(richiesta.get("larghezza", 768)),
+                                       int(richiesta.get("altezza", 512)), int(richiesta.get("seme", 0)),
+                                       richiesta.get("formato", ""), richiesta.get("riferimento", ""),
+                                       float(richiesta.get("forza", 0.6)))
+                self._rispondi(200, jpeg, "image/jpeg")
+            elif self.path == "/video":
+                esito = genera_video_ltx(richiesta["immagine"], richiesta.get("descrizione", ""), richiesta["uscita"],
+                                         int(richiesta.get("fotogrammi", 97)), int(richiesta.get("seme", 0)))
+                self._rispondi(200, json.dumps(esito).encode(), "application/json")
+            elif self.path == "/modello3d":
+                esito = genera_modello3d(richiesta["immagine"], richiesta["uscita"], float(richiesta.get("altezza_mm", 100)),
+                                         int(richiesta.get("facce", 150000)), int(richiesta.get("seme", 0)))
+                self._rispondi(200, json.dumps(esito).encode(), "application/json")
+            elif self.path == "/libera-immagini":  # subito, senza aspettare 5 minuti: torna la voce Qwen
+                immagini_nella_ram()
+                self._rispondi(200, b"{}", "application/json")
+            elif self.path == "/pausa":  # modalità gioco: l'utente gioca, la scheda video è del gioco
+                if richiesta.get("attiva"):
+                    PAUSA_GIOCO.set()
+                    print("modalità gioco: lavori fermi finché dura la partita", flush=True)
+                else:
+                    PAUSA_GIOCO.clear()
+                self._rispondi(200, b"{}", "application/json")
+            else:
+                self._rispondi(404, b"", "text/plain")
+        except Exception as e:  # noqa: BLE001
+            self._rispondi(500, str(e).encode("utf-8", "replace"), "text/plain; charset=utf-8")
+
+    def log_message(self, *_):
+        pass
+
+
+if __name__ == "__main__":
+    niente_rallentamenti()
+    if args.genitore:
+        threading.Thread(target=sorveglia_morgana, args=(args.genitore,), daemon=True).start()
+    threading.Thread(target=libera_scheda_video, daemon=True).start()
+    threading.Thread(target=chiudi_se_inutile, daemon=True).start()
+    threading.Thread(target=scarica_mancanti, daemon=True).start()  # 3D e video, se mancano
+    ThreadingHTTPServer(("127.0.0.1", args.porta), Gestore).serve_forever()
