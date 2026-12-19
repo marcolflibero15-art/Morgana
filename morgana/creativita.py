@@ -641,11 +641,12 @@ async def modello_3d_ia(descrizione: str, richiesta: str = "", altezza_mm: float
         immagine = await genera_immagine(descrizione, "quadrato", richiesta=(
             f"{richiesta} (è l'immagine da cui fare un modello 3D: un solo oggetto intero su sfondo bianco)"
             if richiesta else ""), suffisso=PER_IL_3D)
-    base = _nome_file(_slug(descrizione.split(",")[0]), "3d").with_suffix("")
+    # il nome dei file (a parte da «base», che dice solo se mettere il piedistallo)
+    file_base =_nome_file(_slug(descrizione.split(",")[0]), "3d").with_suffix("")
     # la voce resta sulla scheda video: il 3D lavora a pezzi e le sta accanto
     async with giochi_attivi.Lavoro(), httpx.AsyncClient(timeout=1800) as c:  # di solito 1-3 minuti; la prima volta carica il modello
         r = await c.post(f"http://127.0.0.1:{config.VOCE_LOCALE_PORTA}/modello3d",
-                         json={"immagine": str(immagine), "uscita": str(base), "altezza_mm": altezza_mm})
+                         json={"immagine": str(immagine), "uscita": str(file_base), "altezza_mm": altezza_mm})
     if r.status_code != 200:
         raise RuntimeError(f"il modello 3D non è riuscito: {r.text[:300]}")
     esito = r.json()
@@ -655,9 +656,17 @@ async def modello_3d_ia(descrizione: str, richiesta: str = "", altezza_mm: float
     misure = esito["misure_mm"]
     if blender:
         misure = _misure_stl(stl) or misure  # con il piedistallo è un po' più largo e più alto
-    log.info("Modello 3D (IA%s): %s, %s mm, stagno=%s", " + Blender" if blender else "", stl.name, misure, stagno)
+    colori = None
+    try:  # i colori veri, ripresi dall'immagine da cui è nato (vedi colori_3d): li mostra il visore 3D
+        from . import colori_3d
+
+        colori = await asyncio.to_thread(colori_3d.colora, stl, Path(immagine), bool(base and blender))
+    except Exception as e:  # noqa: BLE001
+        log.info("Colori del modello 3D non riusciti: %s", e)
+    log.info("Modello 3D (IA%s): %s, %s mm, stagno=%s, colori=%s", " + Blender" if blender else "", stl.name, misure,
+             stagno, "sì" if colori else "no")
     return {"stl": stl, "glb": Path(esito["glb"]), "immagine": Path(immagine), "misure_mm": misure,
-            "blender": blender, "stagno": stagno, "base": base and blender}
+            "blender": blender, "stagno": stagno, "base": bool(base and blender), "colori": colori}
 
 
 def stima_stampa(stl: Path) -> dict | None:

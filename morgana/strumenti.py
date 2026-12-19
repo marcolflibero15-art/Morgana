@@ -635,6 +635,18 @@ SCHEMI = [
             "data": {**S, "description": "solo se non è oggi: AAAA-MM-GG"},
             "periodo": {"type": "string", "enum": ["oggi", "ieri", "settimana", "mese", "mese_scorso", "anno"]}},
            ["azione"])),
+    (2, _f("resoconto_mese", "«Chiudi il mese», «com'è andato il mese», «resoconto del mese»: il resoconto del mese "
+                             "(spese per categoria e per giorno, budget, ore al PC, studio, impegni fatti e quelli del "
+                             "mese che viene), detto a voce con la presentazione a schede sullo schermo. scorso = il "
+                             "mese scorso. Per le sole spese di un periodo usa spese.",
+           {"scorso": {"type": "boolean"}})),
+    (2, _f("monta_video", "Montaggio automatico di un video registrato (parlato, vlog, lezione): toglie le pause e gli "
+                          "«ehm», mette i sottotitoli parola per parola e delle schede con i concetti chiave nei momenti "
+                          "giusti. proponi = analizza e prepara la proposta (cosa taglia, quanto dura dopo, quali "
+                          "schede): si esegue solo se l'utente dice sì. file = percorso o nome del video (vuoto = l'ultimo "
+                          "video registrato o caricato). sottotitoli e schede: false per non metterli.",
+           {"azione": {"type": "string", "enum": ["proponi"]}, "file": S,
+            "sottotitoli": {"type": "boolean"}, "schede": {"type": "boolean"}}, ["azione"])),
     (1, _f("concentrazione", "Modalità concentrazione (pomodoro) per studiare o lavorare: avvia (minuti in tutto, "
                              "facoltativi; lavoro e pausa = durata di un blocco), ferma, stato (quanto manca), "
                              "aggiungi (minuti alla fase in corso), salta (passa subito alla fase dopo).",
@@ -877,6 +889,9 @@ INDIZI = [
     ("lol", r"partit|league|\blol\b|drag|baron|campion|\boro\b|kda|nemic|jungl|\bmid\b|\btop\b|support|\badc\b|"
             r"oggett|minion|farm|ranked|elo|vinto|perso"),
     ("spese", r"spes|spend|speso|pagat|euro|budget|soldi|costat|quanto ho"),
+    ("resoconto_mese", r"\bmese\b|mensil|chiud\w* i conti|resoconto|rendiconto|bilancio"),
+    ("monta_video", r"\bmont\w*|edit\w*|tagli\w* .{0,20}(pause|video|silenz)|sottotitol\w* .{0,25}video|"
+                    r"video .{0,30}(registrat|girat|fatto io|ho fatto)|vlog|reel|shorts|tiktok"),
     ("concentrazione", r"concentra|studi|pomodoro|lavorare|focus|pausa|quanto manca"),
     ("diario", r"diario|cosa ho fatto|che ho fatto|giornata|riepilog|ieri|luned|marted|mercoled|gioved|venerd|"
                r"sabato|domenica|settimana scorsa|ricordi quando"),
@@ -2092,6 +2107,49 @@ async def _spese(a, ctx):
         return f"Budget mensile: {spese.euro(importo)}." if importo else "Budget mensile tolto."
     ctx.ui.append({"tipo": "spese"})
     return spese.riepilogo(a.get("periodo") or "mese")
+
+
+async def _resoconto_mese(a, ctx):
+    from . import mese
+
+    r = await mese.resoconto(bool(a.get("scorso")))
+    ctx.ui.extend(r["ui"])
+    return ("RESOCONTO DEL MESE PRONTO: le schede sono già sullo schermo e si accendono mentre parli. Dillo così com'è, "
+            "una frase per scheda, senza aggiungere numeri: " + r["testo"])
+
+
+async def _monta_video(a, ctx):
+    from . import montaggio
+
+    try:
+        percorso = montaggio.trova_video(a.get("file") or "")
+    except FileNotFoundError as e:
+        return str(e)
+    try:
+        piano = await montaggio.analizza(percorso, sottotitoli=a.get("sottotitoli") is not False,
+                                         schede=a.get("schede") is not False)
+    except Exception as e:  # noqa: BLE001
+        log.warning("Montaggio: analisi non riuscita: %s", e)
+        return f"Non riesco ad analizzare il video ({e})."
+
+    async def esegui_montaggio():  # ci vogliono minuti: lavora in sottofondo e avvisa quando ha finito
+        async def lavora():
+            from . import avvisi
+
+            try:
+                uscita = await montaggio.monta(piano)
+            except Exception as e:  # noqa: BLE001
+                log.warning("Montaggio non riuscito: %s", e)
+                await avvisi.notifica(f"🎬 Il montaggio non è riuscito ({e}).", "suggerimento")
+                return
+            url = url_media(uscita)
+            testo = f"Il video montato è pronto: {montaggio.durata_a_parole(piano['durata_dopo'])}."
+            await avvisi.notifica("🎬 " + testo + f" ({uscita.name})", "suggerimento", detto=testo,
+                                  ui=[{"tipo": "video", "url": url}] if url else None)
+        asyncio.create_task(lavora())
+        return ("Parto con il montaggio: ci vuole qualche minuto (circa " +
+                montaggio.durata_a_parole(montaggio.stima_secondi(piano)) + "). Ti avviso io quando è pronto.")
+    return _attesa(ctx, montaggio.proposta_a_parole(piano), esegui_montaggio)
 
 
 async def _concentrazione(a, ctx):

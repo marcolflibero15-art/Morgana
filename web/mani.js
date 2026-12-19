@@ -3,6 +3,8 @@
 // Due modi: «finestre» (il puntatore segue l'indice, la pinza sposta le finestre, i gesti tenuti un attimo le
 // riducono, riaprono, ingrandiscono o chiudono) e «3d» (il modello sta tra le mani: lo tieni, lo giri, lo modelli).
 
+import { lisciatoreMani, ritmo, VIDEO_MANI } from './mani_lisce.js';
+
 const MP = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14';
 const MODELLO = 'https://storage.googleapis.com/mediapipe-models/gesture_recognizer/gesture_recognizer/float16/1/gesture_recognizer.task';
 const OSSA = [[0, 1], [1, 2], [2, 3], [3, 4], [0, 5], [5, 6], [6, 7], [7, 8], [5, 9], [9, 10], [10, 11], [11, 12],
@@ -75,23 +77,28 @@ function disegna(tela, video, mani, colore) {
 }
 
 // Avvia telecamera e riconoscimento. `suMani(mani)` riceve ogni fotogramma le mani viste (0, 1 o 2).
-// Il ciclo usa un timer e non requestAnimationFrame: così continua anche con la finestra dietro ad altre.
+// Il ciclo usa un timer e non requestAnimationFrame: così continua anche con la finestra dietro ad altre. Guarda ogni
+// immagine nuova appena arriva (fino a 60 al secondo), con i punti della mano lisciati (vedi mani_lisce.js); qui il
+// filtro è leggero, perché il puntatore ha già il suo
 // `altro`: un video che arriva da fuori (la fotocamera del telefono) al posto della webcam
 export async function avvia({ video, tela, suMani, altro = null }) {
   const flusso = altro || window.__fotocameraProva || await navigator.mediaDevices.getUserMedia({
-    video: { width: { ideal: 1280 }, height: { ideal: 720 }, facingMode: 'user' }, audio: false,
+    video: { ...VIDEO_MANI, facingMode: 'user' }, audio: false,
   });
   video.srcObject = flusso; video.muted = true; video.playsInline = true;
   await video.play().catch(() => {});
   const r = await prepara();
   const pinze = {};
+  const liscia = lisciatoreMani({ minimo: 2.5, beta: 8 }), passo = ritmo();
   let vivo = true, ultimo = -1, vuoti = 0, viste = [];
   const ciclo = () => {
     if (!vivo) return;
     try {
-      if (video.readyState >= 2 && video.currentTime !== ultimo) {
+      const adesso = performance.now();
+      if (video.readyState >= 2 && video.currentTime !== ultimo && passo.pronto(adesso)) {
         ultimo = video.currentTime;
-        const ris = r.recognizeForVideo(video, performance.now());
+        const ris = liscia.liscia(r.recognizeForVideo(video, adesso), adesso);
+        passo.misura(adesso, performance.now());
         const mani = (ris.landmarks || []).map((lm, i) => leggiMano(lm, ris.gestures?.[i],
           ris.handedness?.[i]?.[0]?.categoryName || String(i)));
         for (const m of mani) {
@@ -108,7 +115,7 @@ export async function avvia({ video, tela, suMani, altro = null }) {
         disegna(tela, video, mani);
       }
     } catch (e) { console.warn('mani', e); }
-    setTimeout(ciclo, 33);
+    setTimeout(ciclo, 12);
   };
   ciclo();
   return {
@@ -545,11 +552,15 @@ export async function modella3D({ contenitore, video, url, avvisa }) {
     }
   };
 
+  let prima = performance.now();
   (function disegna() {
     if (!vivo) return;
-    gruppo.position.lerp(meta.pos, 0.25);
-    const sc = gruppo.scale.x + (meta.scala - gruppo.scale.x) * 0.25; gruppo.scale.setScalar(sc);
-    gruppo.rotation.z += (meta.rollio - gruppo.rotation.z) * 0.25;
+    // lo stesso inseguimento morbido a qualsiasi frequenza dello schermo (60, 144 Hz…): conta il tempo passato
+    const adesso = performance.now(), k = 1 - Math.exp(-Math.min(adesso - prima, 100) / 55);
+    prima = adesso;
+    gruppo.position.lerp(meta.pos, k);
+    const sc = gruppo.scale.x + (meta.scala - gruppo.scale.x) * k; gruppo.scale.setScalar(sc);
+    gruppo.rotation.z += (meta.rollio - gruppo.rotation.z) * k;
     if (sporco && sporco % 3 === 0) { mesh.geometry.computeVertexNormals(); mesh.geometry.computeBoundingSphere(); }
     renderer.render(scena, camera);
     requestAnimationFrame(disegna);

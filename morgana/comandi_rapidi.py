@@ -258,6 +258,11 @@ SALUTO_NIENTE = re.compile(_NON_SALUTARE + r"( piu| più)?" + _ALL_ACCENSIONE
 # il resoconto della settimana (settimana.py)
 SETTIMANA = re.compile(r"(com (e|è) andata|come (e|è) andata|com (e|è) stata|come (e|è) stata) (la|questa) (mia )?settimana|"
                        r"(fammi |dammi )?(il )?(resoconto|riepilogo|bilancio|punto) (della|di questa) (mia )?settimana")
+# il resoconto del mese, con le schede (mese.py): «chiudi il mese», «com'è andato il mese scorso»
+MESE = re.compile(r"(chiudi|chiudiamo|chiudere) (il|questo) mese( scorso)?|"
+                  r"(com ?(e|è)?|come (e|è)) (andato|stato) (il|questo) (mio )?mese( scorso)?|"
+                  r"(fammi |dammi |fai |mostrami )?(il )?(resoconto|riepilogo|bilancio|punto|rendiconto) "
+                  r"(del|di questo) (mio )?mese( scorso)?|(fammi |dammi )?(il )?(resoconto|riepilogo|bilancio) mensile")
 # le novità su misura del giorno (conoscenze.py): «novità per me?», «cosa c'è di nuovo?», «aggiornami»
 NOVITA = re.compile(r"(che |ci sono |quali |dimmi le |ci sono delle |hai )?(novit[aà]|news)( ci sono| interessanti| ci "
                     r"sono oggi)?( per me| di oggi| oggi| interessanti)?|cosa c (e|è) di nuovo( per me| oggi| nel mondo "
@@ -496,7 +501,7 @@ QUIZ = [("salta", r"salta|passo|non lo so|non (me lo |la )?ricordo|boh|la prossi
 _MODI = {nome: [(azione, re.compile(espr)) for azione, espr in elenco]
          for nome, elenco in (("lettura", LETTURA), ("cucina", CUCINA), ("quiz", QUIZ))}
 # questi agiscono sui dati: solo con la trascrizione precisa e sapendo chi parla (non dal primo ascolto)
-CON_CHI_PARLA = {"ricorda_luogo", "guida_si", "guida_no", "settimana", "telefono_appunti", "novita", "scena", "apri_sito", "spesa", "diario_scrivi", "concentrazione_avvia", "concentrazione_ferma",
+CON_CHI_PARLA = {"ricorda_luogo", "guida_si", "guida_no", "settimana", "mese","telefono_appunti", "novita", "scena", "apri_sito", "spesa", "diario_scrivi", "concentrazione_avvia", "concentrazione_ferma",
                  "concentrazione_stato", "tel_chiama", "tel_naviga", "tel_scrivi", "apri_app", "apri_e_cammina", "scheda_leggi",
                  "approfondisci_ricerca", "approfondisci_confronta", "approfondisci_procedimento",
                  "approfondisci_spiega", "seguito_semplice", "seguito_esempio", "partita_avvia", "partita_annulla",
@@ -716,6 +721,8 @@ def riconosci(testo: str) -> tuple[str, str] | None:
         return "riattacca_telefono", frase
     if len(frase.split()) <= 9 and SETTIMANA.fullmatch(frase):
         return "settimana", frase
+    if len(frase.split()) <= 9 and MESE.fullmatch(frase):
+        return "mese", frase
     if len(frase.split()) <= 10 and TELEFONO_APPUNTI.fullmatch(frase) and re.search(r"copiat|appunti|link|questo", frase):
         return "telefono_appunti", frase
     if len(frase.split()) <= 30 and RICORDA_LUOGO.fullmatch(frase):
@@ -1235,6 +1242,12 @@ async def esegui(intento: str, frase: str, ctx=None) -> str | dict | None:
         if ctx is None or ctx.livello != "proprietario":
             return None  # sono fatti suoi: con un ospite decide il cervello
         return await settimana.resoconto()
+    if intento == "mese":
+        from . import mese
+
+        if ctx is None or ctx.livello != "proprietario":
+            return None  # sono fatti suoi: con un ospite decide il cervello
+        return await mese.resoconto(scorso="scorso" in frase)
     if intento == "telefono_appunti":
         import asyncio as _asyncio
 

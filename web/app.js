@@ -84,6 +84,7 @@ function mostraDidascalia(testo, { fermo = false, ritmo = RITMO_VOCE } = {}) {
     const p = sott.pagine[sott.i] || '';
     el.textContent = p;
     el.classList.remove('nuova'); void el.offsetWidth; el.classList.add('nuova');
+    document.dispatchEvent(new CustomEvent('morgana:frase', { detail: p }));  // le schede del resoconto la seguono
     sott.i++;
     if (sott.i < sott.pagine.length) sott.timer = setTimeout(passo, Math.max(2200, p.length * ritmo));
   };
@@ -91,6 +92,7 @@ function mostraDidascalia(testo, { fermo = false, ritmo = RITMO_VOCE } = {}) {
   if (fermo) {
     el.textContent = sott.pagine[0];
     el.classList.remove('nuova'); void el.offsetWidth; el.classList.add('nuova');
+    document.dispatchEvent(new CustomEvent('morgana:frase', { detail: sott.pagine[0] }));
     sott.timer = setTimeout(() => { sott.i = 0; passo(); }, 8000);
     return;
   }
@@ -945,6 +947,7 @@ function gestisciUI(u, el) {
     case 'trading': apriTrading(); break;
     case 'lol': case 'giochi': apriGiochi(); break;
     case 'spese': apriSpese(); break;
+    case 'resoconto': apriResoconto(u); break;
     case 'concentrazione': apriConcentrazione(); break;
     case 'diario': apriDiario(); break;
     case 'lettura': apriLettura(u); break;
@@ -1180,6 +1183,108 @@ function disegnaGiorni(canvas, valori) {
     }
   });
 }
+window.__appProva = { gestisciUI: (u) => gestisciUI(u, null) };  // per le prove
+
+// «Chiudi il mese»: il resoconto come una presentazione. Le schede si accendono una alla volta mentre Morgana ne parla
+// (seguono i sottotitoli; se la voce non c'è vanno avanti da sole), i numeri salgono, i giorni del calendario si
+// illuminano uno dopo l'altro. Un tocco su una scheda la riaccende.
+function apriResoconto(u) {
+  const schede = (u.schede || []).filter((s) => s && s.tipo);
+  if (!schede.length) return;
+  const euro = (v) => new Intl.NumberFormat('it-IT', { style: 'currency', currency: 'EUR',
+    maximumFractionDigits: Math.abs(v) >= 100 ? 0 : 2 }).format(v || 0);
+  const box = document.createElement('div'); box.className = 'resoconto';
+  box.innerHTML = `<div class="rs-testa"><div class="rs-sfera" aria-hidden="true"><i></i><i></i><i></i></div>
+    <div class="rs-pallini">${schede.map(() => '<span></span>').join('')}</div></div><div class="rs-palco"></div>`;
+  const palco = box.querySelector('.rs-palco'), pallini = [...box.querySelectorAll('.rs-pallini span')];
+  const giorniSett = ['L', 'M', 'M', 'G', 'V', 'S', 'D'];
+  const corpo = (s) => {
+    switch (s.tipo) {
+      case 'apertura': return `<div class="rs-grande">${esc(s.titolo)}</div><div class="rs-sotto">${esc(s.sotto || '')}</div>`;
+      case 'soldi': {
+        const diff = s.precedente ? (s.totale - s.precedente) / s.precedente * 100 : null;
+        const quota = s.budget ? Math.min(100, s.totale / s.budget * 100) : null;
+        return `<div class="rs-numero" data-valore="${Number(s.totale) || 0}" data-euro="1">${euro(0)}</div>
+          <div class="rs-sotto">${s.voci || 0} voci${diff === null ? '' : ` · <b class="${diff > 0 ? 'su' : 'giu'}">${diff > 0 ? '▲' : '▼'} ${Math.abs(diff).toFixed(0)}%</b> sul mese prima`}</div>
+          ${quota === null ? '' : `<div class="rs-budget${s.totale > s.budget ? ' oltre' : ''}"><i style="--q:${quota.toFixed(1)}%"></i></div>
+          <div class="rs-sotto piccolo">budget ${euro(s.budget)}</div>`}`;
+      }
+      case 'categorie': {
+        const max = Math.max(...s.categorie.map((c) => c.totale || 0), 1);
+        return `<div class="rs-barre">${s.categorie.map((c, i) => `<div class="rs-barra" style="--d:${i * 90}ms">
+          <span>${esc(c.nome)}</span><i style="--q:${((c.totale || 0) / max * 100).toFixed(1)}%"></i><b>${euro(c.totale)}</b></div>`).join('')}</div>`;
+      }
+      case 'calendario': {
+        const valori = s.valori || [], max = Math.max(...valori, 0.0001);
+        const celle = Array.from({ length: s.primo || 0 }, () => '<span class="vuota"></span>').concat(valori.map((v, i) => {
+          const q = v > 0 ? 0.18 + 0.82 * Math.min(1, v / max) : 0;
+          const testo = s.unita === '€' ? euro(v) : `${v.toFixed(1).replace('.', ',')} h`;
+          return `<span class="${i + 1 > (s.oggi || 99) ? 'futuro' : ''}" style="--q:${q.toFixed(2)};--d:${i * 28}ms" title="${i + 1}: ${esc(testo)}">${i + 1}</span>`;
+        }));
+        return `<div class="rs-calendario">${giorniSett.map((g) => `<em>${g}</em>`).join('')}${celle.join('')}</div>
+          ${s.totale ? `<div class="rs-sotto">${String(s.totale).replace('.', ',')} ${esc(s.unita === 'h' ? 'ore in tutto' : s.unita)}</div>` : ''}`;
+      }
+      case 'numero': return `<div class="rs-numero" data-valore="${Number(s.valore) || 0}">0</div>
+        <div class="rs-sotto">${esc(s.unita || '')} · ${esc(s.sotto || '')}</div>`;
+      case 'elenco': return `<div class="rs-numero piccolo" data-valore="${Number(s.numero) || 0}">0</div>
+        <ul class="rs-elenco">${(s.voci || []).map((v, i) => `<li style="--d:${i * 70}ms">${esc(v)}</li>`).join('')}</ul>`;
+      default: return `<div class="rs-frase-grande">${esc(s.frase || '')}</div>`;
+    }
+  };
+  palco.innerHTML = schede.map((s, i) => `<section class="rs-scheda rs-t-${esc(s.tipo)}" data-i="${i}">
+    <h4>${esc(s.titolo || '')}</h4>${corpo(s)}<p class="rs-frase">${s.tipo === 'chiusura' ? '' : esc(s.frase || '')}</p></section>`).join('');
+  const carte = [...palco.querySelectorAll('.rs-scheda')];
+  apriPannello('📊 ' + (u.titolo || 'Il mese'), box);
+  const sali = (el) => {  // i numeri salgono da zero, frenando
+    const fine = Number(el.dataset.valore) || 0, eu = el.dataset.euro, t0 = performance.now();
+    const scrivi = (v) => { el.textContent = eu ? euro(v) : (Number.isInteger(fine) ? Math.round(v) : v.toFixed(1).replace('.', ',')); };
+    const passo = (t) => {
+      const k = Math.min(1, (t - t0) / 1100);
+      scrivi(fine * (1 - (1 - k) ** 3));
+      if (k < 1 && box.isConnected) requestAnimationFrame(passo);
+    };
+    requestAnimationFrame(passo);
+    setTimeout(() => scrivi(fine), 1250);  // con la finestra nascosta le animazioni non girano: il numero giusto arriva lo stesso
+  };
+  let attuale = -1, giro = null;
+  const accendi = (i) => {
+    if (i < 0 || i >= carte.length) return;
+    attuale = i;
+    carte.forEach((c, j) => { c.classList.toggle('vista', j <= i || c.classList.contains('vista')); c.classList.toggle('ora', j === i); });
+    pallini.forEach((p, j) => p.classList.toggle('acceso', j <= i));
+    const c = carte[i];
+    if (!c.dataset.fatto) { c.dataset.fatto = '1'; c.querySelectorAll('[data-valore]').forEach(sali); }
+    c.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  };
+  // da sole, al ritmo della voce: se arrivano i sottotitoli comandano loro
+  const avanti = () => {
+    clearTimeout(giro);
+    if (attuale >= carte.length - 1) return;
+    const durata = Math.max(2600, (schede[attuale]?.frase || '').length * RITMO_VOCE + 400);
+    giro = setTimeout(() => { accendi(attuale + 1); avanti(); }, attuale < 0 ? 300 : durata);
+  };
+  const parole = (t) => String(t || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').match(/[a-z0-9]+/g) || [];
+  const attacchi = schede.map((s) => parole(s.frase).slice(0, 5).join(' '));
+  const suFrase = (e) => {
+    const p = parole(e.detail).join(' ');
+    const trovate = attacchi.map((a, i) => (a && p.includes(a) ? i : -1)).filter((i) => i >= 0 && i >= attuale);
+    if (!trovate.length) return;
+    clearTimeout(giro);
+    accendi(trovate[0]);
+    // se nella stessa riga di sottotitoli ci sono più schede, le altre arrivano quando lei ci arriva
+    let attesa = 0;
+    trovate.slice(1).forEach((i, k) => {
+      attesa += (schede[trovate[k]].frase || '').length * RITMO_VOCE;
+      setTimeout(() => { if (attuale < i) accendi(i); }, attesa);
+    });
+    giro = setTimeout(avanti, attesa + 1500);
+  };
+  document.addEventListener('morgana:frase', suFrase);
+  carte.forEach((c, i) => { c.onclick = () => { clearTimeout(giro); accendi(i); }; });
+  accendi(0); avanti();
+  pulisciPannello = () => { clearTimeout(giro); document.removeEventListener('morgana:frase', suFrase); };
+}
+
 async function apriSpese() {
   const box = document.createElement('div'); box.className = 'trading spese';
   const prima = document.createElement('button'), dopo = document.createElement('button');
@@ -1936,6 +2041,29 @@ function ombreNegliIncavi(geometria, raggio) {
   return colori;
 }
 
+// I colori veri del modello, ripresi dall'immagine da cui è nato (morgana/colori_3d.py): «nome.colori.png» accanto
+// allo STL, il primo pixel dice quanti vertici sono, poi un pixel per vertice. Se lo STL nel frattempo è cambiato
+// (il numero non torna) i colori non valgono più. Tornano in luce «lineare», come li vuole il disegno 3D
+async function coloriVeri(url, n) {
+  try {
+    const r = await fetch(String(url).replace(/\.stl(?=$|\?)/i, '.colori.png'));
+    if (!r.ok) return null;
+    const img = await createImageBitmap(await r.blob(), { premultiplyAlpha: 'none', colorSpaceConversion: 'none' });
+    const c = document.createElement('canvas'); c.width = img.width; c.height = img.height;
+    const g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(img, 0, 0);
+    const d = g.getImageData(0, 0, img.width, img.height).data;
+    if ((d[0] << 16 | d[1] << 8 | d[2]) !== n || img.width * img.height < n + 1) return null;
+    const lineare = new Float32Array(256);
+    for (let i = 0; i < 256; i++) { const v = i / 255; lineare[i] = v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }
+    const out = new Float32Array(n * 3);
+    for (let i = 0; i < n; i++) {
+      const k = (i + 1) * 4;
+      out[i * 3] = lineare[d[k]]; out[i * 3 + 1] = lineare[d[k + 1]]; out[i * 3 + 2] = lineare[d[k + 2]];
+    }
+    return out;
+  } catch { return null; }
+}
+
 // visore 3D (three.js)
 async function apriModello3D(url, nome) {
   const div = document.createElement('div'); div.className = 'visore3d';
@@ -1964,6 +2092,8 @@ async function apriModello3D(url, nome) {
   // sopra: con «relative» resterebbe alto quanto la tela di partenza, 150 pixel
   div.appendChild(renderer.domElement);
   let geometria = await new STLLoader().loadAsync(url);
+  const veri = await coloriVeri(url, geometria.getAttribute('position').count);
+  let ao = null, usaVeri = false;  // le ombre negli incavi (calcolate dopo) e i colori veri: insieme sui vertici
   geometria.computeBoundingBox();
   const misure = geometria.boundingBox.getSize(new THREE.Vector3());  // gli STL sono in millimetri, Z in alto
   geometria.center();
@@ -1998,6 +2128,9 @@ async function apriModello3D(url, nome) {
   studio.traverse((o) => { o.geometry?.dispose(); o.material?.dispose(); }); pmrem.dispose();
   // di che materiale stamparlo: lo stesso modello in plastica, metallo o resina (la scelta resta per la volta dopo)
   const MATERIALI = {
+    // i colori dell'immagine da cui è nato, come una statuina dipinta (solo se il modello li ha)
+    ...(veri ? { veri: { nome: 'Colori veri', sfondo: 'conic-gradient(#f87171,#facc15,#4ade80,#38bdf8,#c084fc,#f87171)',
+                         color: 0xffffff, roughness: 0.5, clearcoat: 0.25, veri: true } } : {}),
     viola: { nome: 'Plastica viola', sfondo: '#c9a7fb', color: 0xc9a7fb, roughness: 0.42, clearcoat: 0.3 },
     bianco: { nome: 'PLA bianco', sfondo: '#f1f0ec', color: 0xefeee9, roughness: 0.58, clearcoat: 0.08 },
     grigio: { nome: 'PLA grigio', sfondo: '#8a8f98', color: 0x8a8f98, roughness: 0.55, clearcoat: 0.08 },
@@ -2008,8 +2141,20 @@ async function apriModello3D(url, nome) {
     resina: { nome: 'Resina trasparente', sfondo: 'linear-gradient(135deg,#e0f7ff,#7dd3fc)', color: 0xcdeeff, roughness: 0.1,
               transmission: 0.94, thickness: r * 0.35, ior: 1.5, clearcoat: 0.6 },
   };
+  const applicaColori = () => {  // ombre negli incavi × colori veri (se scelti), sui vertici
+    const n = geometria.getAttribute('position').count;
+    if (!ao && !(usaVeri && veri)) {
+      if (modello.material.vertexColors) { modello.material.vertexColors = false; modello.material.needsUpdate = true; }
+      return;
+    }
+    const c = new Float32Array(n * 3);
+    for (let i = 0; i < n * 3; i++) c[i] = (ao ? ao[i] : 1) * (usaVeri && veri ? veri[i] : 1);
+    geometria.setAttribute('color', new THREE.BufferAttribute(c, 3));
+    if (!modello.material.vertexColors) { modello.material.vertexColors = true; modello.material.needsUpdate = true; }
+  };
   const usaMateriale = (k) => {
-    const m = MATERIALI[k] || MATERIALI.viola, mat = modello.material, prima = mat.transmission > 0;
+    const m = MATERIALI[k] || MATERIALI[veri ? 'veri' : 'viola'], mat = modello.material, prima = mat.transmission > 0;
+    usaVeri = Boolean(m.veri); applicaColori();
     mat.color.set(m.color);
     Object.assign(mat, { roughness: m.roughness, metalness: m.metalness || 0, clearcoat: m.clearcoat || 0,
                          transmission: m.transmission || 0, thickness: m.thickness || 0, ior: m.ior || 1.5 });
@@ -2028,7 +2173,7 @@ async function apriModello3D(url, nome) {
   scelta.appendChild(document.createElement('span'));
   div.appendChild(scelta);
   let salvato = null; try { salvato = localStorage.getItem('visore3d_materiale'); } catch { /* niente */ }
-  usaMateriale(MATERIALI[salvato] ? salvato : 'viola');
+  usaMateriale(veri ? 'veri' : MATERIALI[salvato] ? salvato : 'viola');  // un modello con i suoi colori si vede con quelli
   // luci da studio: una principale con l'ombra morbida, una che schiarisce le ombre, una da dietro per il contorno
   scena.add(new THREE.HemisphereLight(0xf3e8ff, 0x2e1065, 0.3));
   const luce = new THREE.DirectionalLight(0xffffff, 1.9); luce.position.set(r * 1.2, r * 2.4, r * 1.6);
@@ -2065,8 +2210,7 @@ async function apriModello3D(url, nome) {
     let colori = null;
     try { colori = ombreNegliIncavi(geometria, r); } catch { /* resta senza */ }
     if (!colori || !vivo) return;
-    geometria.setAttribute('color', new THREE.BufferAttribute(colori, 3));
-    modello.material.vertexColors = true; modello.material.needsUpdate = true;
+    ao = colori; applicaColori();
   }, 80);
   pulisciPannello = () => {
     vivo = false; osservatore.disconnect(); renderer.dispose(); geometria.dispose(); ambiente.dispose();

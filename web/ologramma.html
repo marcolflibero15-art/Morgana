@@ -26,6 +26,11 @@
     #video[hidden] { display: none; }
     #scena, #mani { position: fixed; inset: 0; width: 100%; height: 100%; }
     #mani { pointer-events: none; }
+    /* la luce dell'ologramma sulla stanza vera (vedi luceStanza in ologramma.js): sopra il video, sotto la figura */
+    #alone-stanza { position: fixed; inset: 0; pointer-events: none; mix-blend-mode: screen; opacity: 0;
+                    transition: opacity .6s ease; }
+    /* il tasto puntato con il dito in aria */
+    button.mirato { outline: 2px solid #fde68a !important; outline-offset: 2px; box-shadow: 0 0 18px rgba(253, 230, 138, .55) !important; }
     /* il coltello: la linea del taglio mentre la si traccia */
     #lama { position: fixed; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 2; }
     #lama line { stroke-linecap: round; }
@@ -257,6 +262,7 @@
         <button class="tessera" id="b-sciame" title="Le particelle volano in uno sciame">✨ Sciame</button>
         <button class="tessera attivo" id="b-giro" title="Gira da solo">🌀 Giro</button>
         <button class="tessera attivo" id="b-bagliore" title="La luce dell'ologramma si spande attorno, come una luce vera (spegnilo se il telefono va a scatti)">🔆 Bagliore</button>
+        <button class="tessera attivo" id="b-realismo" title="Con la fotocamera: la mano vera passa davanti all'ologramma e la sua luce si regola sulla stanza (al buio brilla e illumina attorno)">🌗 Realismo</button>
         <button class="tessera" id="b-tavolo" title="Appoggialo su un tavolo vero (realtà aumentata)" hidden>📍 Sul tavolo</button>
       </div>
       <p class="nota">Un dito: giri · due dita: avvicini e sposti · doppio tocco: da vicino (di nuovo: com'era) · rotellina del mouse:

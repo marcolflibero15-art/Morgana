@@ -949,6 +949,72 @@ body.senza-chat:not(.visore) #pannello { bottom: calc(var(--altezza-comandi, 50p
 body.senza-chat #didascalia #sottotitolo { font-size: 1.2em; -webkit-line-clamp: 4; min-height: 3em; }
 body.visore #btn-chat { display: none !important; }
 
+/* --- 📊 il resoconto del mese: schede che si accendono mentre Morgana ne parla --- */
+.resoconto { --oro: 253, 230, 138; display: flex; flex-direction: column; gap: 10px; padding: 4px 2px 10px; }
+.rs-testa { display: flex; align-items: center; gap: 18px; padding: 12px 14px 4px; }
+.rs-sfera { position: relative; width: 46px; height: 46px; flex: none; border-radius: 50%;
+  background: radial-gradient(circle at 40% 35%, #fff7d6 0 8%, rgba(var(--oro), .95) 22%, rgba(245, 158, 11, .55) 48%, transparent 70%);
+  box-shadow: 0 0 22px rgba(var(--oro), .55); animation: rs-respira 3.2s ease-in-out infinite; }
+.rs-sfera i { position: absolute; inset: -5px; border-radius: 50%; border: 1px solid rgba(var(--oro), .45);
+  border-left-color: transparent; border-bottom-color: transparent; animation: rs-gira 4s linear infinite; }
+.rs-sfera i:nth-child(2) { inset: -10px; animation-duration: 6.5s; animation-direction: reverse; opacity: .6; }
+.rs-sfera i:nth-child(3) { inset: 6px; border-style: dotted; animation-duration: 9s; opacity: .7; }
+@keyframes rs-gira { to { transform: rotate(360deg); } }
+@keyframes rs-respira { 50% { transform: scale(1.07); box-shadow: 0 0 34px rgba(var(--oro), .75); } }
+.rs-pallini { display: flex; gap: 6px; flex-wrap: wrap; }
+.rs-pallini span { width: 18px; height: 4px; border-radius: 2px; background: rgba(var(--rgb-chiaro), .18); transition: background .4s, box-shadow .4s; }
+.rs-pallini span.acceso { background: rgba(var(--oro), .9); box-shadow: 0 0 8px rgba(var(--oro), .6); }
+.rs-palco { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 10px; }
+.rs-scheda { position: relative; padding: 14px 16px 12px; border-radius: 16px; cursor: pointer; overflow: hidden;
+  background: linear-gradient(160deg, rgba(var(--rgb-scuro2), .82), rgba(var(--rgb-vetro), .55));
+  border: 1px solid rgba(var(--rgb-chiaro), .14); opacity: 0; transform: translateY(14px) scale(.97);
+  transition: opacity .5s ease, transform .5s cubic-bezier(.2, .9, .25, 1.15), border-color .4s, box-shadow .4s; }
+.rs-scheda.vista { opacity: .62; transform: none; }
+.rs-scheda.ora { opacity: 1; border-color: rgba(var(--oro), .7); box-shadow: 0 0 0 1px rgba(var(--oro), .25), 0 10px 34px rgba(var(--oro), .16); }
+.rs-scheda::before { content: ""; position: absolute; inset: 0; pointer-events: none; opacity: 0; transition: opacity .5s;
+  background: radial-gradient(120% 70% at 0% 0%, rgba(var(--oro), .16), transparent 60%); }
+.rs-scheda.ora::before { opacity: 1; }
+.rs-scheda h4 { margin: 0 0 8px; font-size: 12px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: rgba(var(--oro), .9); }
+.rs-grande { font-size: 30px; font-weight: 700; line-height: 1.1; text-transform: capitalize; }
+.rs-numero { font-size: 34px; font-weight: 700; font-variant-numeric: tabular-nums; line-height: 1.1;
+  background: linear-gradient(90deg, #fff, rgb(var(--oro))); -webkit-background-clip: text; background-clip: text; color: transparent; }
+.rs-numero.piccolo { font-size: 26px; }
+.rs-sotto { margin-top: 4px; font-size: 13px; color: var(--testo-tenue); }
+.rs-sotto.piccolo { font-size: 11px; }
+.rs-sotto b.su { color: var(--rosso); } .rs-sotto b.giu { color: var(--verde); }
+.rs-budget { margin-top: 10px; height: 6px; border-radius: 3px; background: rgba(var(--rgb-chiaro), .14); overflow: hidden; }
+.rs-budget i { display: block; height: 100%; width: 0; border-radius: inherit; background: linear-gradient(90deg, var(--verde), rgb(var(--oro)));
+  transition: width 1.2s cubic-bezier(.2, .8, .2, 1) .2s; }
+.rs-budget.oltre i { background: linear-gradient(90deg, rgb(var(--oro)), var(--rosso)); }
+.rs-scheda.vista .rs-budget i { width: var(--q); }
+.rs-barre { display: grid; gap: 7px; }
+.rs-barra { display: grid; grid-template-columns: 82px 1fr auto; align-items: center; gap: 8px; font-size: 12px; }
+.rs-barra span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-transform: capitalize; }
+.rs-barra i { height: 8px; width: 0; border-radius: 4px; background: linear-gradient(90deg, rgba(var(--rgb-secondario), .9), rgb(var(--oro)));
+  transition: width 1s cubic-bezier(.2, .8, .2, 1) var(--d); }
+.rs-scheda.vista .rs-barra i { width: var(--q); }
+.rs-barra b { font-weight: 600; font-variant-numeric: tabular-nums; }
+.rs-calendario { display: grid; grid-template-columns: repeat(7, 1fr); gap: 3px; font-size: 10px; text-align: center; }
+.rs-calendario em { font-style: normal; color: var(--testo-tenue); opacity: .7; padding-bottom: 2px; }
+.rs-calendario span { aspect-ratio: 1; display: grid; place-items: center; border-radius: 5px; color: rgba(255, 255, 255, .75);
+  background: rgba(var(--rgb-chiaro), .07); transition: background .5s ease var(--d), box-shadow .5s ease var(--d); }
+.rs-calendario span.vuota { background: none; }
+.rs-calendario span.futuro { opacity: .35; }
+.rs-scheda.vista .rs-calendario span:not(.vuota) { background: rgba(var(--oro), calc(var(--q) * .85)); }
+.rs-scheda.ora .rs-calendario span:not(.vuota) { box-shadow: 0 0 calc(var(--q) * 10px) rgba(var(--oro), calc(var(--q) * .6)); }
+.rs-elenco { margin: 6px 0 0; padding: 0; list-style: none; font-size: 12px; display: grid; gap: 4px; }
+.rs-elenco li { padding-left: 12px; position: relative; opacity: 0; transform: translateX(-6px); transition: opacity .4s var(--d), transform .4s var(--d); }
+.rs-elenco li::before { content: ""; position: absolute; left: 0; top: .55em; width: 5px; height: 5px; border-radius: 50%; background: rgb(var(--oro)); }
+.rs-scheda.vista .rs-elenco li { opacity: 1; transform: none; }
+.rs-frase { margin: 10px 0 0; font-size: 12.5px; line-height: 1.4; color: var(--testo); opacity: 0; max-height: 0; transition: opacity .5s, max-height .5s; }
+.rs-scheda.ora .rs-frase { opacity: .92; max-height: 8em; }
+.rs-frase-grande { font-size: 16px; line-height: 1.45; }
+.rs-t-apertura, .rs-t-chiusura { grid-column: 1 / -1; }
+@media (prefers-reduced-motion: reduce) {
+  .rs-sfera, .rs-sfera i { animation: none; }
+  .rs-scheda, .rs-barra i, .rs-budget i, .rs-calendario span, .rs-elenco li { transition: none; }
+}
+
 /* --- tocchi da HUD: una luce che scorre sui tasti al passaggio del mouse, bordi che respirano --- */
 #comandi button { position: relative; overflow: hidden; }
 #comandi button::after { content: ""; position: absolute; inset: 0; pointer-events: none; transform: translateX(-120%);

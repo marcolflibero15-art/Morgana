@@ -11,6 +11,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { OBJLoader } from 'three/addons/loaders/OBJLoader.js';
 import { MeshSurfaceSampler } from 'three/addons/math/MeshSurfaceSampler.js';
 import { mergeGeometries, mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
+import { lisciatoreMani, previsore, ritmo, VIDEO_MANI } from './mani_lisce.js';
 
 const $ = (s) => document.querySelector(s);
 const TELEFONO = matchMedia('(pointer: coarse)').matches;
@@ -173,24 +174,27 @@ function nuovoMaterialePunti(dimensione) {
       }`,
   });
 }
-// gli spigoli: linee sottili con la stessa riga di scansione
+// gli spigoli: linee sottili con la stessa riga di scansione, e l'energia che ci scorre dentro: brevi scie di luce
+// che corrono lungo gli spigoli dal basso in alto, ognuna con il suo ritmo (come la corrente nei circuiti dei film)
 function nuovoMaterialeLinee() {
   return new THREE.ShaderMaterial({
     transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
     uniforms: { tempo: { value: 0 }, colA: { value: new THREE.Color() }, colB: { value: new THREE.Color() }, opacita: { value: 1 },
                 quota: { value: 0 }, scelta: { value: 0 } },
     vertexShader: `
-      uniform float tempo, quota; varying float vAlto; varying float vLuce;
+      uniform float tempo, quota; varying float vAlto; varying float vLuce; varying float vFlusso;
       void main() {
         vAlto = clamp((position.y + quota) / ${ALTEZZA.toFixed(2)}, 0.0, 1.0);
         vLuce = 1.0 - smoothstep(0.0, 0.05, abs(vAlto - fract(tempo * 0.22)));
+        vFlusso = (position.y + quota) * 7.0 + (position.x * 2.3 - position.z * 1.7) - tempo * 1.6;
         gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
       }`,
     fragmentShader: `
-      uniform vec3 colA, colB; uniform float opacita, scelta; varying float vAlto; varying float vLuce;
+      uniform vec3 colA, colB; uniform float opacita, scelta; varying float vAlto; varying float vLuce; varying float vFlusso;
       void main() {
-        vec3 col = mix(colA, colB, vAlto * 0.5) + vec3(0.7) * vLuce;${SCELTA_GLSL}
-        gl_FragColor = vec4(col, min(1.0, opacita * (0.75 + vLuce * 0.25) * forza));
+        float scia = pow(max(0.0, sin(vFlusso)), 28.0) * (0.55 + 0.45 * sin(vFlusso * 0.173 + 1.7));
+        vec3 col = mix(colA, colB, vAlto * 0.5) + vec3(0.7) * vLuce + vec3(0.85) * scia;${SCELTA_GLSL}
+        gl_FragColor = vec4(col, min(1.0, opacita * (0.75 + vLuce * 0.25 + scia * 0.6) * forza));
       }`,
   });
 }
@@ -2536,7 +2540,7 @@ async function fotocamera(accesa = !flusso) {
     suggerisci('La fotocamera qui non si può usare: sul telefono serve l\'indirizzo HTTPS (o l\'app di Morgana).'); return false;
   }
   try {
-    flusso = await navigator.mediaDevices.getUserMedia({ video: { facingMode: lato, width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false });
+    flusso = await navigator.mediaDevices.getUserMedia({ video: { ...VIDEO_MANI, facingMode: lato }, audio: false });
   } catch {
     // il PC senza webcam: si usa quella del telefono
     if (!TELEFONO && pcRaggiunto) { suggerisci('Sul PC non c\'è una webcam: chiedo la fotocamera del telefono…', 6); return fotocameraTelefono({ mani: false }); }
@@ -2632,17 +2636,59 @@ function nelMondo(px, py) {  // un punto dello schermo, alla profondità della f
   return camera.position.clone().add(dir.multiplyScalar(t));
 }
 
+// Le mani davanti all'ologramma: con la fotocamera accesa la mano vera passa DAVANTI alla figura, come davanti a un
+// oggetto vero (prima la figura le si disegnava sopra). La mano si ritaglia dal video (palmo, dita e polso, con il
+// bordo sfumato) e va sopra l'ologramma; lo scheletro di luce resta sopra, più leggero. Si spegne in «⋯ Altro»
+let maniDavanti = leggiL('ologramma_mani_davanti') !== 'no';
+const sagomaMano = document.createElement('canvas');
+function ritagliaMano(c, mani, W, H) {
+  const vw = video.videoWidth, vh = video.videoHeight, dpr = devicePixelRatio;
+  if (!vw || !vh) return false;
+  const lw = Math.round(W * dpr), lh = Math.round(H * dpr);
+  if (sagomaMano.width !== lw || sagomaMano.height !== lh) { sagomaMano.width = lw; sagomaMano.height = lh; }
+  const s = sagomaMano.getContext('2d');
+  s.setTransform(dpr, 0, 0, dpr, 0, 0);
+  s.globalCompositeOperation = 'source-over';
+  s.clearRect(0, 0, W, H);
+  s.filter = 'blur(2px)';
+  s.fillStyle = s.strokeStyle = '#fff'; s.lineCap = s.lineJoin = 'round';
+  for (const m of mani) {
+    const p = m.p, g = m.misura;
+    s.beginPath();
+    [0, 1, 2, 5, 9, 13, 17].forEach((k, n) => (n ? s.lineTo(p[k].x, p[k].y) : s.moveTo(p[k].x, p[k].y)));
+    s.closePath(); s.fill();
+    for (const [i, j] of OSSA) {  // le dita: più grosse alla base, più sottili verso la punta
+      s.lineWidth = g * (j % 4 === 0 ? 0.21 : 0.27);
+      s.beginPath(); s.moveTo(p[i].x, p[i].y); s.lineTo(p[j].x, p[j].y); s.stroke();
+    }
+    const dx = p[0].x - p[9].x, dy = p[0].y - p[9].y;  // il polso, un po' oltre il punto 0 (verso il braccio)
+    s.lineWidth = g * 0.8; s.beginPath(); s.moveTo(p[0].x, p[0].y); s.lineTo(p[0].x + dx * 0.7, p[0].y + dy * 0.7); s.stroke();
+  }
+  s.filter = 'none';
+  s.globalCompositeOperation = 'source-in';
+  const sc = Math.max(W / vw, H / vh), dw = vw * sc, dh = vh * sc;
+  s.save();
+  if (video.classList.contains('specchio')) { s.translate(W, 0); s.scale(-1, 1); }
+  s.drawImage(video, (W - dw) / 2, (H - dh) / 2, dw, dh);
+  s.restore();
+  s.globalCompositeOperation = 'source-over';
+  c.save(); c.setTransform(1, 0, 0, 1, 0, 0); c.globalAlpha = 0.92; c.drawImage(sagomaMano, 0, 0); c.restore();  // come il video (opacità .92)
+  return true;
+}
+
 function disegnaMani(mani) {
   const c = $('#mani').getContext('2d');
   c.setTransform(devicePixelRatio, 0, 0, devicePixelRatio, 0, 0); c.clearRect(0, 0, innerWidth, innerHeight);
+  const davanti = mani.length > 0 && maniDavanti && !video.hidden && !finestra && ritagliaMano(c, mani, innerWidth, innerHeight);
   // nella vetrina la fotocamera non si vede: le mani sono «fantasmi» di luce, così si sa dove si sta indicando
   c.shadowColor = '#22d3ee'; c.shadowBlur = finestra ? 14 : 0;
   for (const m of mani) {
     const p = m.p;
-    c.strokeStyle = 'rgba(103,232,249,.8)'; c.lineWidth = 2.5; c.lineCap = 'round'; c.beginPath();
+    c.strokeStyle = davanti ? 'rgba(103,232,249,.55)' : 'rgba(103,232,249,.8)'; c.lineWidth = davanti ? 1.6 : 2.5;
+    c.lineCap = 'round'; c.beginPath();
     for (const [i, j] of OSSA) { c.moveTo(p[i].x, p[i].y); c.lineTo(p[j].x, p[j].y); }
     c.stroke();
-    c.fillStyle = '#f0abfc'; for (const i of [4, 8]) { c.beginPath(); c.arc(p[i].x, p[i].y, 6, 0, 6.283); c.fill(); }
+    c.fillStyle = '#f0abfc'; for (const i of [4, 8]) { c.beginPath(); c.arc(p[i].x, p[i].y, davanti ? 4.5 : 6, 0, 6.283); c.fill(); }
     if (m.pinza) { c.strokeStyle = '#fde68a'; c.lineWidth = 3; c.beginPath(); c.arc(m.puntoPinza.x, m.puntoPinza.y, 16, 0, 6.283); c.stroke(); }
     if (m === mani[0] && vista === 'banco' && m.gesto === 'Pointing_Up') {  // il mirino sulla punta del dito, e quanto manca
       const x = p[8].x, y = p[8].y;
@@ -2656,23 +2702,90 @@ function disegnaMani(mani) {
         c.arc(x, y, 21, -Math.PI / 2, -Math.PI / 2 + mira.progresso * Math.PI * 2); c.stroke();
       }
     }
+    if (m === mani[0] && tasto.el && tasto.progresso > 0) {  // il dito su un tasto: il cerchio che si riempie
+      const x = p[8].x, y = p[8].y;
+      c.strokeStyle = 'rgba(253,230,138,.35)'; c.lineWidth = 4; c.beginPath(); c.arc(x, y, 20, 0, 6.283); c.stroke();
+      c.strokeStyle = '#fde68a'; c.beginPath(); c.arc(x, y, 20, -Math.PI / 2, -Math.PI / 2 + tasto.progresso * Math.PI * 2); c.stroke();
+    }
   }
   c.shadowBlur = 0;
 }
 
+// Le mani si disegnano a ogni fotogramma dello schermo (nel ciclo dell'ologramma), non solo quando arriva un'immagine
+// della telecamera: tra un'immagine e l'altra le dita vanno dove stavano andando (vedi mani_lisce.js), così si
+// muovono morbide anche a 144 Hz
+const lisciaMani = lisciatoreMani(), passoMani = ritmo();
+const previsti = new Map();  // lato della mano → dove sta andando
+let ultimeMani = [], ultimaVista = 0, maniDisegnate = false;
+function maniPreviste(t) {
+  return ultimeMani.map((m) => {
+    const p = previsti.get(m.lato)?.punti(t) || m.p;
+    return { ...m, p, indice: p[8], puntoPinza: { x: (p[4].x + p[8].x) / 2, y: (p[4].y + p[8].y) / 2 } };
+  });
+}
+function disegnaManiOra(t) {
+  if (!maniAccese) return;
+  if (ultimeMani.length && t - ultimaVista < 300) { disegnaMani(maniPreviste(t)); maniDisegnate = true; }
+  else if (maniDisegnate) { disegnaMani([]); maniDisegnate = false; }
+}
+
+// ☝ I tasti si premono anche con il dito in aria, come i pulsanti di un ologramma: l'indice puntato su un tasto e
+// tenuto lì un attimo (il cerchio si riempie) lo preme. Poi una pausa, così non si preme due volte
+const ATTESA_TASTO = 700;
+const tasto = { el: null, da: 0, progresso: 0, fatto: false, fino: 0 };
+function tastoSotto(x, y) {
+  for (const el of document.elementsFromPoint(x, y)) {
+    if (el.id === 'scena') return null;  // sotto il dito c'è solo l'ologramma
+    const b = el.closest?.('button');
+    if (b && !b.disabled && b.offsetParent !== null) return b;
+  }
+  return null;
+}
+function lasciaTasto() {
+  tasto.el?.classList.remove('mirato');
+  Object.assign(tasto, { el: null, progresso: 0, fatto: false });
+}
+function premiTasto(m, adesso) {
+  const punta = m && !m.pinza && m.gesto === 'Pointing_Up' ? m.p[8] : null;
+  const b = punta ? tastoSotto(punta.x, punta.y) : null;
+  if (b !== tasto.el) {
+    lasciaTasto();
+    if (b) { Object.assign(tasto, { el: b, da: adesso }); b.classList.add('mirato'); }
+  }
+  if (!b) return false;
+  tasto.progresso = tasto.fatto ? 0 : Math.min(1, (adesso - tasto.da) / ATTESA_TASTO);
+  if (tasto.progresso >= 1 && adesso > tasto.fino) {
+    tasto.fatto = true; tasto.progresso = 0; tasto.fino = adesso + 900;
+    vibra(15); b.click();
+  }
+  $('#gesto').textContent = `☝ ${(b.getAttribute('aria-label') || b.title || b.textContent || '').trim().slice(0, 26).toUpperCase()}`;
+  return true;
+}
+
 function suMani(risultato) {
+  const adesso = performance.now();
   const mani = (risultato.landmarks || []).map((lm, i) => {
     const g = risultato.gestures?.[i]?.[0];
     const p = lm.map(puntoSulloSchermo);
     const palmo = [0, 5, 9, 13, 17].reduce((s, k) => ({ x: s.x + p[k].x / 5, y: s.y + p[k].y / 5 }), { x: 0, y: 0 });
     const misura = Math.max(1, Math.hypot(p[0].x - p[9].x, p[0].y - p[9].y));
     return { lm, p, palmo, indice: p[8], misura, mondoLm: risultato.worldLandmarks?.[i],
+             lato: risultato.handedness?.[i]?.[0]?.categoryName || String(i),
              pinza: Math.hypot(p[4].x - p[8].x, p[4].y - p[8].y) / misura < 0.38,
              puntoPinza: { x: (p[4].x + p[8].x) / 2, y: (p[4].y + p[8].y) / 2 },
              gesto: g && g.score > 0.55 ? g.categoryName : 'None' };
   });
-  disegnaMani(mani);
-  const adesso = performance.now();
+  const visti = new Set();
+  for (const m of mani) {
+    if (visti.has(m.lato)) m.lato += '+';
+    visti.add(m.lato);
+    if (!previsti.has(m.lato)) previsti.set(m.lato, previsore());
+    previsti.get(m.lato).aggiorna(m.p, adesso);
+  }
+  for (const k of [...previsti.keys()]) if (!visti.has(k)) previsti.delete(k);
+  ultimeMani = mani; if (mani.length) ultimaVista = adesso;
+  if (!maniAccese || document.visibilityState !== 'visible') disegnaMani(mani);  // (senza il ciclo dello schermo)
+  if (premiTasto(mani[0], adesso)) { precedente = null; return; }
   if (robot) { aggiornaRobot(mani[0]); return; }
   if (indossa) { aggiornaIndossa(mani[0]); return; }
   if (vista === 'parete') { maniParete(mani[0], adesso); return; }
@@ -2821,16 +2934,24 @@ async function accendiMani(soloAccendi = false) {
   try { await preparaMani(); } catch { suggerisci('Non riesco a caricare il riconoscimento delle mani (internet?).'); return false; }
   maniAccese = true; segna('#b-mani', true);
   if (!indossa && !robot && vista !== 'parete') suggerisci(AIUTO_MANI, 9);
+  // ogni immagine nuova della telecamera appena arriva (fino a 60 al secondo), con i punti lisciati; se il
+  // riconoscimento costa troppo si salta qualche immagine (vedi mani_lisce.js)
   let ultimo = -1;
   timerMani = setInterval(() => {
-    if (!video.videoWidth || video.currentTime === ultimo) return;
+    const adesso = performance.now();
+    if (!video.videoWidth || video.currentTime === ultimo || !passoMani.pronto(adesso)) return;
     ultimo = video.currentTime;
-    try { suMani(riconoscitore.recognizeForVideo(video, performance.now())); } catch { /* un fotogramma perso */ }
-  }, 33);
+    try {
+      const ris = lisciaMani.liscia(riconoscitore.recognizeForVideo(video, adesso), adesso);
+      passoMani.misura(adesso, performance.now());
+      suMani(ris);
+    } catch { /* un fotogramma perso */ }
+  }, 12);
   return true;
 }
 function fermaMani() {
   clearInterval(timerMani); maniAccese = false; segna('#b-mani', false); $('#gesto').textContent = '';
+  ultimeMani = []; previsti.clear(); lasciaTasto();
   const c = $('#mani').getContext('2d'); c.clearRect(0, 0, $('#mani').width, $('#mani').height);
   if (indossa) { indossa = ''; posaIndossa.pronta = false; }
   presa = -1;
@@ -3035,6 +3156,50 @@ function posizionaMondo(dt) {  // indossato: segue il braccio; se no torna al su
 const VELOCITA = { esplosione: 2.2, sciame: 2.2, esploso: 3.5, zoom: 12, px: 12, py: 12 };  // quanto in fretta segue l'obiettivo
 const orologio = new THREE.Clock();
 
+// 🌗 La luce della stanza. Con la fotocamera accesa l'ologramma si regola sulla stanza vera, come una luce vera: al
+// buio brilla di più e illumina un po' quello che ha attorno (un alone del suo colore attorno alla base, sul tavolo e
+// sulle cose vicine), in una stanza chiara si fa più discreto. La chiarezza si misura due volte al secondo su una copia
+// piccolissima dell'immagine (32×18 punti); l'alone si aggiorna solo quando cambia davvero (niente lavoro inutile per
+// la scheda video, che serve anche alla voce)
+const luceStanza = (() => {
+  const piccola = document.createElement('canvas'); piccola.width = 32; piccola.height = 18;
+  const pc = piccola.getContext('2d', { willReadFrequently: true });
+  const alone = document.createElement('div'); alone.id = 'alone-stanza';
+  tela.before(alone);
+  const qui = new THREE.Vector3();
+  let chiarezza = 0.5, misurata = -1, aggiornata = -1, ultimo = '', opacita = -1;
+  const misura = () => {
+    try {
+      pc.drawImage(video, 0, 0, 32, 18);
+      const d = pc.getImageData(0, 0, 32, 18).data;
+      let s = 0;
+      for (let i = 0; i < d.length; i += 4) s += d[i] * 0.2126 + d[i + 1] * 0.7152 + d[i + 2] * 0.0722;
+      chiarezza += (s / (d.length / 4) / 255 - chiarezza) * 0.35;
+    } catch { /* il video non è ancora pronto */ }
+  };
+  const acceso = () => maniDavanti && !video.hidden && video.videoWidth > 0 && !finestra && !renderer.xr.isPresenting;
+  return {
+    get chiarezza() { return acceso() ? chiarezza : 0.5; },
+    anima(t) {
+      if (!acceso()) { if (opacita !== 0) { alone.style.opacity = '0'; opacita = 0; } return; }
+      if (t - aggiornata < 1 / 12) return;  // dodici volte al secondo bastano
+      aggiornata = t;
+      if (t - misurata >= 0.5) { misurata = t; misura(); }
+      qui.set(0, 0.02, 0); mondo.localToWorld(qui); qui.project(camera);  // la base della figura sullo schermo
+      const x = ((qui.x * 0.5 + 0.5) * 100).toFixed(0), y = ((-qui.y * 0.5 + 0.5) * 100).toFixed(0);
+      const sfondo = `radial-gradient(ellipse 36% 24% at ${x}% ${y}%, ${STILI[stile].cono}, transparent 70%)`;
+      if (sfondo !== ultimo) { alone.style.background = sfondo; ultimo = sfondo; }
+      const o = Math.round(Math.max(0, 0.5 - chiarezza * 0.45) * 50) / 50;
+      if (o !== opacita) { alone.style.opacity = String(o); opacita = o; }
+    },
+  };
+})();
+segna('#b-realismo', maniDavanti);
+$('#b-realismo').onclick = () => {
+  maniDavanti = !maniDavanti; salvaL('ologramma_mani_davanti', maniDavanti ? 'si' : 'no'); segna('#b-realismo', maniDavanti);
+  suggerisci(maniDavanti ? '🌗 Realismo: la mano passa davanti all\'ologramma e la sua luce segue la stanza.' : '🌗 Realismo spento.', 4);
+};
+
 // 🔆 Il bagliore: la luce dell'ologramma si spande attorno, come quella vera. La scena si disegna una seconda volta
 // piccola (un terzo, sul telefono un quarto), si sfuma e si somma sopra: costa poco e la figura sembra fatta di luce.
 // Se l'apparecchio va a scatti si spegne da solo (e si può spegnere in «⋯ Altro»)
@@ -3055,13 +3220,21 @@ const bagliore = (() => {
         gl_FragColor = vec4(s, 1.0);
       }`,
   });
+  // sommandolo, la luce sparsa si comporta come quella che passa da una lente vera: ai bordi il rosso e il blu si
+  // separano appena (più lontano dal centro, più si separano) e c'è una grana finissima che si muove, come in una ripresa
   const somma = new THREE.ShaderMaterial({
-    uniforms: { t: { value: null }, forza: { value: FORZA } },
+    uniforms: { t: { value: null }, forza: { value: FORZA }, tempo: { value: 0 } },
     vertexShader: vert, depthTest: false, depthWrite: false, transparent: true,
     blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor,
     blendSrcAlpha: THREE.OneFactor, blendDstAlpha: THREE.OneFactor,
-    fragmentShader: `uniform sampler2D t; uniform float forza; varying vec2 vUv;
-      void main(){ vec3 c = texture2D(t, vUv).rgb * forza; gl_FragColor = vec4(c, max(c.r, max(c.g, c.b)) * 0.6); }`,
+    fragmentShader: `uniform sampler2D t; uniform float forza, tempo; varying vec2 vUv;
+      void main(){
+        vec2 lente = (vUv - 0.5) * 0.012;
+        vec3 c = vec3(texture2D(t, vUv + lente).r, texture2D(t, vUv).g, texture2D(t, vUv - lente).b) * forza;
+        float grana = fract(sin(dot(vUv * 731.7 + fract(tempo * 7.13), vec2(12.9898, 78.233))) * 43758.5453);
+        c *= 0.9 + grana * 0.2;
+        gl_FragColor = vec4(c, max(c.r, max(c.g, c.b)) * 0.6);
+      }`,
   });
   const quadro = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), sfuma);
   quadro.frustumCulled = false;
@@ -3082,7 +3255,10 @@ const bagliore = (() => {
       }
       contati = 0; lenti = 0;
     },
-    disegna() {
+    disegna(tempo = 0) {
+      somma.uniforms.tempo.value = tempo;
+      // la stanza: al buio la luce dell'ologramma si spande di più, in una stanza chiara di meno (vedi luceStanza)
+      somma.uniforms.forza.value = FORZA * (1.25 - luceStanza.chiarezza * 0.55);
       const W = Math.max(2, Math.round(tela.width * SCALA)), H = Math.max(2, Math.round(tela.height * SCALA));
       if (W !== w || H !== h) { w = W; h = H; rt.forEach((r) => r.setSize(W, H)); }
       const prima = renderer.getRenderTarget(), autoClear = renderer.autoClear;
@@ -3151,7 +3327,9 @@ renderer.setAnimationLoop((_, fotogrammaXR) => {
     if (posa) mirino.matrix.fromArray(posa.transform.matrix);
   }
   renderer.render(scena, camera);
-  if (bagliore.acceso && !renderer.xr.isPresenting) { bagliore.disegna(); bagliore.controlla(dt); }
+  if (bagliore.acceso && !renderer.xr.isPresenting) { bagliore.disegna(t); bagliore.controlla(dt); }
+  disegnaManiOra(performance.now());
+  luceStanza.anima(t);
 });
 
 $('#chiudi').onclick = () => {
@@ -3401,6 +3579,8 @@ window.__ologramma = {  // per le prove
   get celle() { return celle; }, get modello() { return modello; }, get vista() { return vista; }, get stile() { return stile; },
   get indossa() { return indossa; }, get robot() { return robot; }, get pagina() { return pagina; }, get presa() { return presa; },
   get punti() { return disegno.sup; },
+  premiTasto, lasciaTasto, tastoSotto, luceStanza, disegnaManiOra, get tasto() { return tasto; },
+  get maniDavanti() { return maniDavanti; }, get ultimeMani() { return ultimeMani; },
 };
 window.__ologramma.maneggio = {  // per le prove: le mani sui pezzi del banco
   annulla, impostaModoDito, inSquadra, storia, lancio, assiNelBanco,
