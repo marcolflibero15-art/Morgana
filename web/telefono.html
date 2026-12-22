@@ -60,6 +60,8 @@
     #modo::before { content: ""; flex: none; width: 7px; height: 7px; border-radius: 50%; background: #8d8b98; }
     #modo.collegata::before { background: #4ade80; box-shadow: 0 0 8px #4ade80; }
     #modo.sola::before { background: var(--accento); box-shadow: 0 0 8px var(--accento); }
+    /* sui telefoni stretti «Sul telefono» finirebbe sopra il nome: resta il pallino */
+    @media (max-width: 400px) { #modo.sola { font-size: 0; gap: 0; padding: 10px; } }
     #modo.dorme, #modo.accende { color: #fde68a; cursor: pointer; }
     #modo.dorme::before, #modo.accende::before { background: #facc15; box-shadow: 0 0 8px #facc15; }
     #modo.accende { animation: respira 1.2s ease-in-out infinite; }
@@ -367,11 +369,6 @@
              color: var(--scritta); background: rgba(var(--rgb-chiaro), .1); }
     .disp { display: flex; align-items: center; gap: 10px; padding: 11px 12px; border-radius: 16px; border: 1px solid var(--linea); background: var(--sfondo); }
     .disp.acceso { border-color: rgba(250, 204, 21, .6); box-shadow: 0 0 14px rgba(250, 204, 21, .15); }
-    .scene { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 8px; }
-    .scena { display: grid; gap: 3px; text-align: left; padding: 11px 12px; border-radius: 16px; color: var(--scritta); font-weight: 500;
-      border: 1px solid var(--linea); background: var(--carta-2); }
-    .scena small { font-weight: 400; font-size: 11.5px; color: var(--scritta-tenue); }
-    .scena:disabled { opacity: .7; }
     .disp .ico { font-size: 22px; } .disp.acceso .ico { filter: drop-shadow(0 0 8px rgba(250, 204, 21, .9)); }
     .disp .nome { flex: 1; min-width: 0; } .disp .nome small { display: block; color: var(--scritta-tenue); font-size: 12px; }
     .disp button { flex: none; min-width: 44px; height: 40px; border-radius: 12px; border: 1px solid var(--linea);
@@ -388,6 +385,51 @@
     .interruttori input:checked { background: var(--viola); }
     .interruttori input:checked::after { transform: translateX(20px); }
     .persona .ripristina { justify-self: start; font-size: 12.5px; padding: 5px 11px; border-radius: 999px; border: 1px solid var(--linea); background: none; color: var(--scritta-tenue); }
+
+    /* --- l'app su misura: i suoi tasti, le schede fissate e il foglio «Aggiorna Morgana» (app_su_misura.js) ------------ */
+    #su-misura-titolo { margin: 20px 2px 0; font-size: 12px; font-weight: 500; letter-spacing: .06em; text-transform: uppercase; color: var(--scritta-tenue); }
+    #su-misura { display: flex; gap: 4px; margin: 10px -16px 0; padding: 2px 12px 6px; overflow-x: auto; scrollbar-width: none; }
+    #su-misura[hidden] { display: none; }
+    #su-misura::-webkit-scrollbar { display: none; }
+    #su-misura button { flex: none; width: 76px; display: grid; justify-items: center; align-content: start; gap: 7px; padding: 0; border: none; background: none;
+      color: var(--scritta-tenue); font-size: 12px; line-height: 1.2; overflow-wrap: anywhere; }
+    #su-misura i { width: 54px; height: 54px; border-radius: 18px; display: grid; place-items: center; font-style: normal; font-size: 24px;
+      background: linear-gradient(160deg, rgba(var(--rgb-secondario), .28), rgba(var(--rgb-accento), .12)); border: 1px solid var(--linea); transition: transform .15s; }
+    #su-misura button:active i { transform: scale(.9); }
+    .quadro { display: block; width: 100%; border: 0; background: transparent; }
+    .fissa, #idea-app { margin-top: 14px; padding: 12px; border-radius: 22px; border: 1px solid var(--linea); background: var(--carta); }
+    .fissa header { padding: 2px 4px 8px; font-size: 14px; } .fissa header b { font-weight: 500; }
+    #idea-app p { margin: 0 0 10px; font-size: 14.5px; line-height: 1.4; }
+    .fila-tasti { display: flex; flex-wrap: wrap; gap: 8px; }
+    .fila-tasti button, .cantiere > button, .guasto button { min-height: 44px; padding: 0 16px; border-radius: 999px; border: 1px solid var(--linea); background: var(--carta-2);
+      color: var(--scritta); font-size: 14px; font-weight: 500; }
+    .fila-tasti button.si { background: var(--scritta); color: var(--sfondo); border-color: transparent; }
+    .fila-tasti button:disabled, .grande-tasto:disabled { opacity: .55; }
+    .carta-agg { display: grid; gap: 12px; padding: 16px; border-radius: 22px; border: 1px solid var(--linea);
+      background: linear-gradient(150deg, rgba(var(--rgb-primario), .22), rgba(var(--rgb-accento), .07)); }
+    .carta-agg b { font-size: 17px; font-weight: 500; } #foglio-contenuto .carta-agg p { margin-top: 3px; color: var(--scritta); opacity: .8; min-height: 1.5em; }
+    .grande-tasto { min-height: 52px; border: none; border-radius: 999px; font-size: 16px; font-weight: 500; color: var(--sfondo); background: var(--scritta); }
+    .grande-tasto.gira { animation: respira 1.1s ease-in-out infinite alternate; } @keyframes respira { to { opacity: .35; } }
+    #agg-lavoro, #agg-idea, #agg-elenco { display: grid; gap: 10px; } #agg-lavoro:empty, #agg-idea:empty { display: none; }
+    .cantiere { display: grid; gap: 10px; padding: 14px; border-radius: 18px; border: 1px solid rgba(var(--rgb-accento), .35); background: var(--sfondo); }
+    .cantiere b { font-weight: 500; } #foglio-contenuto .cantiere p { color: var(--scritta); font-size: 14.5px; }
+    .cantiere ol { margin: 0; padding: 0; list-style: none; display: grid; gap: 6px; font-size: 14px; color: var(--scritta-tenue); }
+    .cantiere li::before { content: "○"; display: inline-block; width: 22px; } .cantiere li.fatto::before { content: "✓"; color: #6ee7b7; }
+    .cantiere li.adesso { color: var(--scritta); } .cantiere li.adesso::before { content: "●"; color: var(--accento); }
+    .cantiere small { display: block; padding-left: 22px; font-size: 12.5px; color: var(--scritta-tenue); } .cantiere > button { justify-self: start; }
+    .banco { overflow: hidden; border-radius: 14px; pointer-events: none; opacity: .75; }
+    .mia { display: grid; gap: 10px; padding: 12px; border-radius: 18px; border: 1px solid var(--linea); background: var(--sfondo); }
+    .mia.pronta { border-color: rgba(var(--rgb-accento), .5); } .mia.spenta .nome { opacity: .6; }
+    .mia .nome { display: flex; gap: 12px; align-items: flex-start; padding: 0; border: none; background: none; color: inherit; text-align: left; font-size: 15px; }
+    .mia .nome i { flex: none; width: 42px; height: 42px; border-radius: 14px; display: grid; place-items: center; font-style: normal; font-size: 21px; background: var(--carta-2); }
+    .mia .nome b { font-weight: 500; } .mia .nome small { display: block; margin-top: 2px; font-size: 13px; line-height: 1.35; color: var(--scritta-tenue); }
+    .guasto { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 8px; font-size: 14px; }
+    #agg-nuova { display: grid; gap: 10px; }
+    #agg-nuova textarea { width: 100%; resize: none; padding: 12px 14px; border-radius: 16px; border: 1px solid var(--linea); background: var(--sfondo); color: var(--scritta); font-size: 16px; line-height: 1.4; outline: none; }
+    #agg-nuova textarea:focus { border-color: rgba(var(--rgb-accento), .6); }
+    .scelta { display: flex; gap: 4px; padding: 4px; border-radius: 999px; background: var(--sfondo); border: 1px solid var(--linea); }
+    .scelta button { flex: 1; min-height: 44px; padding: 0 6px; border: none; border-radius: 999px; background: none; color: var(--scritta-tenue); font-size: 13.5px; }
+    .scelta button.scelto { background: var(--carta-2); color: var(--scritta); font-weight: 500; }
 
     /* --- schermate intere: il primo collegamento e le chiamate di Morgana ------------------------------------------------ */
     .schermo { position: fixed; inset: 0; z-index: 40; display: flex; flex-direction: column; align-items: center; justify-content: center;
@@ -429,6 +471,7 @@
                          color: var(--scritta); font: inherit; outline: none; }
     @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; } }
   </style>
+  <link rel="stylesheet" href="/static/casa.css">
 </head>
 <body>
   <!-- prima di tutto il resto: il modo giusto, così la versione piccola non mostra neanche per un attimo l'app intera;
@@ -454,6 +497,7 @@
     <div class="striscia urgente" id="accendi-pc" hidden><span id="accendi-testo">💤 Il PC è acceso ma Morgana è chiusa: rispondo da qui. Per lo schermo, i programmi e i file la accendo io.</span>
       <button class="tasto piccolo" id="btn-accendi-pc">⚡ Accendi</button></div>
     <div class="striscia" id="notifiche" hidden></div>
+    <div class="striscia" id="app-nuova" hidden><span></span><button type="button" class="tasto piccolo" id="btn-app-nuova">Aggiorna</button></div>
     <div class="striscia" id="indipendente" hidden><span>🌙 Vuoi che ti risponda anche a PC spento? Le chiavi gratuite restano solo qui.</span>
       <button class="tasto piccolo" id="btn-indipendente">Attiva</button></div>
     <div class="striscia" id="installa" hidden><span>📲 Mettila sulla schermata Home: diventa un'app.</span>
@@ -505,6 +549,11 @@
           <button type="button" class="solo-no" data-foglio="casa"><i><svg class="i" viewBox="0 0 24 24"><path d="M4 11l8-7 8 7M6 9.5V20h12V9.5M10 20v-5h4v5"/></svg></i><span>Casa</span></button>
           <button type="button" data-chiedi="Chi mi ha scritto?"><i><svg class="i" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="3"/><path d="M3.5 7l8.5 6 8.5-6"/></svg></i><span>Messaggi</span></button>
         </nav>
+        <!-- quello che Morgana ha aggiunto per chi la usa (app_su_misura.js) -->
+        <h4 id="su-misura-titolo" hidden>Fatte per te</h4>
+        <nav id="su-misura" aria-label="Fatte per te" hidden></nav>
+        <div id="schede-fisse"></div>
+        <section id="idea-app" hidden></section>
       </section>
       <div id="messaggi" role="log" aria-live="polite"></div>
     </main>
@@ -574,6 +623,7 @@
       <h3><span>Morgana</span></h3>
       <button class="voce" type="button" data-nuova><span class="e">✏️</span>Nuova chat</button>
       <button class="voce" type="button" data-prima><span class="e">🕘</span>La conversazione di prima</button>
+      <button class="voce" type="button" id="menu-aggiorna"><span class="e">🔄</span>Aggiorna Morgana</button>
       <h4>La tua giornata</h4>
       <button class="voce" type="button" data-apri="agenda"><span class="e">📋</span>Impegni e liste</button>
       <button class="voce" type="button" data-chiedi="Chi mi ha scritto?"><span class="e">📨</span>Chi mi ha scritto</button>
@@ -595,7 +645,7 @@
       <button class="voce solo-si" type="button" id="menu-chiavi"><span class="e">🔑</span>Nome e chiavi</button>
       <button class="voce solo-app solo-si" type="button" id="menu-collega" hidden><span class="e">🖥️</span>Collegala a un PC con Morgana</button>
       <button class="voce solo-app" type="button" id="menu-condividi" hidden><span class="e">📤</span>Passa Morgana a un amico</button>
-      <button class="voce" type="button" id="menu-aggiornamenti" hidden><span class="e">🔄</span>Aggiornamenti</button>
+      <button class="voce" type="button" id="menu-aggiornamenti" hidden><span class="e">⚙️</span>Aggiornamenti automatici</button>
     </nav>
   </section>
 
@@ -662,5 +712,7 @@
 <script src="/static/parlato.js"></script>
 <script src="/static/telefono.js"></script>
 <script src="/static/plancia.js"></script>
+<script src="/static/casa.js"></script>
+<script src="/static/app_su_misura.js"></script>
 </body>
 </html>

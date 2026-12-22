@@ -20,7 +20,7 @@ if (REMOTO) {
     if (roba) for (const [k, v] of Object.entries(JSON.parse(roba))) if (k.startsWith('morgana_')) localStorage.setItem(k, v);
   } catch { /* niente da traslocare */ }
   const fetchVera = window.fetch.bind(window);
-  const NELLA_APP = /^\/(telefono|static\/(telefono\.js|plancia\.js|temi\.js|ponte\.js|icona\.png|squillo\.wav|suonerie\/))/;
+  const NELLA_APP = /^\/(telefono|static\/(telefono\.js|plancia\.js|app_su_misura\.js|su_misura\.json|su_misura_testa\.html|temi\.js|ponte\.js|icona\.png|squillo\.wav|suonerie\/))/;
   window.fetch = (input, init) => {
     const u = new URL(typeof input === 'string' ? input : input.url, location.href);
     if (u.origin !== location.origin || NELLA_APP.test(u.pathname)) return fetchVera(input, init);
@@ -315,6 +315,7 @@ function mostraRisposta(r) {
       }
       if (u.file?.length) { const n = document.createElement('small'); n.textContent = `📄 Nel PC, in Progetti Morgana › Documenti: ${u.file.map((f) => f.nome).join(', ')}`; el.appendChild(n); }
     }
+    if (u.tipo === 'app_su_misura' && modo !== 'piccola') setTimeout(() => window.suMisura?.foglio(), 600);
     if (u.tipo === 'domande') (u.elenco || []).forEach(mostraDomanda);  // «cosa devo approvare?»
     if (u.tipo === 'fonti') {  // da dove viene la risposta (ricerca su internet fatta dal telefono)
       for (const f of u.fonti || []) {
@@ -513,6 +514,9 @@ function subitoDalTelefono(testo, adesso = new Date()) {  // → la risposta, o 
   // compiti, abitudini, piano e soldi della Plancia: si segnano qui, anche senza internet
   const plancia = window.plancia?.capisci?.(testo);
   if (plancia) return plancia;
+  // «aggiornati», «ci sono aggiornamenti?»: il foglio 🔄 con il controllo già partito
+  const aggiorna = window.suMisura?.capisci?.(testo);
+  if (aggiorna) return aggiorna;
   if (!appNativa()) return '';
   const t = testo.match(TORCIA);
   if (t) { const r = telefonoFa('torcia', { stato: t[1].toLowerCase() === 'accendi' ? 'on' : 'off' }); return r?.ok ? r.testo : ''; }
@@ -756,30 +760,12 @@ $('#foglio').addEventListener('click', (e) => { if (e.target.closest('[data-chiu
 const postJ = (url, dati) => conTempo(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(dati) }, 12000)
   .then((r) => r.json());
 
-async function foglioCasa() {
+// 🏠 La casa: il pannello è lo stesso del PC (casa.js)
+let casaAperta = null;
+function foglioCasa() {
   apriFoglio('🏠 Casa', 'casa');
-  const corpo = $('#foglio-contenuto');
-  let d;
-  try { d = await (await conTempo('/api/casa', {}, 8000)).json(); } catch { corpo.innerHTML = '<p>Per comandare la casa serve il PC acceso con Morgana.</p>'; return; }
-  if (!d.dispositivi.length) {
-    corpo.innerHTML = '<p>Ancora nessun dispositivo. Sul PC apri <b>🏠 Casa</b>: puoi aggiungere quelli veri (consiglio i moduli Shelly) o quelli <b>di prova</b> per provare subito.</p>';
-    return;
-  }
-  const stanze = {};
-  for (const x of d.dispositivi) (stanze[x.stanza || 'Senza stanza'] ||= []).push(x);
-  // 🎬 le scene create a voce («modalità cinema», «quando esco…»): un tocco e partono
-  const scene = (d.scene || []).length ? '<h4>🎬 Scene</h4><div class="scene">' + d.scene.map((s) =>
-    `<button class="scena" data-scena="${escT(s.chiave)}">▶ ${escT(s.nome.replace(/^./, (c) => c.toUpperCase()))}<small>${escT(s.passi.join(' · '))}</small></button>`).join('') + '</div>' : '';
-  corpo.innerHTML = scene + Object.entries(stanze).map(([stanza, lista]) => `<h4>${escT(stanza)}</h4>` + lista.map((x) => {
-    const stato = !x.raggiungibile ? 'non risponde' : x.tipo === 'serranda'
-      ? (x.posizione === 100 ? 'aperta' : x.posizione === 0 ? 'chiusa' : x.posizione != null ? `al ${x.posizione}%` : '')
-      : (x.acceso ? 'accesa' : 'spenta');
-    const tasti = x.tipo === 'serranda'
-      ? '<button data-cmd="apri" aria-label="Apri">▲</button><button data-cmd="ferma" aria-label="Ferma">■</button><button data-cmd="chiudi" aria-label="Chiudi">▼</button>'
-      : `<button class="interr" data-cmd="alterna">${x.acceso ? 'Spegni' : 'Accendi'}</button>`;
-    return `<div class="disp${x.acceso ? ' acceso' : ''}" data-id="${escT(x.id)}"><span class="ico">${escT(x.icona)}</span>
-      <span class="nome">${escT(x.nome)}<small>${stato}</small></span>${tasti}</div>`;
-  }).join('')).join('');
+  if (casaAperta?.el.isConnected) { casaAperta.ridisegna(); return; }  // è già lì: si aggiorna soltanto
+  casaAperta = casaMorgana.monta($('#foglio-contenuto'));
 }
 async function foglioPermessi() {
   apriFoglio('🛡️ Permessi', 'permessi');
@@ -815,20 +801,6 @@ async function foglioUrgenze() {
   corpo.querySelector('#urg-nuovo').onsubmit = (e) => { e.preventDefault(); const n = e.target.querySelector('input').value.trim(); if (n) manda({ aggiungi: n }); };
 }
 $('#foglio-contenuto').addEventListener('click', async (e) => {
-  const scena = e.target.closest('.scena[data-scena]');
-  if (scena) {
-    scena.disabled = true;
-    const r = await postJ('/api/casa/scena', { nome: scena.dataset.scena }).catch(() => null);
-    if (r && r.testo) scena.querySelector('small').textContent = r.testo;
-    setTimeout(foglioCasa, 1800);
-    return;
-  }
-  const disp = e.target.closest('.disp[data-id]');
-  if (disp && e.target.dataset.cmd) {
-    e.target.disabled = true;
-    await postJ('/api/casa/comando', { id: disp.dataset.id, azione: e.target.dataset.cmd }).catch(() => {});
-    foglioCasa();
-  }
   const persona = e.target.closest('.persona');
   if (persona && e.target.matches('[data-azzera]')) {
     await postJ('/api/permessi', { nome: persona.dataset.nome, azzera: true }).catch(() => {}); foglioPermessi();
@@ -1088,6 +1060,7 @@ async function eventoDalPc(d) {
   }
   if (d.tipo === 'domanda_chiusa') domandaChiusa(String(d.codice).replace(/[^0-9a-f]/g, ''));  // ha risposto dal PC
   if (d.tipo === 'chiamata') chiamataInArrivo(d.id, d.testo);
+  if (d.tipo === 'app_su_misura') window.suMisura?.dalPc(d);  // sta costruendo qualcosa per l'app, o è cambiato l'elenco
   if (d.tipo === 'interfaccia') aspettoDalPc(d.impostazioni, d.avatar);  // tema o aspetto cambiati sul PC
   if (d.tipo === 'fase' && d.canale === 'telefono') mostraFase(d.testo);  // cosa sta usando per rispondere a te
   if (d.tipo === 'casa' && foglioAperto === 'casa') foglioCasa();  // un dispositivo cambiato (anche dal PC o a voce)
@@ -1612,6 +1585,7 @@ function fraseDetta(t) {
   turno(t);
 }
 window.morganaDaApp = {
+  aggiornamento(d) { window.suMisura?.dallApp(d || {}); },
   stato(s) {
     if (s === 'ascolto') {
       const seguito = dettato.seguito;
@@ -2574,6 +2548,7 @@ async function sincronizza() {
       mandaVocabolario();
       if (!cambi.length || !prese.size) break;
     }
+    window.suMisura?.sincronizza();
     if (portati) avvisoDiServizio(`🔄 Ho portato sul PC quello che ci siamo detti a PC spento (${portati} cose).`);
     return true;
   } catch { return false; } finally { sincronizzando = false; }
@@ -2676,32 +2651,34 @@ class SenzaCervello extends Error {}
 // → { messaggio, cervello }. `vista`: c'è una foto (solo i cervelli che vedono); `preferito`: quello che ha
 // cominciato il ragionamento (con gli strumenti è meglio non cambiare cervello a metà); `aspetta(secondi)`: se sono
 // tutti pieni ma uno si libera tra poco, si aspetta lui (una volta) invece di arrendersi, e lo si dice.
-async function chiediCervello(messaggi, { strumenti = null, vista = false, preferito = null, aspetta = null } = {}) {
+async function chiediCervello(messaggi, { strumenti = null, vista = false, preferito = null, aspetta = null, massimo = 0, ragiona = false } = {}) {
   const caratteri = JSON.stringify(messaggi).length + (strumenti ? JSON.stringify(strumenti).length : 0);
   for (let giro = 0; giro < 2; giro++) {
     const coda = CERVELLI.filter((c) => chiavi?.[c.chiave] && (!vista || c.vista));
     if (preferito) coda.sort((a, b) => (b.nome === preferito.nome) - (a.nome === preferito.nome));
+    // un lavoro lungo (scrivere una funzione): prima i cervelli con più spazio, e con il tempo di pensarci
+    if (ragiona) coda.sort((a, b) => (a.chiave !== 'gemini') - (b.chiave !== 'gemini'));
     const primaGroq = () => coda.sort((a, b) => (a.chiave !== 'groq') - (b.chiave !== 'groq'));  // rispondono in un attimo
     let liberoTra = Infinity, provati = 0, senzaRete = 0;
     const riprovati = new Set();
     while (coda.length) {
       const c = coda.shift(), stato = statoCervelli(), s = (stato[c.nome] ||= { usati: [] });
-      const max = c.nome === 'openrouter' ? 1500 : RISPOSTA_MAX;
+      const max = massimo || (c.nome === 'openrouter' ? 1500 : RISPOSTA_MAX);
       const stimati = caratteri / (s.cpt || 3.3) + (c.ingresso ? 0 : max);
       if ((s.pausa || 0) > Date.now()) { liberoTra = Math.min(liberoTra, s.pausa - Date.now()); if (c.chiave === 'groq') primaGroq(); continue; }
       if (s.massimo && stimati > s.massimo * 0.95) continue;  // troppo grande per lui: non lo si disturba
       const pieno = attesaMinuto(s, s.limite || c.minuto, stimati);
       if (pieno > 3000) { liberoTra = Math.min(liberoTra, pieno); if (c.chiave === 'groq') primaGroq(); continue; }
       if (pieno) await dormi(pieno + 300);
-      const corpo = { model: c.modello, messages: messaggi, max_tokens: max, temperature: 0.6 };
+      const corpo = { model: c.modello, messages: messaggi, max_tokens: max, temperature: ragiona ? 0.3 : 0.6 };
       if (strumenti) { corpo.tools = c.chiave === 'groq' ? ammettiNull(strumenti) : strumenti; corpo.tool_choice = 'auto'; }
-      if (/gpt-oss|gemini-3/.test(c.modello)) corpo.reasoning_effort = 'low';
+      if (/gpt-oss|gemini-3/.test(c.modello)) corpo.reasoning_effort = ragiona ? 'medium' : 'low';
       if (/qwen3/.test(c.modello)) corpo.reasoning_effort = 'none';  // risponde subito, senza «pensare ad alta voce»
       if (c.chiave === 'openrouter') corpo.reasoning = { effort: 'low' };  // se no pensava per tutta la risposta
       provati++;
       try {
         const r = await conTempo(c.url, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${chiavi[c.chiave]}` },
-          body: JSON.stringify(corpo) }, c.attesa || 20000);
+          body: JSON.stringify(corpo) }, ragiona ? 120000 : c.attesa || 20000);
         if (!r.ok) {
           const secondi = segnaErrore(s, r.status, await r.text().catch(() => ''), r.headers.get('retry-after'));
           salvaL('cervelli_stato', stato);
@@ -2782,6 +2759,8 @@ const STRUMENTI_SOLA = [
       gruppo: E(['private', 'lavoro', 'soldi', 'account', 'uffici', 'consegne', 'avvisi', 'inutili', 'sospette', 'da_rispondere'], 'solo le email di questo tipo') }),
   fn('scadenze', 'Pagamenti e scadenze con un GIORNO ma senza un\'ora: bollette, rate, bollo, assicurazione, revisione, documenti, consegne. Le ricorda qualche giorno prima e il giorno stesso. aggiungi (cosa, giorno, importo, ripeti); elenca; fatta («ho pagato la luce»: cosa); togli (cosa). Con un\'ora precisa usa promemoria.',
     { azione: E(['aggiungi', 'elenca', 'fatta', 'togli']), cosa: S('cosa scade, o le parole di quella fatta'), giorno: S('AAAA-MM-GG'), importo: { type: 'number', description: 'euro' }, ripeti: E(['nessuno', 'mese', 'anno']) }, ['azione']),
+  fn('app', 'Cambia QUESTA app di Morgana per l\'utente: crea = una piccola funzione nuova da usare con le dita, anche senza internet («aggiungi all\'app un conto per dividere la cena»: richiesta completa); tasto = un tasto che con un tocco ti fa una domanda (richiesta = la frase intera, nome = come si chiama); togli (nome); elenca; consiglia («cosa mi consigli di aggiungere?»); aggiorna («c\'è una versione nuova?»). NON per aprire altre app né per promemoria e liste.',
+    { azione: E(['crea', 'tasto', 'togli', 'elenca', 'consiglia', 'aggiorna']), nome: S('il nome del tasto o della funzione'), richiesta: S('cosa vuole, completo, o la frase del tasto') }, ['azione']),
   fn('tono', 'Il modo di parlare a voce da tenere d\'ora in poi, solo se lo chiede («parla sempre in modo ironico», «fai la sarcastica», «torna normale» = normale). Per una frase sola basta il segno, es. [ride], senza strumento.',
     { tono: E([...Object.keys(TONI_VOCE), 'normale']) }, ['tono']),
   fn('usa_pc', 'Solo le cose che si fanno SUL COMPUTER: mostrarsi sul PC, lo schermo, i programmi (anche un download di Steam), file e cartelle, installare, giochi, creare immagini, video o modelli 3D, scrivere codice, WhatsApp del PC. MAI per promemoria, chiamate, sveglie, timer, liste, meteo o ricerche (li fai da qui). Accende Morgana sul PC se è chiusa e le passa la richiesta.',
@@ -3409,6 +3388,7 @@ async function strumentoSola(nome, a, ctx, testoOriginale) {
   }
   if (nome === 'cellulare') return cellulareSola(a);
   if (nome === 'conversazioni') return conversazioniSola(a);
+  if (nome === 'app') return window.suMisura ? window.suMisura.strumento(a) : 'Questa versione non lo sa ancora fare.';
   if (nome === 'plancia') return window.plancia ? window.plancia.strumento(a) : 'La Plancia non è disponibile qui.';
   if (nome === 'telefono' && appNativa()) {
     // nell'app Android: qualsiasi app installata, e il numero vero dalla rubrica per le chiamate
@@ -3666,7 +3646,7 @@ function parlaColTelefono(testo, tono = '') {  // la riserva: una voce italiana 
 // Pensa da sola, con gli strumenti: il cervello chiede uno strumento, il telefono lo usa e gli dà il risultato, e così
 // via (al massimo 5 giri) finché non ha la risposta. `immagine`: una foto (data URL) da guardare.
 const FASI_SOLA = { meteo: '⛅ Guardo il meteo', cerca_web: '🔎 Cerco su internet', promemoria: '⏰ Segno il promemoria', lista: '📝 Sistemo la lista',
-  memoria: '🧠 Me lo segno', telefono: '📱 Preparo il telefono', cellulare: '📱 Uso il telefono', plancia: '🛰️ Segno nella Plancia', usa_pc: '🖥️ Lo passo al PC',
+  memoria: '🧠 Me lo segno', telefono: '📱 Preparo il telefono', cellulare: '📱 Uso il telefono', plancia: '🛰️ Segno nella Plancia', app: '📱 Lavoro all\'app', usa_pc: '🖥️ Lo passo al PC',
   conversazioni: '🗂️ Cerco nelle nostre chat', tono: '🎭 Cambio tono', posta: '📧 Guardo la posta' };
 // una domanda sulla posta non si risponde senza averla guardata: i modelli inventano chi ha scritto (cervello.py: DA_GUARDARE)
 const POSTA_DA_GUARDARE = /^(?!(le|quelle|la|quella) .*\b(sono|è) )(?!.*\b(scriv|prepar|mand[aoi]|invi[ao]|formale|come si|cos ?è|indirizz|collega|apri|regol|avvis|disiscriv|impara|sono (di|del) )\w*).*(\ba chi (devo|dovrei|non ho)\b.*\brispo(nd|st)|\b(ho|hai|ci sono|c ?è|quali|quante|che|chi|leggi\w*|guarda\w*|controlla\w*|riassumi\w*|arrivat\w|dimmi|cosa dic\w+)\b.*\b(e ?mail|mail|posta)\b|\b(e ?mail|mail|posta)\b.*\b(importanti?|nuov[aei]|arrivat[aeo]|da leggere|non lett[aei]|urgenti|di lavoro|privat[aei]|di oggi|di ieri)\b)/iu;

@@ -16,7 +16,10 @@ una sola memoria condivisa tra computer e telefono.
 - **Si adatta al computer**: guarda i componenti e i programmi che ci sono e fa ogni cosa al meglio per quelli, da un
   portatile vecchio a un computer potente. Racconta ogni novità, e resta dentro la legge.
 - **Telefono**: un'app Android che continua la stessa conversazione, con chiamate e avvisi di Morgana; senza PC
-  acceso funziona anche da sola.
+  acceso funziona anche da sola. Si aggiorna con un tasto, e Morgana ci aggiunge i pulsanti e le piccole funzioni
+  utili a chi la usa.
+- **Casa intelligente**: luci, tapparelle, clima, porte e sensori nella rete di casa (Shelly, Tasmota, WLED, Yeelight,
+  Philips Hue, e le altre marche con Home Assistant), scene e automazioni dette a voce. C'è anche una casa di prova.
 - **Ologramma e 3D**: il volto olografico, modelli 3D da smontare e guardare da vicino, immagini disegnate sulla
   scheda video.
 - **Sicurezza**: chiede conferma prima delle azioni delicate, anche sul telefono con i pulsanti Sì e No, riconosce la

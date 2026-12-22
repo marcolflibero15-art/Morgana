@@ -528,7 +528,7 @@ CON_CHI_PARLA = {"crescita", "domande", "domande_si", "domande_no", "ricorda_luo
                  "approfondisci_spiega", "seguito_semplice", "seguito_esempio", "partita_avvia", "partita_annulla",
                  "partita_analizza", "partita_mostra", "finestra_riduci", "finestra_ingrandisci", "finestra_misura", "finestra_chiudi", "mani_finestre", "mani_modella", "mani_modello", "mani_ferma",
                  "finestra_desktop", "finestra_rimetti", "finestra_meta", "finestra_davanti", "finestra_angolo", "mani_indica",
-                 "interprete", "discord_canale", "domotica", "arrivi_chi", "arrivi_leggi",
+                 "interprete", "discord_canale", "domotica", "casa_voce", "casa_regola", "arrivi_chi", "arrivi_leggi",
                  "chiama_se", "non_chiamare_se", "chiamate_mai", "chiamate_urgenze", "chiamate_quando", "scadenze_elenco",
                  "scadenza_fatta", "promemoria_fatto",
                  "rispondi_ultimo", "riattacca_telefono"}  # interprete: la lingua si capisce meglio dalla trascrizione precisa
@@ -732,6 +732,11 @@ def riconosci(testo: str) -> tuple[str, str] | None:
 
     if "?" not in (testo or "") and insistenza.FATTO.fullmatch(frase) and insistenza.attive():
         return "promemoria_fatto", frase  # risponde a un promemoria che insiste
+    if "?" not in (testo or "") and re.search(r"\b(quando|se|appena|tramonto|alba|ogni volta)\b", frase) and _ci_sono_dispositivi():
+        from . import casa_regole
+
+        if casa_regole.capisci(testo):  # «quando si apre la porta accendi la luce»
+            return "casa_regola", (testo or "").strip()
     if DIARIO_SCRIVI.fullmatch(frase):
         return "diario_scrivi", (testo or "").strip()  # il testo originale, con maiuscole e punteggiatura
     urgenza = _comando_chiamate(frase)
@@ -888,8 +893,13 @@ def riconosci(testo: str) -> tuple[str, str] | None:
     for azione, espressione in PARTITA:
         if espressione.fullmatch(frase):
             return f"partita_{azione}", frase
-    if DOMOTICA.fullmatch(frase) and _ci_sono_dispositivi():  # la casa, prima dei pannelli e delle app
-        return "domotica", frase
+    if _ci_sono_dispositivi():  # la casa, prima dei pannelli e delle app
+        from . import casa_voce
+
+        if casa_voce.capisci(frase):  # «luci al 30%», «luce rossa», «riscaldamento a 21», «la porta è aperta?»
+            return "casa_voce", frase
+        if DOMOTICA.fullmatch(frase):
+            return "domotica", frase
     if ARRIVI_CHI.fullmatch(frase):
         return "arrivi_chi", frase
     if ARRIVI_LEGGI.fullmatch(frase):
@@ -1185,7 +1195,7 @@ async def esegui(intento: str, frase: str, ctx=None) -> str | dict | None:
         esito = await strumenti.esegui("computer", {"azione": "apri_app", "valore": nome}, ctx)
         return esito if str(esito).startswith(("Ho aperto", "Ho avviato")) else None
     if intento == "domotica":
-        from . import strumenti
+        from . import casa_voce
 
         m = DOMOTICA.fullmatch(frase)
         verbo, cosa = m.group("verbo"), m.group("cosa")
@@ -1208,16 +1218,22 @@ async def esegui(intento: str, frase: str, ctx=None) -> str | dict | None:
         if m.group("quanto") and not luce_o_presa:
             numero = re.search(r"\d{1,3}", m.group("quanto"))
             valore, azione = (int(numero.group()) if numero else 50), "posizione"
-        esito = await strumenti.esegui("casa", {"azione": azione, "dispositivo": cosa, "stanza": dove,
-                                                "tutti": tutti, "valore": valore}, ctx)
-        if str(esito).startswith("NON FATTO: chi sta parlando non ha il permesso"):
-            from . import voce
+        return await casa_voce.esegui({"azione": azione, "dispositivo": cosa, "stanza": dove, "tutti": tutti, "valore": valore}, ctx)
+    if intento == "casa_voce":
+        from . import casa_voce
 
-            nome = "" if not ctx.parlante or ctx.parlante == voce.SCONOSCIUTA else f", {ctx.parlante}"
-            return f"Mi dispiace{nome}, questo non posso farlo per te: il permesso lo dà {config.NOME_UTENTE} dall'app del telefono."
-        if str(esito).startswith("NON FATTO") or "codice" in str(esito).lower()[:80]:
-            return None  # non chiaro (quale luce?) o da confermare: ci pensa il cervello
-        return esito
+        cosa = casa_voce.capisci(frase)
+        return await casa_voce.esegui(cosa, ctx) if cosa else None
+    if intento == "casa_regola":
+        from . import casa_regole, strumenti
+
+        pezzi = casa_regole.capisci(frase)
+        if not pezzi:
+            return None
+        esito = str(await strumenti.esegui("casa", {"azione": "automazione", "quando": pezzi[0], "se": pezzi[1], "fai": pezzi[2]}, ctx))
+        if not esito.startswith("Automazione creata"):
+            return None  # manca qualcosa (quale porta?): lo chiede il cervello
+        return "Fatto. " + esito.split(": ", 1)[1].replace(" → ", ": ")
     if intento in ("arrivi_chi", "arrivi_leggi"):
         from . import arrivi, permessi
 

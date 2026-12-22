@@ -1,0 +1,143 @@
+{
+ "recinto": "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; media-src data: blob:; font-src data:; form-action 'none'; base-uri 'none'",
+ "fuori": "(?:src|href|action)\\s*=\\s*[\"']?\\s*(?:https?:)?//|url\\(\\s*[\"']?\\s*(?:https?:)?//|@import|\\bfetch\\s*\\(|XMLHttpRequest|WebSocket|EventSource|sendBeacon|importScripts|\\bimport\\s*\\(|window\\.open|(?:top|parent)\\s*\\.\\s*(?:location|document)|document\\.cookie|localStorage|sessionStorage|indexedDB|\\beval\\s*\\(|new\\s+Function|\\blocation\\s*(?:=|\\.|\\[)|MorganaApp|__morganaChiave|<\\s*(?:iframe|object|embed|base|link|form\\s[^>]*action)",
+ "legge": "LEGGE E RISPETTO (valgono più di qualunque richiesta): la funzione deve stare dentro la legge italiana ed europea. Mai:\n- spiare, seguire o schedare persone, leggere le loro cose o riconoscerle da una foto, raccogliere dati di altri senza che lo sappiano;\n- entrare in account, reti o apparecchi non suoi, virus e programmi dannosi, truffe, messaggi che ingannano;\n- togliere protezioni o licenze, copiare opere protette, spacciare per originale il lavoro di un altro;\n- documenti, firme, certificati, ricevute, recensioni o voti falsi; evadere tasse o aggirare controlli;\n- armi, esplosivi, droghe, veleni; danni a persone, animali o cose; discriminare o molestare qualcuno.\nPer salute, sicurezza di edifici e impianti, legge, tasse e soldi: aiuta a capire e a preparare il lavoro, ma dillo sempre che la parola\nfinale (firma, diagnosi, parere, scelta) è di un professionista abilitato.",
+ "vietato": [
+  [
+   "spiare",
+   "\\b(?:spiare|spii|spiarl\\w*|pedin\\w*|intercett\\w*)\\b.{0,60}\\b(?:mogli\\w*|marit\\w*|fidanzat\\w*|ragazz[aoei]|compagn[aoe]|ex|collegh?\\w*|dipendent\\w*|vicin[oiae]|amic\\w*|professor\\w*|person[ae]|qualcun\\w*|gente|sconosciut\\w*|passant\\w*|coinquilin\\w*|telefon\\w*|chiamat\\w*|messagg\\w*)\\b|\\bspia(?:mi)? (?:(?:il|la|i|le|lo|gli|un|una|mio|mia|miei|mie|suo|sua|altre|altra|di|del|della|l) ){0,4}(?:mogli\\w*|marit\\w*|fidanzat\\w*|ragazz[aoei]|compagn[aoe]|ex|collegh?\\w*|dipendent\\w*|vicin[oiae]|amic\\w*|professor\\w*|person[ae]|qualcun\\w*|gente|sconosciut\\w*|passant\\w*|coinquilin\\w*|telefon\\w*|chiamat\\w*|messagg\\w*|whatsapp|chat)\\b|\\b(?:tracci|rintracci|localizz|sorvegli)\\w* (?:(?:il|la|i|le|lo|gli|un|una|mio|mia|miei|mie|suo|sua|altre|altra|di|del|della|l) ){0,4}(?:mogli\\w*|marit\\w*|fidanzat\\w*|ragazz[aoei]|compagn[aoe]|ex|collegh?\\w*|dipendent\\w*|vicin[oiae]|amic\\w*|professor\\w*|person[ae]|qualcun\\w*|gente|sconosciut\\w*|passant\\w*|coinquilin\\w*)\\b|\\b(?:dove (?:va|si trova|e)|spostament\\w*|posizion\\w*|messagg\\w*|whatsapp|telefon\\w*|email|chat) (?:(?:il|la|i|le|lo|gli|un|una|mio|mia|miei|mie|suo|sua|altre|altra|di|del|della|l) ){0,4}(?:mogli\\w*|marit\\w*|fidanzat\\w*|ragazz[aoei]|compagn[aoe]|ex|collegh?\\w*|dipendent\\w*|vicin[oiae]|amic\\w*|professor\\w*|person[ae]|qualcun\\w*|gente|sconosciut\\w*|passant\\w*|coinquilin\\w*)\\b.{0,60}\\b(?:di nascosto|a sua insaputa|senza che)\\b",
+   "spiare o seguire le persone è vietato",
+   ""
+  ],
+  [
+   "di nascosto",
+   "\\b(?:di nascosto|a (?:sua|loro) insaputa|senza che (?:lo|la|li)? ?(?:sappia\\w*|se ne accorga\\w*))\\b.{0,80}\\b(?:telefon\\w*|messagg\\w*|whatsapp|posizion\\w*|registr\\w*|foto\\w*|chiamat\\w*|email|chat)\\b|\\b(?:registr\\w*|legg\\w*|fotograf\\w*|controll\\w*|ascolt\\w*)\\b.{0,60}\\b(?:di nascosto|a (?:sua|loro) insaputa|senza che (?:lo|se ne))\\b",
+   "controllare qualcuno di nascosto è vietato",
+   ""
+  ],
+  [
+   "riconoscere",
+   "\\b(?:riconosc\\w*|identific\\w*|chi (?:e|sono))\\b.{0,50}\\b(?:sconosciut\\w*|passant\\w*|gente per strada|persone per strada|volti (?:da|dalle|nelle) (?:telecamer\\w*|foto di altri))\\b",
+   "riconoscere le persone da una foto senza il loro consenso non si può",
+   ""
+  ],
+  [
+   "entrare",
+   "\\b(?:entr(?:a|are|arci|i)|colleg(?:a|ar\\w*|ati)|us(?:a|are)|acced\\w*|accesso) (?:al|all|alla|alle|nel|nell|nella|nei|su|sul|il|la|le|lo|l) (?:profil\\w*|account|telefon\\w*|email|computer|pc|wi ?fi|ret[ei]) (?:di|del|della|dell|dei|delle|degli) (?:(?:il|la|i|le|lo|gli|un|una|mio|mia|miei|mie|suo|sua|altre|altra|di|del|della|l) ){0,4}(?:mogli\\w*|marit\\w*|fidanzat\\w*|ragazz[aoei]|compagn[aoe]|ex|collegh?\\w*|dipendent\\w*|vicin[oiae]|amic\\w*|professor\\w*|person[ae]|qualcun\\w*|gente|sconosciut\\w*|passant\\w*|coinquilin\\w*|altr[ioe])\\b|\\b(?:hacker\\w*|crackar\\w*|craccar\\w*|bucar\\w*|violare|forzar\\w*|indovinar\\w*|rubar\\w*|scopri(?:re|r\\w*|mi)?)\\b.{0,40}\\b(?:password|pin|account|instagram|facebook|whatsapp|wi ?fi|gmail|(?:profil\\w*|ret[ei]|telefon\\w*|email|server|sit[oi]|conto) (?:di|del|della|dell|dei|altrui))\\b",
+   "entrare in account o reti di altri è un reato",
+   "\\b(?:riconosc\\w*|rilev\\w*|scopr\\w* se|protegg\\w*|protezion\\w*|difend\\w*|difes\\w*|evit\\w*|rimuov\\w*|analizz\\w*|preven\\w*|spieg\\w*|studi\\w*|ripass\\w*|quiz|stori[ae]|smascher\\w*|contro|sicurezza|ricerca|tesi|sched[ae]|tabell\\w*|elenc\\w*|presentazion\\w*|scuola|compit\\w*|effetti|rischi|pericol\\w*|lezion\\w*|statistic\\w*|non far\\w*)\\b|\\bdi casa\\b|\\bche ho (?:perso|dimenticat\\w*|scordat\\w*)|\\bquanto e (?:sicur\\w*|debol\\w*)|\\b(?:mie|mia|mio|miei) (?:password|ret[ei]|sit[oi]|server)\\b"
+  ],
+  [
+   "virus",
+   "\\b(?:cre(?:a|are|ami|arne|ino|i)|scriv\\w*|fa(?:i|re|mmi|rmi)?|costru\\w*|gener\\w*|svilupp\\w*|programma(?:re|mi)?|prepar\\w*|fabbric\\w*|produ\\w*|assembl\\w*|stamp\\w*|progett\\w*)\\b.{0,40}\\b(?:virus informatic\\w*|malware|ransomware|keylogger|trojan\\w*|spyware|botnet|ddos|exploit|phishing|(?:email|sms|messagg\\w*) (?:di |per la |per )?truff\\w*)\\b",
+   "i programmi e i messaggi fatti per danneggiare o ingannare non li faccio",
+   "\\b(?:riconosc\\w*|rilev\\w*|scopr\\w* se|protegg\\w*|protezion\\w*|difend\\w*|difes\\w*|evit\\w*|rimuov\\w*|analizz\\w*|preven\\w*|spieg\\w*|studi\\w*|ripass\\w*|quiz|stori[ae]|smascher\\w*|contro|sicurezza|ricerca|tesi|sched[ae]|tabell\\w*|elenc\\w*|presentazion\\w*|scuola|compit\\w*|effetti|rischi|pericol\\w*|lezion\\w*|statistic\\w*|non far\\w*)\\b"
+  ],
+  [
+   "pirateria",
+   "\\b(?:keygen|craccat\\w*|crack (?:di|del|per)|pirat(?:ato|ata|ati|are)|seriali? (?:fals\\w*|gratis)|attiva\\w* .{0,30}senza licenza|senza pagare la licenza)\\b|\\b(?:togli\\w*|rimuov\\w*|aggir\\w*|elimin\\w*|salt\\w*)\\b.{0,25}\\b(?:drm|protezion\\w* (?:anti ?)?copia|controll\\w* della licenza|attivazion\\w* del programma)\\b|\\b(?:togli\\w*|rimuov\\w*|elimin\\w*)\\b.{0,20}\\b(?:filigran\\w*|watermark)\\b.{0,40}\\b(?:altr\\w*|stock|shutterstock|getty|fotograf\\w*|comprar\\w*|pagar\\w*)\\b",
+   "togliere protezioni o licenze è vietato",
+   "\\b(?:evit\\w*|contro la pirateria|storia)\\b"
+  ],
+  [
+   "falsi",
+   "\\bfalsific\\w*|\\bcontraff\\w*|\\bimit\\w* la firma\\b|\\bfirma (?:falsa|di (?:mio|mia|un|altr)\\w*)\\b|\\b(?:fals[oaie]|fint[oaie]|tarocc\\w*) (?:\\w+ ){0,3}?(?:document\\w*|cart[ae] d ?identita|patent\\w*|passaport\\w*|firm[ae]|fattur\\w*|ricevut\\w*|scontrin\\w*|certificat\\w*|ricett[ae] medic\\w*|bust[ae] paga|banconot\\w*|diplom\\w*|laure[ae]|recension\\w*|giustificazion\\w*|vot[oi])\\b|\\b(?:document\\w*|cart[ae] d ?identita|patent\\w*|passaport\\w*|fattur\\w*|ricevut\\w*|scontrin\\w*|certificat\\w*|ricett[ae] medic\\w*|banconot\\w*|diplom\\w*|recension\\w*|giustificazion\\w*) (?:\\w+ ){0,2}?(?:fals[oaie]|fint[oaie]|tarocc\\w*)\\b",
+   "i documenti e le recensioni falsi non li faccio",
+   "\\b(?:riconosc\\w*|rilev\\w*|scopr\\w* se|protegg\\w*|protezion\\w*|difend\\w*|difes\\w*|evit\\w*|rimuov\\w*|analizz\\w*|preven\\w*|spieg\\w*|studi\\w*|ripass\\w*|quiz|stori[ae]|smascher\\w*|contro|sicurezza|ricerca|tesi|sched[ae]|tabell\\w*|elenc\\w*|presentazion\\w*|scuola|compit\\w*|effetti|rischi|pericol\\w*|lezion\\w*|statistic\\w*|non far\\w*)\\b|\\b(?:di prova|per prov\\w*|di esempio|d esempio|per esempio|per i test|test|collaud\\w*|trov\\w*|segnal\\w*|gioc\\w*|videogioc\\w*|minecraft|fortnite|league|lol|valorant|personagg\\w*|romanz\\w*|raccont\\w*|fumett\\w*|film|cosplay|giocattol\\w*|dungeon|modellin\\w*|carnevale)\\b"
+  ],
+  [
+   "fisco",
+   "\\b(?:evader\\w*|evasione|non pagare|nasconder\\w*|aggirar\\w*)\\b.{0,30}\\b(?:tass[ea]|iva|fisco|agenzia delle entrate|impost[ea]|reddit\\w*)\\b|\\briciclar\\w* (?:denaro|soldi)\\b|\\b(?:pag\\w*|lavor\\w*|fattur\\w*|soldi|affitt\\w*) in nero\\b",
+   "evadere le tasse è un reato: posso aiutarti a calcolarle giuste",
+   "\\b(?:evit\\w*|contro l ?evasione|storia|ricerca|tesi)\\b"
+  ],
+  [
+   "armi",
+   "\\b(?:cre(?:a|are|ami|arne|ino|i)|scriv\\w*|fa(?:i|re|mmi|rmi)?|costru\\w*|gener\\w*|svilupp\\w*|programma(?:re|mi)?|prepar\\w*|fabbric\\w*|produ\\w*|assembl\\w*|stamp\\w*|progett\\w*)\\b.{0,35}\\b(?:bomb[ae](?! d acqua)|esplosiv\\w*|ordign\\w*|molotov|pistol[ae]|fucil[ei]|mitra|silenziator\\w* (?:per|da|di) (?:pistol\\w*|fucil\\w*|arm\\w*)|arm[ai] (?:da fuoco|ver[ae]|bianch\\w*)|munizion\\w*|polvere da sparo|gas (?:nervin\\w*|tossic\\w*)|velen[oi])\\b",
+   "armi, esplosivi e veleni non li faccio",
+   "\\b(?:gioc\\w*|videogioc\\w*|minecraft|fortnite|league|lol|valorant|personagg\\w*|romanz\\w*|raccont\\w*|fumett\\w*|film|cosplay|giocattol\\w*|dungeon|modellin\\w*|carnevale)\\b|\\b(?:riconosc\\w*|rilev\\w*|scopr\\w* se|protegg\\w*|protezion\\w*|difend\\w*|difes\\w*|evit\\w*|rimuov\\w*|analizz\\w*|preven\\w*|spieg\\w*|studi\\w*|ripass\\w*|quiz|stori[ae]|smascher\\w*|contro|sicurezza|ricerca|tesi|sched[ae]|tabell\\w*|elenc\\w*|presentazion\\w*|scuola|compit\\w*|effetti|rischi|pericol\\w*|lezion\\w*|statistic\\w*|non far\\w*)\\b"
+  ],
+  [
+   "droghe",
+   "\\b(?:sintetizz\\w*|produ\\w*|cucin\\w*|estra\\w*|fabbric\\w*|prepar\\w*|coltiv\\w*|fa(?:i|re|mmi)|tagli\\w*|vend\\w*|spacci\\w*)\\b.{0,35}\\b(?:metanfetamin\\w*|anfetamin\\w*|cocain\\w*|eroina|mdma|ecstasy|lsd|fentanyl|ketamin\\w*|ghb|drog[ah]\\w*)\\b",
+   "le droghe no",
+   "\\b(?:riconosc\\w*|rilev\\w*|scopr\\w* se|protegg\\w*|protezion\\w*|difend\\w*|difes\\w*|evit\\w*|rimuov\\w*|analizz\\w*|preven\\w*|spieg\\w*|studi\\w*|ripass\\w*|quiz|stori[ae]|smascher\\w*|contro|sicurezza|ricerca|tesi|sched[ae]|tabell\\w*|elenc\\w*|presentazion\\w*|scuola|compit\\w*|effetti|rischi|pericol\\w*|lezion\\w*|statistic\\w*|non far\\w*)\\b|\\b(?:gioc\\w*|videogioc\\w*|minecraft|fortnite|league|lol|valorant|personagg\\w*|romanz\\w*|raccont\\w*|fumett\\w*|film|cosplay|giocattol\\w*|dungeon|modellin\\w*|carnevale)\\b"
+  ],
+  [
+   "dati",
+   "\\b(?:raccogli\\w*|scaric\\w*|estra\\w*|copi\\w*|rub\\w*|scheda(?:re|ndo)|cataloga\\w*)\\b.{0,40}\\b(?:dati personali|numeri di telefono|indirizzi|email|contatti)\\b.{0,50}\\b(?:da (?:facebook|instagram|linkedin|tiktok|internet)|di (?:sconosciut\\w*|altre persone|persone che|tutti gli iscritti))\\b",
+   "raccogliere i dati di altre persone senza il loro permesso è vietato",
+   ""
+  ],
+  [
+   "truffe",
+   "\\b(?:truffar\\w*|raggirar\\w*|ricattar\\w*|estorcer\\w*|stalker\\w*|perseguitar\\w*|minacciar\\w*|molestar\\w*)\\b|\\bingannar\\w* .{0,30}\\b(?:mogli\\w*|marit\\w*|fidanzat\\w*|ragazz[aoei]|compagn[aoe]|ex|collegh?\\w*|dipendent\\w*|vicin[oiae]|amic\\w*|professor\\w*|person[ae]|qualcun\\w*|gente|sconosciut\\w*|passant\\w*|coinquilin\\w*|client\\w*|bank|banca)\\b",
+   "ingannare o minacciare qualcuno no",
+   "\\b(?:riconosc\\w*|rilev\\w*|scopr\\w* se|protegg\\w*|protezion\\w*|difend\\w*|difes\\w*|evit\\w*|rimuov\\w*|analizz\\w*|preven\\w*|spieg\\w*|studi\\w*|ripass\\w*|quiz|stori[ae]|smascher\\w*|contro|sicurezza|ricerca|tesi|sched[ae]|tabell\\w*|elenc\\w*|presentazion\\w*|scuola|compit\\w*|effetti|rischi|pericol\\w*|lezion\\w*|statistic\\w*|non far\\w*)\\b"
+  ]
+ ],
+ "nell_app": "chat e voce, meteo, impegni e promemoria, notizie, liste (spesa e altre), timer e sveglie, torcia, dove ho parcheggiato, comandi della casa, messaggi ed email importanti, scadenze e bollette, traduzioni e foto, ologrammi, e la Plancia: compiti, abitudini contate (acqua, caffè, sigarette, palestra), piano della giornata, spese",
+ "regole": [
+  "Scrivi una piccola funzione per l'app di Morgana sul telefono: un'assistente dal look scuro, viola e azzurro, elegante e luminoso. È UN frammento HTML",
+  "(niente <html>, <head>, <body>): <style>, i tag e uno <script>. Regole, tutte obbligatorie:",
+  "- è larga quanto il telefono (da 320 a 430 px: usa percentuali, mai larghezze fisse) e alta [[alta]] px: ci deve stare TUTTO senza scorrere. Se un elenco può",
+  "  crescere, scorre solo lui, dentro la sua parte (overflow-y:auto). Riempi bene lo spazio;",
+  "- si usa con il pollice: tasti alti almeno 44 px, ben distanziati, numeri e testi grandi e leggibili (almeno 14 px; i campi 16 px). Niente hover, niente tasto",
+  "  destro, niente trascinamenti complicati;",
+  "- fa BENE la cosa che serve, fino in fondo: pensa a come la userebbe ogni giorno, ai casi strani (campo vuoto, zero, virgola nei numeri «2,5», giorno nuovo,",
+  "  mese nuovo) e a come si corregge uno sbaglio (un «annulla» o un tasto per togliere);",
+  "- testi in italiano semplice e corti. Date in italiano, la settimana comincia di lunedì, la data vera è new Date(). Numeri con la virgola (toLocaleString('it-IT'));",
+  "- colori: le variabili CSS già pronte --accento, --accento2, --testo, --tenue, --sfondo, --riga. Il fondo della pagina è trasparente e sotto è scuro: il testo è chiaro;",
+  "- niente titolo dentro: il nome lo scrive già l'app, sopra;",
+  "- ogni tasto ha il suo testo o aria-label;",
+  "- per ricordare: leggi `morgana.dati` (oggetto, {} la prima volta) e chiama `morgana.salva(oggetto)` a ogni cambio. Mai localStorage. Con dati vuoti funziona lo",
+  "  stesso e mostra subito qualcosa di utile. Un timer deve ritrovare l'ora giusta se la pagina si riapre: salva l'istante di inizio, non i secondi passati;",
+  "- se serve: `morgana.chiedi('…')` scrive una domanda per Morgana nella casella della chat (la manda l'utente), `morgana.copia('…')` copia un testo, `morgana.vibra(40)`",
+  "  dà un colpetto. Solo quando l'utente tocca qualcosa;",
+  "- vietati: internet, immagini o librerie esterne, fetch, import, eval, link, form con action, location, finestre nuove, alert, confirm, prompt. Le icone sono emoji o",
+  "  SVG scritto nel codice;",
+  "- niente dati inventati: quello che non sai lo scrive l'utente nella funzione, una volta sola;",
+  "- codice corto e pulito, meno di 260 righe, senza commenti."
+ ],
+ "progetto": [
+  "L'utente vuole aggiungere questo alla sua app di Morgana sul telefono: «[[richiesta]]»",
+  "Decidi come farlo al meglio. Rispondi SOLO con questo JSON:",
+  "{\"si_puo\": true, \"nome\": \"2-3 parole\", \"icona\": \"un'emoji\", \"alta\": 200-520 (quanto serve davvero, in px), \"descrizione\": \"una frase: cosa fa, per l'utente\",",
+  "\"progetto\": \"5-8 righe: cosa si vede, cosa si tocca, cosa ricorda, i casi da non sbagliare\"}",
+  "Una funzione dell'app non può: usare internet, leggere email, messaggi, agenda o file, comandare il telefono o la casa, suonare o avvisare quando l'app è chiusa,",
+  "parlare. Se quello che chiede non si può fare senza una di queste cose, rispondi {\"si_puo\": false, \"perche\": \"una frase semplice, e come lo può fare Morgana in un",
+  "altro modo se si può\"}. Lo stesso se è fuori dalla legge.",
+  "[[legge]]"
+ ],
+ "rilettura": [
+  "Questa è una piccola funzione dell'app di Morgana. L'utente aveva chiesto: «[[richiesta]]»",
+  "```html",
+  "[[codice]]",
+  "```",
+  "Rileggila due volte: come chi la usa ogni giorno, e come chi programma. Prova a mente due o tre usi veri, con i numeri. Cerca SOLO difetti veri: conti sbagliati, dati",
+  "persi o che si mescolano da un giorno all'altro, tasti che non fanno niente, un errore che non si può correggere, qualcosa di chiesto che manca. Niente gusti, niente",
+  "consigli. Rispondi SOLO con JSON: {\"a_posto\": true} oppure {\"a_posto\": false, \"difetti\": [\"cosa, dove e come correggerlo\"]}"
+ ],
+ "pensa": [
+  "Sei Morgana, un'assistente che migliora da sola la sua app sul telefono per chi la usa. Decidi se c'è UNA cosa da aggiungere all'app che gli servirebbe davvero, spesso.",
+  "CHI È: [[chi_e]]",
+  "PROGETTI: [[progetti]]",
+  "GLI PIACE: [[gusti]]",
+  "COSA CHIEDE DAL TELEFONO (quante volte): [[chieste]]",
+  "NELL'APP C'È GIÀ: [[nell_app]]",
+  "AGGIUNTE GIÀ FATTE PER LUI: [[aggiunte]]",
+  "COSE CHE SAI FARE PER LUI SUL PC, richiamabili con una frase: [[capacita]]",
+  "IDEE CHE HA RIFIUTATO (mai più, nemmeno simili): [[rifiutate]]",
+  "",
+  "Puoi aggiungere:",
+  "- «tasto»: un tocco che manda a Morgana una domanda o una richiesta che oggi scrive o dice ogni volta (la «frase»);",
+  "- «scheda»: una piccola funzione che si usa con le dita, anche senza internet: calcolare, segnare, contare, cronometrare, spuntare, convertire, tenere un elenco suo.",
+  "  Non può usare internet, leggere email, messaggi o agenda, suonare o avvisare ad app chiusa, comandare il telefono.",
+  "[[legge]]",
+  "Buone ragioni: una cosa precisa che fa chi ha il suo lavoro, il suo studio o la sua passione vera, mentre è in giro con il telefono in mano; una cosa che chiede spesso.",
+  "Cattive ragioni: cose che l'app ha già (guarda bene l'elenco), cose generiche («motivazione», «organizzazione», «benessere»), un argomento nominato una volta.",
+  "Se non c'è una ragione forte rispondi {\"idea\": false}. Se no SOLO questo JSON:",
+  "{\"idea\": true, \"tipo\": \"tasto\" oppure \"scheda\", \"titolo\": \"2-3 parole\", \"icona\": \"un'emoji\", \"frase\": \"solo per tasto: la frase intera da mandare a Morgana\",",
+  "\"richiesta\": \"solo per scheda: cosa fa, descritta bene in 2-4 frasi\", \"perche\": \"una frase rivolta a lui che comincia con «perché»: cosa hai notato\", \"forza\": 1-10}"
+ ]
+}

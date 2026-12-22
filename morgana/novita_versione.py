@@ -10,4 +10,6 @@ NOVITA = (
     (6, "📱", "Le domande arrivano sul telefono", "quando mi serve il tuo sì te lo chiedo anche lì, con i pulsanti Sì e No"),
     (7, "🔔", "Domande e avvisi non si perdono più", "se il telefono dorme o è senza rete, arrivano appena si ricollega"),
     (8, "🔎", "Ricerca sul web più solida", "se un motore non risponde provo gli altri, e uso solo pagine che si aprono davvero"),
+    (9, "🔄", "L'app del telefono si aggiorna con un tasto, e si adatta a te", "nel menu ☰, «Aggiorna Morgana»: cerca la versione nuova e ti costruisce tasti e piccole funzioni"),
+    (10, "🏠", "Casa intelligente più completa", "luci con colore e luminosità, clima, porte e sensori, molte più marche e automazioni come «al tramonto chiudi le tapparelle»: premi 🏠 Casa, c'è anche una casa di prova"),
 )

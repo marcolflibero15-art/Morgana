@@ -71,6 +71,46 @@ object Aggiornamento {
         }
     }
 
+    /**
+     * ☰ → 🔄 Aggiorna Morgana: controlla adesso e racconta alla pagina come va (`esito`: fase, versione, testo). Senza il
+     * permesso «Installa app sconosciute» apre la sua schermata: lì il sì lo dà l'utente.
+     */
+    fun adesso(c: Context, esito: (String, Int, String) -> Unit) {
+        val server = Impostazioni.server(c)
+        if (server.isBlank()) return esito("niente_pc", 0, "")
+        if (inCorso) return esito("scarico", 0, "")
+        inCorso = true
+        val app = c.applicationContext
+        Thread {
+            var versione = 0
+            try {
+                versione = OkHttpClient.Builder().callTimeout(15, TimeUnit.SECONDS).build()
+                    .newCall(Request.Builder().url("$server/app/versione").build()).execute()
+                    .use { r -> org.json.JSONObject(r.body?.string() ?: "{}").optInt("versione", 0) }
+                when {
+                    versione <= BuildConfig.VERSION_CODE -> esito("ultima", versione, "")
+                    !app.packageManager.canRequestPackageInstalls() -> {
+                        esito("permesso", versione, "")
+                        c.startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, android.net.Uri.parse("package:${c.packageName}")))
+                    }
+                    else -> {
+                        esito("scarico", versione, "")
+                        aggiorna(app, versione)
+                        esito("installo", versione, "")
+                    }
+                }
+            } catch (e: SecurityException) {
+                MorganaApp.annota(app, "AGGIORNAMENTO rifiutato: ${e.message?.take(200)}")
+                esito("errore", versione, "il file scaricato non è quello giusto")
+            } catch (e: Exception) {
+                MorganaApp.annota(app, "AGGIORNAMENTO non riuscito: ${e.message?.take(200)}")
+                esito("niente_pc", versione, "")
+            } finally {
+                inCorso = false
+            }
+        }.start()
+    }
+
     private fun aggiorna(c: Context, versione: Int) {
         if (BuildConfig.AMICI) { // la versione per gli amici non installa da sola: una notifica, e la scarica il browser
             val link = Impostazioni.linkAmici(c).takeIf { !it.endsWith("/installa") } ?: (Impostazioni.server(c) + "/app/MorganaAmici.apk")

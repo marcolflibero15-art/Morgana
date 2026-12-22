@@ -81,9 +81,10 @@ DOPO_ESTERNI = {"computer": {"apri_app", "chiudi_app", "apri", "scrivi", "tasti"
                 "sorveglia": {"aggiungi"}, "appunti": {"scrivi"}, "laboratorio": None, "morgana": {"spegni", "riavvia"},
                 "promemoria": {"cancella"}, "liste": {"svuota"}, "scadenze": {"fatta", "togli"}, "posta": {"disiscrivi"},
                 "avvisi_telefono": {"chiama_se", "non_chiamare_per", "quando_chiamare"},
-                "casa": {"accendi", "spegni", "alterna", "apri", "chiudi", "ferma", "posizione"},
+                "casa": {"accendi", "spegni", "alterna", "apri", "chiudi", "ferma", "posizione", "luminosita", "piu", "meno", "colore",
+                         "bianco", "temperatura", "modo", "automazione", "togli_automazione"},
                 "aether": {"aggiungi", "togli", "sposta", "dimensione", "ordina", "tema", "messaggio", "ruota", "ricarica"},
-                "scena": {"crea", "esegui", "togli"}, "migliorie": {"crea", "installa", "cambia"},
+                "scena": {"crea", "esegui", "togli"}, "migliorie": {"crea", "installa", "cambia", "tasto"},
                 "capacita": {"impara", "migliora", "da_sola"}, "officina": {"migliora", "installa", "annulla", "aggiorna"},
                 "cellulare": {"apri_app", "sveglia", "timer", "torcia", "volume", "musica", "trova", "naviga",
                               "apri_link", "copia", "parcheggio", "casa_qui", "ricorda_luogo", "silenzioso", "riattacca"}}
@@ -271,17 +272,25 @@ SCHEMI = [
                                 "tetto piano»); un edificio nuovo o diverso («fammi un bilocale») = modifica false.",
            {"descrizione": {**S, "description": "la richiesta con tutti i dettagli che ha detto, in italiano"},
             "modifica": {"type": "boolean"}}, ["descrizione"])),
-    (0, _f("casa", "La casa (domotica): luci, serrande e tapparelle, prese. azione: accendi, spegni, alterna (luci e "
-                   "prese); apri, chiudi, ferma, posizione (serrande: valore 0 = chiusa, 100 = aperta, «a metà» = 50); "
-                   "stato («è accesa la luce?», «com'è la casa»); elenca; pannello (apre 🏠 Casa). dispositivo = come lo "
+    (0, _f("casa", "La casa (domotica): luci, tapparelle, prese, riscaldamento e clima, porte e cancelli, sensori. azione: "
+                   "accendi, spegni, alterna; luminosita (valore 0-100), piu / meno (un po' più o meno luce, un grado in "
+                   "più o in meno), colore (colore = rosso, blu…), bianco (colore = caldo, neutro, freddo); temperatura "
+                   "(valore = gradi) e modo (valore = caldo, freddo, automatico) del clima; apri, chiudi, ferma, posizione "
+                   "(tapparelle: valore 0 = chiusa, 100 = aperta); stato («è accesa la luce?», «quanti gradi ci sono in "
+                   "camera?», «la porta è aperta?»); consumi; elenca; pannello (apre 🏠 Casa). dispositivo = come lo "
                    "chiama («luce del soggiorno», «le tapparelle», «macchina del caffè»); tutti=true per «tutte le "
-                   "luci». Chi può comandare cosa lo decidono i permessi: se dice NON FATTO, spiegalo. Se lo vuole "
-                   "più tardi, a un'ora o ripetuto («alle 23», «tra 10 minuti», «ogni sera») NON farlo ora: usa "
-                   "promemoria con esegui=true; per più azioni insieme sotto un nome usa scena.",
-           {"azione": {"type": "string", "enum": ["accendi", "spegni", "alterna", "apri", "chiudi", "ferma",
-                                                  "posizione", "stato", "elenca", "pannello"]},
-            "dispositivo": S, "stanza": S, "tipo": {"type": "string", "enum": ["luce", "serranda", "presa"]},
-            "tutti": {"type": "boolean"}, "valore": {"type": "integer"}}, ["azione"])),
+                   "luci». automazione = succede da sola quando accade qualcosa: quando («quando si apre la porta», «al "
+                   "tramonto», «se la temperatura in camera scende sotto 18»), fai (i comandi, o «avvisami»), se "
+                   "(facoltativo: «se è buio», «se non sono a casa»); automazioni = quali ci sono; togli_automazione "
+                   "(dispositivo = di quale parla). Se dice NON FATTO, spiegalo. Se lo vuole più tardi, a un'ora o "
+                   "ripetuto («alle 23», «tra 10 minuti», «ogni sera») NON farlo ora: usa promemoria con esegui=true; per "
+                   "più azioni insieme sotto un nome usa scena.",
+           {"azione": {"type": "string", "enum": ["accendi", "spegni", "alterna", "luminosita", "piu", "meno", "colore", "bianco",
+                                                  "temperatura", "modo", "apri", "chiudi", "ferma", "posizione", "stato", "consumi",
+                                                  "elenca", "automazione", "automazioni", "togli_automazione", "pannello"]},
+            "dispositivo": S, "stanza": S, "tipo": {"type": "string", "enum": ["luce", "serranda", "presa", "clima", "varco", "sensore"]},
+            "tutti": {"type": "boolean"}, "valore": {**S, "description": "un numero (percentuale o gradi) o il modo"},
+            "colore": S, "quando": S, "se": S, "fai": S}, ["azione"])),
     (2, _f("aether", "Aether: il pannello del PC sui telefoni dell'utente (app Aether), "
                      "con riquadri come orologio, volto di Aether, processore, memoria RAM, scheda video, disco, "
                      "rete, musica, meteo, batteria, agenda, liste, scorciatoie, processi. azione: stato (com'è, se è "
@@ -309,14 +318,18 @@ SCHEMI = [
             "progetto": {"type": "string", "enum": ["nova", "aether"]},
             "richiesta": {**S, "description": "solo per migliora: cosa vuole, completo, con i dettagli che ha detto"}},
            ["azione", "progetto"])),
-    (1, _f("migliorie", "Aggiunge pezzi NUOVI alla tua finestra sul PC, costruendoli tu: decorazioni (luci di Natale, neve, un "
-                        "bagliore colorato) e riquadri (contatore, calendario, abitudini, conto alla rovescia, timer, o qualunque "
-                        "piccola cosa che l'utente immagina). Usalo quando dice «aggiungi/metti/costruisci/voglio … sulla tua "
-                        "finestra o interfaccia», «addobbati», «migliorati», «fatti un…», o vuole togliere o cambiare una di "
-                        "queste. NON per il tema dei colori (aspetto), per app o siti (codice), per promemoria e liste. azione: crea "
-                        "(richiesta = cosa vuole, completo); installa (quella pronta, quando dice sì); togli; cambia (nome + "
-                        "richiesta); elenca; ferma; butta. Quelle nuove le provi e le installi solo dopo il suo sì.",
-           {"azione": {"type": "string", "enum": ["crea", "installa", "togli", "cambia", "elenca", "ferma", "butta"]},
+    (1, _f("migliorie", "Aggiunge pezzi NUOVI alla tua finestra sul PC (dove=finestra) o alla tua APP SUL TELEFONO (dove=telefono), "
+                        "costruendoli tu. Finestra: decorazioni (luci di Natale, neve, un bagliore colorato) e riquadri (contatore, "
+                        "calendario, abitudini, conto alla rovescia, timer, o qualunque piccola cosa). Telefono: piccole funzioni da usare "
+                        "con le dita (un calcolo, un conteggio, un elenco suo) e tasti che con un tocco ti fanno una domanda. Usalo quando "
+                        "dice «aggiungi/metti/costruisci/voglio … sulla tua finestra / nell'app», «addobbati», «migliora l'app», «fatti "
+                        "un…», o vuole togliere o cambiare una di queste. NON per il tema dei colori (aspetto), per app o siti (codice), per "
+                        "promemoria e liste, né per aprire un'app. azione: crea (richiesta = cosa vuole, completo); tasto (solo telefono: "
+                        "richiesta = la frase che il tasto ti manda, nome = come si chiama); consiglia (solo telefono: «cosa mi consigli di "
+                        "aggiungere all'app?»); installa (quella pronta, quando dice sì); togli; cambia (nome + richiesta); elenca; ferma; "
+                        "butta. Quelle nuove le provi e le installi solo dopo il suo sì.",
+           {"azione": {"type": "string", "enum": ["crea", "tasto", "consiglia", "installa", "togli", "cambia", "elenca", "ferma", "butta"]},
+            "dove": {"type": "string", "enum": ["finestra", "telefono"], "description": "telefono se parla dell'app o del telefono"},
             "nome": {**S, "description": "quale, per installa/togli/cambia/butta (es. 'luci', 'contatore')"},
             "richiesta": {**S, "description": "per crea e cambia: cosa vuole, con tutti i dettagli che ha detto (colore, testi)"},
             "fino": {**S, "description": "solo se dice fino a quando tenerla: AAAA-MM-GG"}}, ["azione"])),
@@ -867,7 +880,10 @@ INDIZI = [
     # la domotica
     ("casa", r"\bluc[ei]\b|lampad|lampadari|faretti|tapparell|serrand|persian|avvolgibil|\bprese?\b|domotic|"
              r"casa smart|accend|spegn|\balza\b|abbass|shelly|tasmota|macchina del caff|dispositivi di casa|"
-             r"com.{0,2}(e|è) (messa )?la casa|stato della casa"),
+             r"com.{0,2}(e|è) (messa )?la casa|stato della casa|termostat|riscaldament|condizionator|climatizzator|aria condizionata|"
+             r"\bgradi (in|nel|nella|ci sono|a)\b|\bcancello\b|\bgarage\b|serratur|portone|automazion|philips hue|home assistant|"
+             r"(quando|se|appena) .{0,40}(si (apre|chiude)|moviment|scende sotto|sale sopra)|\b(al tramonto|all.alba)\b|"
+             r"(sto|stiamo) consumando|consumi (di|della) casa|(porta|finestr[ae]|cancello) .{0,12}(apert|chius)"),
     # Aether, il pannello sul vecchio telefono
     ("aether", r"\baether\b|pannello da scrivania|vecchio telefono|telefono (sulla|della) scrivania|riquadr|"
                r"schermo del telefono|sul pannello"),
@@ -877,6 +893,7 @@ INDIZI = [
     ("migliorie", r"miglior(ia|ie|ati)\b|(luc[ei]|lucine|decorazion\w*) .{0,12}natal|addobb|\bneve\b|nevic|bagliore|"
                   r"(tua|sulla|alla|nella) (finestra|interfaccia|schermata)|\bwidget\b|contatore|conto alla rovescia|"
                   r"(aggiung|costruisc|mett|install|togl|lev)\w* .{0,30}(riquadro|calendario|timer|abitudin|luci|lucine|neve)|"
+                  r"\b(nell|dell|all|sull|l|tua) ?.?app\b|app (del|sul) telefono|\b(un|il|quel) (tasto|bottone|pulsante)\b|"
                   r"^(s[iì]|ok|va bene)[, ]*(installal[ao]|mettil[ao])?|installal[ao]"),
     # imparare funzioni nuove (quelle già imparate le aggiunge cervello.rispondi: vedi capacita.utili)
     ("capacita", r"\bimpar(a|are|i|erai|ato|asti|iamo)\b|capacit[aà]|funzion[ei] nuov|nuov[ae] funzion|(crea|costruisci|sviluppa|scrivi|implementa)\w* (una|la) funzion|cosa sai fare|"
@@ -1065,7 +1082,7 @@ FASI = {
     "documenti": "📄 Cerco nei tuoi documenti", "la_mia_voce": "🎙️ Sistemo la mia voce",
     "aggiornamenti": "🔄 Guardo gli aggiornamenti",
     "aether": "✦ Sistemo Aether", "officina": "🔧 Lavoro sulle tue app",
-    "migliorie": "🧩 Sistemo la mia finestra", "capacita": "🧬 Uso quello che ho imparato",
+    "migliorie": "🧩 Lavoro alla novità", "capacita": "🧬 Uso quello che ho imparato",
     "progetta_edificio": "🏠 Progetto l'edificio", "casa": "💡 Comando la casa", "scena": "🎬 Preparo la scena", "novita": "📰 Guardo le tue novità", "cellulare": "📱 Uso il tuo telefono","arrivi":"📨 Guardo cosa ti è arrivato",
 }
 _fasi_in_volo: set = set()
@@ -1090,7 +1107,7 @@ SUGGERIMENTI = {
     "cucina": ["Quali ingredienti mi servono?", "Vai al passo successivo"],
     "sistema": ["Chi consuma più RAM?", "Fai un controllo completo"],
     "laboratorio": ["Fammi un grafico", "Spiegami i passaggi"],
-    "casa": ["Quali luci sono accese?", "Spegni tutte le luci", "Chiudi le tapparelle"],
+    "casa": ["Quali luci sono accese?", "Spegni tutte le luci", "Quali automazioni ci sono?"],
     "novita": ["Quali argomenti segui?", "Seguimi anche un altro argomento"],
     "arrivi": ["Leggimi l'ultimo", "Riassumi le email di oggi"],
     "posta": ["Solo quelle di lavoro", "A chi devo rispondere?", "Chi mi riempie la posta?"],
@@ -1636,18 +1653,62 @@ async def _casa(a, ctx):
     if azione == "pannello":
         ctx.ui.append({"tipo": "casa"})
         return "Ecco il pannello 🏠 Casa: i dispositivi, da accendere, spegnere e aggiungere."
+    if azione in ("automazione", "automazioni", "togli_automazione"):
+        return await _casa_automazioni(azione, a, ctx)
     valore = a.get("valore")
-    try:
-        valore = int(valore) if valore is not None else None
-    except (TypeError, ValueError):
-        valore = None
+    if azione != "modo" and valore is not None:
+        numero = re.search(r"\d+(?:[.,]\d+)?", str(valore))
+        valore = float(numero.group().replace(",", ".")) if numero else None
+        valore = int(valore) if valore is not None and valore == int(valore) else valore
+    from . import permessi
+
     esito = await domotica.esegui(azione, a.get("dispositivo") or "", a.get("stanza") or "", a.get("tipo") or "",
-                                  bool(a.get("tutti")), valore)
-    if not esito.startswith("NON FATTO") and azione not in ("stato", "elenca"):
+                                  bool(a.get("tutti")), valore, str(a.get("colore") or "").lower(), a.get("misura") or "",
+                                  nascondi=not permessi.puo(ctx, "varchi"), chiedi=lambda cosa, fai: _attesa(ctx, cosa, _e_avvisa(fai)))
+    if not esito.startswith(("NON FATTO", "AZIONE PREPARATA")) and azione not in ("stato", "elenca", "consumi"):
         from . import avvisi
 
         await avvisi.invia_a_tutti({"tipo": "casa"})  # i pannelli aperti (PC e telefono) si aggiornano
     return esito
+
+
+def _e_avvisa(fai):
+    """Dopo il «sì» a una cosa della casa, anche i pannelli aperti si aggiornano."""
+    async def fatto():
+        from . import avvisi
+
+        esito = await fai()
+        await avvisi.invia_a_tutti({"tipo": "casa"})
+        return esito
+    return fatto
+
+
+async def _casa_automazioni(azione: str, a: dict, ctx) -> str:
+    """«Quando si apre la porta accendi la luce»: le decide solo il proprietario."""
+    from . import avvisi, casa_regole
+
+    if azione == "automazioni":
+        elenco = casa_regole.elenco()
+        if not elenco:
+            idee = casa_regole.idee()
+            return "Nessuna automazione ancora." + (f" Idee adatte alla sua casa: {'; '.join(idee)}. Proponine una." if idee else
+                                                    " Esempi: «al tramonto chiudi le tapparelle», «quando si apre la porta avvisami».")
+        return "Automazioni: " + "; ".join(r["testo"] + ("" if r["attiva"] else " (spenta)") for r in elenco) + "."
+    if ctx.livello != "proprietario" and ctx.canale != "telefono":
+        return "NON FATTO: chi sta parlando non ha il permesso: le automazioni le decide solo il proprietario."
+    if azione == "togli_automazione":
+        r = casa_regole.cerca(a.get("dispositivo") or a.get("quando") or "")
+        if not r:
+            return "NON FATTO: non è chiaro quale: " + ("; ".join(x["testo"] for x in casa_regole.elenco()) or "non ce ne sono") + "."
+        casa_regole.togli(r["id"])
+        await avvisi.invia_a_tutti({"tipo": "casa"})
+        return f"Automazione tolta: {casa_regole.descrivi(r)}."
+    try:
+        r = casa_regole.crea(str(a.get("quando") or ""), a.get("fai") or "", str(a.get("se") or ""))
+    except casa_regole.NonCapito as e:
+        return f"NON FATTO: {e}. Chiediglielo."
+    await avvisi.invia_a_tutti({"tipo": "casa"})
+    return f"Automazione creata: {casa_regole.descrivi(r)}. Funziona quando sono aperta sul PC."
 
 
 async def _aether(a, ctx):

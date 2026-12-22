@@ -2346,115 +2346,13 @@ async function apriEdificio(u) {
   pulisciPannello = () => { vivo = false; osservatore.disconnect(); renderer.dispose(); };
 }
 
-// 🏠 La casa: i dispositivi stanza per stanza, da accendere, spegnere, aprire e chiudere; aggiungerli
-// (a mano, cercandoli nella rete di casa, o di prova); cosa comprare
-let casaAperta = null;  // la funzione che ridisegna il pannello, se è aperto (si aggiorna da solo con l'evento «casa»)
-async function apriCasa() {
-  const box = document.createElement('div'); box.className = 'casa';
-  const bottone = (testo, fai) => { const b = document.createElement('button'); b.type = 'button'; b.textContent = testo; b.onclick = fai; return b; };
-  const zonaAggiungi = document.createElement('div'); zonaAggiungi.className = 'casa-aggiungi'; zonaAggiungi.hidden = true;
-  const elenco = document.createElement('div'); elenco.className = 'casa-elenco';
-  box.append(zonaAggiungi, elenco);
-  apriPannello('🏠 Casa', box, [
-    bottone('➕ Aggiungi', () => mostraAggiungi()),
-    bottone('🔎 Cerca in casa', () => cerca()),
-    bottone('🧪 Di prova', async () => { await post('/api/casa/prova', {}).catch(() => {}); disegna(); }),
-  ]);
-  const disegna = async () => {
-    const d = await get('/api/casa').catch(() => null);
-    if (!d) { elenco.innerHTML = '<p class="nota">Non riesco a leggere i dispositivi.</p>'; return; }
-    if (!d.dispositivi.length) {
-      elenco.innerHTML = `<div class="casa-vuota"><h3>Ancora nessun dispositivo</h3>
-        <p>Premi <b>🧪 Di prova</b> per provare subito, anche a voce («accendi la luce del soggiorno», «chiudi le tapparelle»).</p>
-        <h3>Cosa comprare (consiglio)</h3>
-        <ul><li><b>Luci</b>: Shelly 1 Mini Gen3 o Shelly 1PM Mini Gen3 (circa 15-20 €), dietro l'interruttore che c'è già.</li>
-        <li><b>Tapparelle</b>: Shelly 2PM Gen3 (circa 25-30 €), dietro il pulsante su/giù.</li>
-        <li><b>Prese</b>: Shelly Plug S Gen3 (circa 20 €), si infila nella presa.</li></ul>
-        <p class="nota">Si comandano da casa, dal Wi-Fi: niente app, niente account, niente abbonamenti, e vanno anche senza internet. Quelli dietro gli interruttori li monta un elettricista. Collegati al Wi-Fi di casa, premi <b>🔎 Cerca in casa</b>: li trovo io.</p></div>`;
-      return;
-    }
-    const stanze = {};
-    for (const x of d.dispositivi) (stanze[x.stanza || 'Senza stanza'] ||= []).push(x);
-    // le scene: «modalità cinema», «quando esco…»: si creano a voce, qui si fanno partire o si tolgono
-    const scene = (d.scene || []).length
-      ? `<section class="casa-scene"><h3>🎬 Scene</h3><div class="casa-scene-elenco">${d.scene.map((s) => `<div class="casa-scena" data-scena="${esc(s.chiave)}" title="${esc(s.passi.join(' · '))}">
-          <button type="button" data-scena-via>▶ ${esc(s.nome.replace(/^./, (c) => c.toUpperCase()))}</button><small>${esc(s.passi.join(' · '))}</small>
-          <button type="button" class="casa-piccolo" data-scena-togli title="Togli la scena">🗑️</button></div>`).join('')}</div></section>`
-      : `<p class="nota casa-scene-vuote">🎬 <b>Scene</b>: più comandi insieme con un nome. Dimmi per esempio «quando dico modalità cinema abbassa le tapparelle e spegni le luci», oppure «quando esco spegni tutte le luci».</p>`;
-    elenco.innerHTML = scene + Object.entries(stanze).map(([stanza, lista]) => `<section><h3>${esc(stanza)}</h3><div class="casa-griglia">${lista.map((x) => {
-      const stato = !x.raggiungibile ? '<em>non risponde</em>' : x.tipo === 'serranda'
-        ? (x.posizione === 100 ? 'aperta' : x.posizione === 0 ? 'chiusa' : x.posizione != null ? `aperta al ${x.posizione}%` : '')
-        : (x.acceso ? 'accesa' : 'spenta');
-      const comandi = x.tipo === 'serranda'
-        ? `<div class="casa-tasti"><button data-cmd="apri" title="Apri">▲</button><button data-cmd="ferma" title="Ferma">■</button><button data-cmd="chiudi" title="Chiudi">▼</button></div>
-           <input type="range" min="0" max="100" step="5" value="${Number(x.posizione ?? 100)}" data-pos aria-label="Posizione">`
-        : `<button class="casa-interruttore" data-cmd="alterna">${x.acceso ? 'Spegni' : 'Accendi'}</button>`;
-      return `<div class="casa-disp tipo-${esc(x.tipo)}${x.acceso ? ' acceso' : ''}${x.raggiungibile ? '' : ' muto'}" data-id="${esc(x.id)}">
-        <div class="casa-testa"><span class="casa-icona">${esc(x.icona)}</span><b>${esc(x.nome)}</b>
-          <button class="casa-piccolo" data-modifica title="Rinomina o cambia stanza">✏️</button><button class="casa-piccolo" data-togli title="Togli">🗑️</button></div>
-        <small>${stato} · ${x.driver === 'prova' ? 'di prova' : esc(x.driver) + ' ' + esc(x.indirizzo)}</small>${comandi}</div>`;
-    }).join('')}</div></section>`).join('');
-  };
-  elenco.addEventListener('click', async (e) => {
-    const scena = e.target.closest('[data-scena]');
-    if (scena) {
-      const nome = scena.dataset.scena;
-      if (e.target.closest('[data-scena-via]')) {
-        const r = await post('/api/casa/scena', { nome }).catch(() => null);
-        if (r && r.testo) aggiungiMessaggio('notifica', '🎬 ' + r.testo);
-      } else if (e.target.closest('[data-scena-togli]') && confirm('Tolgo questa scena?')) {
-        await post('/api/casa/scena', { nome, togli: true }).catch(() => {});
-      }
-      disegna(); return;
-    }
-    const card = e.target.closest('[data-id]'); if (!card) return;
-    const id = card.dataset.id;
-    if (e.target.dataset.cmd) { await post('/api/casa/comando', { id, azione: e.target.dataset.cmd }).catch(() => {}); disegna(); }
-    if (e.target.matches('[data-togli]') && confirm('Tolgo questo dispositivo da Morgana? (il dispositivo non si rompe: si può riaggiungere)')) {
-      await post('/api/casa/togli', { id }).catch(() => {}); disegna();
-    }
-    if (e.target.matches('[data-modifica]')) {
-      const nome = prompt('Nome del dispositivo:', card.querySelector('b').textContent); if (nome === null) return;
-      const stanza = prompt('Stanza (es. soggiorno, camera, cucina):', card.closest('section').querySelector('h3').textContent.replace('Senza stanza', ''));
-      await post('/api/casa/modifica', { id, nome, stanza: stanza ?? undefined }).catch(() => {}); disegna();
-    }
-  });
-  elenco.addEventListener('change', async (e) => {
-    if (!e.target.matches('[data-pos]')) return;
-    await post('/api/casa/comando', { id: e.target.closest('[data-id]').dataset.id, azione: 'posizione', valore: Number(e.target.value) }).catch(() => {});
-    disegna();
-  });
-  const mostraAggiungi = (dati = {}) => {
-    zonaAggiungi.hidden = false;
-    zonaAggiungi.innerHTML = `<h3>Nuovo dispositivo</h3><div class="casa-modulo">
-      <input id="ca-nome" placeholder="Nome (es. Luce)" value="${esc(dati.nome || '')}"><input id="ca-stanza" placeholder="Stanza (es. soggiorno)">
-      <select id="ca-tipo">${['luce', 'serranda', 'presa'].map((t) => `<option value="${t}"${dati.tipo === t ? ' selected' : ''}>${{ luce: '💡 Luce', serranda: '🪟 Serranda / tapparella', presa: '🔌 Presa' }[t]}</option>`).join('')}</select>
-      <select id="ca-driver">${[['shelly', 'Shelly'], ['tasmota', 'Tasmota'], ['prova', 'Di prova']].map(([v, n]) => `<option value="${v}"${(dati.driver || 'shelly') === v ? ' selected' : ''}>${n}</option>`).join('')}</select>
-      <input id="ca-ip" placeholder="Indirizzo (es. 192.168.1.50)" value="${esc(dati.indirizzo || '')}"><input id="ca-canale" type="number" min="1" max="4" value="${Number(dati.canale || 0) + 1}" title="Canale (1 se ne ha uno solo)">
-      <button type="button" id="ca-salva">Aggiungi</button><span class="nota" id="ca-esito"></span></div>`;
-    zonaAggiungi.querySelector('#ca-salva').onclick = async () => {
-      const v = (s) => zonaAggiungi.querySelector(s).value;
-      const r = await fetch('/api/casa/aggiungi', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({
-        nome: v('#ca-nome'), stanza: v('#ca-stanza'), tipo: v('#ca-tipo'), driver: v('#ca-driver'), indirizzo: v('#ca-ip'),
-        canale: Number(v('#ca-canale') || 1) - 1, gen: dati.gen || 2 }) }).then((x) => x.json()).catch(() => ({ errore: 'Non riesco.' }));
-      if (r.errore) { zonaAggiungi.querySelector('#ca-esito').textContent = r.errore; return; }
-      zonaAggiungi.hidden = true; disegna();
-    };
-  };
-  const cerca = async () => {
-    zonaAggiungi.hidden = false;
-    zonaAggiungi.innerHTML = '<h3>🔎 Cerco nella rete di casa…</h3><p class="nota">Ci vogliono una decina di secondi.</p>';
-    const r = await post('/api/casa/cerca', {}).catch(() => ({ trovati: [] }));
-    if (!r.trovati.length) {
-      zonaAggiungi.innerHTML = '<h3>Non ho trovato dispositivi Shelly o Tasmota</h3><p class="nota">Controlla che siano collegati al Wi-Fi di casa (lo stesso del PC). Se li hai, puoi aggiungerli a mano con ➕ Aggiungi.</p>';
-      return;
-    }
-    zonaAggiungi.innerHTML = `<h3>Trovati: ${r.trovati.length}</h3>` + r.trovati.map((t, i) => `<div class="casa-trovato"><span>${esc(t.modello)} · ${esc(t.indirizzo)} · ${t.tipo === 'serranda' ? '🪟' : '💡'}</span><button type="button" data-i="${i}">Aggiungi…</button></div>`).join('');
-    zonaAggiungi.querySelectorAll('[data-i]').forEach((b) => { b.onclick = () => mostraAggiungi(r.trovati[Number(b.dataset.i)]); });
-  };
-  casaAperta = disegna;
+// 🏠 La casa: il pannello è lo stesso dell'app del telefono (casa.js)
+let casaAperta = null;  // la funzione che lo ridisegna, se è aperto (si aggiorna da solo con l'evento «casa»)
+function apriCasa() {
+  const box = document.createElement('div'); box.className = 'casa-pannello';
+  apriPannello('🏠 Casa', box);
+  casaAperta = casaMorgana.monta(box, { dillo: (t) => aggiungiMessaggio('notifica', t) }).ridisegna;
   pulisciPannello = () => { casaAperta = null; };
-  await disegna();
 }
 
 // stato del computer

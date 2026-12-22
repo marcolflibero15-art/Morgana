@@ -92,12 +92,12 @@ def _scrivi(scheda: dict):
     (cartella / "scheda.json").write_text(json.dumps(scheda, ensure_ascii=False, indent=1), encoding="utf-8", newline="")
 
 
-def tutte() -> list[dict]:
-    """Le migliorie sul PC, dalla più nuova. Quelle arrivate alla loro scadenza si spengono da sole."""
+def tutte(dove: str = "finestra") -> list[dict]:
+    """Le migliorie sul PC (o quelle dell'app del telefono), dalla più nuova. Quelle arrivate alla loro scadenza si spengono da sole."""
     schede = []
     for d in CARTELLA.glob("*/scheda.json") if CARTELLA.exists() else ():
         s = _scheda(d.parent.name)
-        if not s:
+        if not s or s.get("dove", "finestra") != dove:
             continue
         if s["stato"] == "installata" and s.get("fino") and s["fino"] < date.today().isoformat():
             s["stato"] = "spenta"
@@ -106,8 +106,8 @@ def tutte() -> list[dict]:
     return sorted(schede, key=lambda s: s.get("creata", 0), reverse=True)
 
 
-def installate() -> list[dict]:
-    return [s for s in tutte() if s["stato"] == "installata"]
+def installate(dove: str = "finestra") -> list[dict]:
+    return [s for s in tutte(dove) if s["stato"] == "installata"]
 
 
 def pagina(uno: str) -> str | None:
@@ -142,43 +142,12 @@ def salva_dati(uno: str, valori) -> bool:
 
 
 # --- La pagina di una miglioria -----------------------------------------------------------------------------------------
-# Quello che trova già pronto chi la scrive: i colori di Morgana (variabili CSS) e l'oggetto `morgana` per ritrovare e
-# salvare i suoi dati. Il resto del mondo non esiste: la pagina è chiusa nel recinto.
-_TESTA = """<!doctype html><html lang="it"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width">
-<meta http-equiv="Content-Security-Policy" content="__RECINTO__">
-<style>
-:root{--accento:#a855f7;--accento2:#22d3ee;--testo:#ece9f7;--tenue:#a7a1c2;--sfondo:rgba(20,14,38,.72);--riga:rgba(168,85,247,.28)}
-*{box-sizing:border-box}html,body{margin:0;height:100%;background:transparent;color:var(--testo);
-font:14px/1.4 "Segoe UI",Roboto,system-ui,sans-serif;overflow:hidden}
-button,input,select{font:inherit;color:inherit}button{cursor:pointer}
-.ferma *{animation-play-state:paused!important}
-</style>
-<script>
-(()=>{const su=(d)=>parent.postMessage(Object.assign({morgana:1},d),'*');let t=0,attesa=null,ferma=false,n=0;
-const vero=window.requestAnimationFrame.bind(window),coda=new Map();let gira=false,ultimo=0;
-const passo=(o)=>{if(ferma||!coda.size){gira=false;return}if(o-ultimo>=30){ultimo=o;const c=[...coda.values()];coda.clear();for(const f of c){try{f(o)}catch(e){reportError(e)}}}vero(passo)};
-const riparti=()=>{if(!gira&&!ferma&&coda.size){gira=true;vero(passo)}};
-window.requestAnimationFrame=(f)=>{coda.set(++n,f);riparti();return n};window.cancelAnimationFrame=(k)=>coda.delete(k);
-const dati=__DATI__,opzioni=__OPZIONI__;
-window.morgana={dati,opzioni,salva(d){if(d&&typeof d==='object'){attesa=Object.assign({},d);clearTimeout(t);
-t=setTimeout(()=>{su({fai:'salva',dati:attesa})},250)}}};
-const errore=(e)=>su({fai:'errore',testo:String(e&&(e.stack||e.message)||e).slice(0,400)});
-addEventListener('error',(e)=>errore(e.error||e.message));addEventListener('unhandledrejection',(e)=>errore(e.reason));
-addEventListener('securitypolicyviolation',(e)=>su({fai:'vietato',testo:(e.violatedDirective+' '+e.blockedURI).slice(0,200)}));
-addEventListener('message',(e)=>{const d=e.data;if(!d||e.source!==parent)return;
-if('pausa' in d){ferma=!!d.pausa;document.documentElement.classList.toggle('ferma',ferma);if(!ferma)riparti()}
-if(d.tema)for(const k in d.tema)document.documentElement.style.setProperty('--'+k,String(d.tema[k]));
-if(d.esame)esame()});
-function esame(){const b=[...document.querySelectorAll('button,[role=button],input,select,a')],r=document.documentElement;
-const piccoli=b.filter((x)=>{const q=x.getBoundingClientRect();return q.width&&(q.width<24||q.height<24)}).length;
-const muti=b.filter((x)=>!(x.innerText||x.value||x.getAttribute('aria-label')||x.title||x.placeholder||(x.labels||[]).length)).length;
-let n=0,buco=0,prima=performance.now();const inizio=prima;const passo=(o)=>{n++;buco=Math.max(buco,o-prima);prima=o;
-if(o-inizio<1200)vero(passo);else su({fai:'esame',fps:Math.round(n/(o-inizio)*1000),buco:Math.round(buco),
-pezzi:document.body.querySelectorAll('*').length,testo:document.body.innerText.trim().slice(0,300),tasti:b.length,piccoli,muti,
-largo:document.documentElement.scrollWidth-r.clientWidth,alto:document.body.scrollHeight-r.clientHeight})};vero(passo)}
-addEventListener('load',()=>su({fai:'pronta'}));})();
-</script></head><body>
-"""
+# Quello che trova già pronto chi la scrive (web/su_misura_testa.html, la stessa per la finestra e per l'app del telefono): i colori
+# di Morgana (variabili CSS) e l'oggetto `morgana` per ritrovare e salvare i suoi dati. Il resto del mondo non esiste: la pagina è
+# chiusa nel recinto.
+def _testa() -> str:
+    return (config.WEB / "su_misura_testa.html").read_text(encoding="utf-8")
+
 
 
 def _in_pagina(valore) -> str:
@@ -187,7 +156,7 @@ def _in_pagina(valore) -> str:
 
 
 def componi(html: str, opzioni: dict | None = None, valori: dict | None = None) -> str:
-    return (_TESTA.replace("__RECINTO__", RECINTO.split("; ", 1)[1]).replace("__DATI__", _in_pagina(valori or {})).replace("__OPZIONI__", _in_pagina(opzioni or {}))
+    return (_testa().replace("__RECINTO__", RECINTO.split("; ", 1)[1]).replace("__DATI__", _in_pagina(valori or {})).replace("__OPZIONI__", _in_pagina(opzioni or {}))
             + html + "\n</body></html>")
 
 
@@ -196,16 +165,19 @@ _FUORI = re.compile(r"""(?:src|href|action)\s*=\s*["']?\s*(?:https?:)?//|url\(\s
                     r"""\bfetch\s*\(|XMLHttpRequest|WebSocket|EventSource|sendBeacon|importScripts|\bimport\s*\(|"""
                     r"""window\.open|(?:top|parent)\s*\.\s*(?:location|document)|document\.cookie|localStorage|"""
                     r"""sessionStorage|indexedDB|\beval\s*\(|new\s+Function""", re.I)
+# nell'app del telefono in più: non si sposta in un'altra pagina e non cerca il ponte con il telefono
+_FUORI_APP = re.compile(r"""\blocation\s*(?:=|\.|\[)|MorganaApp|__morganaChiave|<\s*(?:iframe|object|embed|base|link|form\s[^>]*action)""", re.I)
 # la pagina che ospita la miglioria durante le prove: raccoglie quello che racconta
 _BANCO = """<!doctype html><meta charset=utf-8><style>html,body{margin:0;height:100%;background:#0b0716;overflow:hidden}
 iframe{border:0;display:block;background:transparent}</style><body><script>
-window.esito={errori:[],vietati:[],salvati:null,pronta:0,esame:null};
+window.esito={errori:[],vietati:[],salvati:null,pronta:0,esame:null,toccata:0};
 addEventListener('message',(e)=>{const d=e.data;if(!d||!d.morgana)return;const s=window.esito;
 if(d.fai==='errore')s.errori.push(d.testo);else if(d.fai==='vietato')s.vietati.push(d.testo);
-else if(d.fai==='salva')s.salvati=d.dati;else if(d.fai==='pronta')s.pronta++;else if(d.fai==='esame')s.esame=d});
-window.apri=(html,w,h)=>{document.querySelectorAll('iframe').forEach((f)=>f.remove());window.esito={errori:[],vietati:[],salvati:null,pronta:0,esame:null};
+else if(d.fai==='salva')s.salvati=d.dati;else if(d.fai==='pronta')s.pronta++;else if(d.fai==='esame')s.esame=d;else if(d.fai==='toccata')s.toccata++});
+window.apri=(html,w,h)=>{document.querySelectorAll('iframe').forEach((f)=>f.remove());window.esito={errori:[],vietati:[],salvati:null,pronta:0,esame:null,toccata:0};
 const f=document.createElement('iframe');f.setAttribute('sandbox','allow-scripts');f.style.width=w+'px';f.style.height=h+'px';f.srcdoc=html;document.body.append(f)};
-window.esamina=()=>document.querySelector('iframe').contentWindow.postMessage({esame:1},'*');
+window.esamina=(tocco)=>document.querySelector('iframe').contentWindow.postMessage({esame:1,tocco},'*');
+window.tocca=()=>document.querySelector('iframe').contentWindow.postMessage({tocca:1},'*');
 </script>"""
 
 
@@ -294,14 +266,14 @@ class _Browser:
         for tipo in ("mousePressed", "mouseReleased"):
             await self.manda("Input.dispatchMouseEvent", type=tipo, x=x, y=y, button="left", clickCount=1)
 
-    async def apri(self, html: str, w: int, h: int, esame: bool = True) -> dict:
+    async def apri(self, html: str, w: int, h: int, esame: bool = True, tocco: int = 24) -> dict:
         await self.js(f"apri({_in_pagina(html)}, {w}, {h})")
         fine = time.time() + 6
         while time.time() < fine and not await self.js("esito.pronta"):
             await asyncio.sleep(0.1)
         await asyncio.sleep(0.6)  # il tempo di disegnarsi
         if esame:
-            await self.js("esamina()")
+            await self.js(f"esamina({tocco})")
             fine = time.time() + 5
             while time.time() < fine and not await self.js("!!esito.esame"):
                 await asyncio.sleep(0.15)
@@ -332,9 +304,10 @@ async def prova(html: str, tipo: str, larga: int, alta: int, opzioni: dict | Non
             await avanza(esiti)
         return ok
 
-    decorazione = tipo == "decorazione"
+    decorazione, app = tipo == "decorazione", tipo == "scheda"
+    tocco = 38 if app else 24  # col dito servono tasti più grandi
     await segna("È leggera", len(html.encode("utf-8")) <= MASSIMO_HTML, f"il file supera {MASSIMO_HTML // 1000} KB")
-    fuori = _FUORI.search(html)
+    fuori = _FUORI.search(html) or (_FUORI_APP.search(html) if app else None)
     if not await segna("Non prova a uscire dal suo recinto", not fuori,
                        f"usa «{fuori.group(0).strip()[:60]}», che qui è vietato: niente rete, niente altri file, per salvare "
                        "c'è solo morgana.salva()" if fuori else ""):
@@ -344,7 +317,7 @@ async def prova(html: str, tipo: str, larga: int, alta: int, opzioni: dict | Non
     async with _Browser() as b:
         await b.misura(w, h)
         vuota = await b.foto()
-        e = await b.apri(intera, w, h)
+        e = await b.apri(intera, w, h, tocco=tocco)
         if not await segna("Si apre senza errori", e["pronta"] and not e["errori"],
                            "; ".join(e["errori"][:3]) or "la pagina non finisce di caricarsi"):
             return esiti, None
@@ -364,18 +337,24 @@ async def prova(html: str, tipo: str, larga: int, alta: int, opzioni: dict | Non
             await segna("Il contenuto sta tutto nel riquadro", x.get("largo", 9) <= 2 and x.get("alto", 9) <= 4,
                         f"esce di {max(0, x.get('largo', 0))} px di lato e {max(0, x.get('alto', 0))} px sotto (è {larga}×{alta})")
             await segna("I tasti si leggono e si toccano", not x.get("muti") and not x.get("piccoli"),
-                        f"{x.get('muti', 0)} senza nome (serve aria-label), {x.get('piccoli', 0)} più piccoli di 24 px")
+                        f"{x.get('muti', 0)} senza nome (serve aria-label), {x.get('piccoli', 0)} più piccoli di {tocco} px")
         # si usa: un clic su quello che c'è, senza rompere niente; se salva, alla riapertura ritrova tutto
         if x.get("tasti"):
             for fx, fy in ((0.5, 0.5), (0.5, 0.85), (0.85, 0.5), (0.15, 0.5), (0.85, 0.15)):
                 await b.clic(w * fx, h * fy)
             await asyncio.sleep(0.5)
+        if app:  # e poi si tocca tutto quello che c'è, con dei valori di prova nei campi
+            await b.js("tocca()")
+            fine = time.time() + 4
+            while time.time() < fine and not await b.js("esito.toccata"):
+                await asyncio.sleep(0.15)
+            await asyncio.sleep(0.4)
         usata = await b.js("esito")
         await segna("Si usa senza errori", not usata["errori"], "; ".join(usata["errori"][:3]))
         ritrova = componi(html, opzioni, usata.get("salvati") or {})
         e2 = await b.apri(ritrova, w, h, esame=False)
         await segna("Riaperta, ritrova i suoi dati", e2["pronta"] and not e2["errori"], "; ".join(e2["errori"][:3]))
-        sw, sh = (390, 760) if decorazione else (max(220, int(larga * 0.85)), alta)
+        sw, sh = (390, 760) if decorazione else (320 if app else max(220, int(larga * 0.85)), alta)
         await b.misura(sw, sh)
         e3 = await b.apri(intera, sw, sh)
         x3 = e3.get("esame") or {}
@@ -494,6 +473,7 @@ async def _avvisa():
     from . import avvisi
 
     await avvisi.invia_a_tutti({"tipo": "migliorie", **stato()})
+    await avvisi.invia_a_tutti({"tipo": "app_su_misura", "lavoro": lavoro if (lavoro or {}).get("dove") == "telefono" else None})
 
 
 def _per_la_pagina(s: dict) -> dict:
@@ -502,7 +482,7 @@ def _per_la_pagina(s: dict) -> dict:
 
 
 def stato() -> dict:
-    return {"elenco": [_per_la_pagina(s) for s in tutte()], "lavoro": lavoro, "passi": PASSI,
+    return {"elenco": [_per_la_pagina(s) for s in tutte()], "lavoro": lavoro if (lavoro or {}).get("dove") != "telefono" else None, "passi": PASSI,
             "serie": [{"id": k, **{c: v[c] for c in ("nome", "icona", "tipo", "descrizione")}} for k, v in PRONTE.items()]}
 
 
@@ -530,8 +510,11 @@ def accendi_di_serie(chiave: str, richiesta: str = "", fino: str = "") -> dict:
     return s
 
 
-async def costruisci(richiesta: str, da: dict | None = None) -> dict:
+async def costruisci(richiesta: str, da: dict | None = None, dove: str = "finestra", motivo: str = "") -> dict:
     """Progetta, scrive e prova. La lascia «pronta» (non installata). da: la miglioria da cambiare."""
+    from . import app_su_misura
+
+    app = dove == "telefono"
     await _passo(1)
     if da:
         progetto = {k: da.get(k) for k in ("nome", "icona", "tipo", "larga", "alta", "descrizione")}
@@ -539,18 +522,21 @@ async def costruisci(richiesta: str, da: dict | None = None) -> dict:
         consegna = (f"Questa è l'aggiunta «{da['nome']}» che c'è già:\n```html\n{prima}\n```\nCambiala così: «{richiesta}». "
                     "Il resto lascialo com'è e continua a leggere i dati già salvati. Riscrivila intera.")
     else:
-        progetto = _json(await _cervello([{"role": "user", "content": _PROGETTO.format(richiesta=richiesta)}], 1500))
+        progetto = _json(await _cervello([{"role": "user", "content": app_su_misura.consegna("progetto", richiesta=richiesta) if app
+                                          else _PROGETTO.format(richiesta=richiesta)}], 1500))
         if progetto.get("si_puo") is False:
             raise Problema(str(progetto.get("perche") or "questa cosa non la posso costruire da sola")[:200])
-        if progetto.get("tipo") not in ("decorazione", "riquadro"):
+        if app:
+            progetto["tipo"], progetto["larga"] = "scheda", 390
+        if progetto.get("tipo") not in ("scheda", "decorazione", "riquadro") or not progetto.get("nome"):
             raise Problema("non sono riuscita a progettarla: riprova spiegandomi meglio cosa vuoi vedere")
         consegna = (f"L'utente ha chiesto: «{richiesta}»\nTipo: {progetto['tipo']}. Nome: {progetto.get('nome')}.\n"
                     f"Progetto:\n{progetto.get('progetto', '')}")
     tipo = progetto["tipo"]
-    larga, alta = (min(420, max(220, int(progetto.get(k) or v))) for k, v in (("larga", 300), ("alta", 260)))
+    larga, alta = (min(massimo, max(160 if app else 220, int(progetto.get(k) or v))) for k, v, massimo in (("larga", 300, 420), ("alta", 260, 560 if app else 420)))
     nome = str(progetto.get("nome") or "Novità")[:32]
     await _passo(2, str(progetto.get("descrizione") or ""), nome=nome, icona=str(progetto.get("icona") or "🧩")[:4])
-    messaggi = [{"role": "system", "content": _REGOLE.format(larga=larga, alta=alta)},
+    messaggi = [{"role": "system", "content": app_su_misura.consegna("regole", alta=alta) if app else _REGOLE.format(larga=larga, alta=alta)},
                 {"role": "user", "content": consegna + "\nRispondi solo con il frammento, in un blocco ```html."}]
     html, prove, foto = "", [], None
     for giro in range(TENTATIVI):
@@ -576,11 +562,13 @@ async def costruisci(richiesta: str, da: dict | None = None) -> dict:
     else:
         raise Problema(f"l'ho scritta ma non supera le prove («{next(e['cosa'] for e in prove if not e['ok'])}»): non te la "
                        "installo. Se me la spieghi in un altro modo ci riprovo")
+    if app:  # le prove dicono che si apre e si usa; che i conti e i dati siano giusti lo dice una rilettura
+        html, prove, foto = await _riletta(richiesta, html, prove, foto, tipo, larga, alta, messaggi[0])
     # quella cambiata resta accesa com'era finché l'utente non dice sì a quella nuova
     s = {"id": _nome_libero(nome), "nome": nome, "icona": str(progetto.get("icona") or "🧩")[:4], "tipo": tipo, "larga": larga,
          "alta": alta, "descrizione": str(progetto.get("descrizione") or "")[:200], "richiesta": richiesta[:300],
          "stato": "pronta", "creata": time.time(), "versione": int(time.time()), "fino": "", "prove": prove,
-         "sostituisce": da["id"] if da else ""}
+         "sostituisce": da["id"] if da else "", "dove": dove, "motivo": motivo[:240]}
     _scrivi(s)
     (CARTELLA / s["id"] / "modulo.html").write_text(html, encoding="utf-8", newline="")
     if foto:
@@ -588,9 +576,34 @@ async def costruisci(richiesta: str, da: dict | None = None) -> dict:
     return s
 
 
-def _pota():
+async def _riletta(richiesta: str, html: str, prove: list, foto, tipo: str, larga: int, alta: int, regole: dict) -> tuple:
+    """Uno sguardo fresco al codice già provato: se trova difetti veri lo si riscrive una volta, e la versione nuova vale solo se passa le
+    stesse prove. Senza un cervello libero resta quella provata."""
+    from . import app_su_misura
+
+    try:
+        await _passo(3, "la rileggo per trovare errori nei conti e nei dati")
+        r = _json(await _cervello([{"role": "user", "content": app_su_misura.consegna("rilettura", richiesta=richiesta, codice=html)}], 2500))
+        difetti = [str(d)[:240] for d in (r.get("difetti") or []) if d][:6] if r.get("a_posto") is False else []
+        if not difetti:
+            return html, prove, foto
+        log.info("Migliorie, riletta: %s", difetti)
+        await _passo(2, "correggo quello che ho trovato rileggendola", prove=prove)
+        nuovo = _solo_html(await _cervello([regole, {"role": "user", "content": f"L'utente ha chiesto: «{richiesta}»\n```html\n{html}\n```\nRileggendola ho trovato "
+                                            "questi difetti:\n" + "\n".join(f"- {d}" for d in difetti) + "\nCorreggili e riscrivi il frammento intero, in un blocco ```html."}], 9000))
+        await _passo(3, "la riprovo", prove=[])
+        prove2, foto2 = await prova(nuovo, tipo, larga, alta)
+        if len(nuovo) > 60 and all(e["ok"] for e in prove2):
+            return nuovo, prove2, foto2
+        log.info("Migliorie: la versione corretta non passa le prove, tengo quella di prima")
+    except llm.NessunCervello:
+        pass
+    return html, prove, foto
+
+
+def _pota(dove: str = "finestra"):
     """Non se ne accumulano: oltre un tot spariscono le più vecchie mai installate."""
-    for s in [s for s in tutte() if s["stato"] == "pronta"][6:]:
+    for s in [s for s in tutte(dove) if s["stato"] == "pronta"][6:]:
         butta(s["id"])
 
 
@@ -601,7 +614,7 @@ async def installa_approvata(dati: dict) -> str:
     except Problema as e:
         return f"Non l'ho messa: {e}."
     await _avvisa()
-    return f"Fatto: «{s['nome']}» è nella finestra."
+    return f"Fatto: «{s['nome']}» è nell'app del telefono." if s.get("dove") == "telefono" else f"Fatto: «{s['nome']}» è nella finestra."
 
 
 def installa(uno: str) -> dict:
@@ -610,16 +623,18 @@ def installa(uno: str) -> dict:
     s = _scheda(uno)
     if not s:
         raise Problema("non trovo più quella miglioria")
-    if s["stato"] != "installata" and len(installate()) >= MASSIME:
+    app = s.get("dove") == "telefono"
+    if s["stato"] != "installata" and len(installate(s.get("dove", "finestra"))) >= MASSIME:
         raise Problema("ne hai già tante installate: togline qualcuna prima")
     if s["stato"] == "pronta":  # costruita da lei: nel quaderno, e la domanda «la metto?» si chiude
-        crescita.segna("finestra", s["nome"], s["descrizione"], s["icona"], s["id"])
+        crescita.segna("telefono" if app else "finestra", s["nome"], s["descrizione"], s["icona"], s["id"])
         approvazioni.scorda("miglioria", id=uno)
     vecchia = _scheda(s.get("sostituisce") or "")
     if vecchia and s["stato"] == "pronta":  # la versione nuova eredita i dati e prende il posto della vecchia
         salva_dati(uno, dati(vecchia["id"]))
         butta(vecchia["id"])
         s["nome"] = vecchia["nome"]
+        s.update({k: vecchia[k] for k in ("fissa", "usi", "ultimo", "dati_quando") if k in vecchia})
     s.update(stato="installata", sostituisce="", versione=int(time.time()))
     if s.get("fino") and s["fino"] < date.today().isoformat():
         s["fino"] = _fino(PRONTE.get(s.get("serie") or "", {}).get("fino", ""))
@@ -643,8 +658,9 @@ def butta(uno: str) -> bool:
     return True
 
 
-def comincia(richiesta: str, da: dict | None = None):
-    """Il lavoro va in sottofondo: Morgana intanto ascolta e risponde, e alla fine avvisa."""
+def comincia(richiesta: str, da: dict | None = None, dove: str = "finestra", subito: bool = False, motivo: str = ""):
+    """Il lavoro va in sottofondo: Morgana intanto ascolta e risponde, e alla fine avvisa. dove: «finestra» o «telefono» (l'app).
+    subito: l'utente ha già detto sì prima, quindi se passa le prove la mette senza richiederlo."""
     global lavoro, _compito
     perche_no = limiti.vietato(richiesta)
     if perche_no:
@@ -652,19 +668,27 @@ def comincia(richiesta: str, da: dict | None = None):
     if lavoro:
         raise Problema(f"sto già costruendo «{lavoro['nome']}»: finisco quella e poi faccio questa")
     lavoro = {"nome": da["nome"] if da else "Una novità", "icona": da["icona"] if da else "🧩", "richiesta": richiesta[:200],
-              "passo": 0, "sotto": "", "prove": [], "inizio": time.time()}
+              "passo": 0, "sotto": "", "prove": [], "inizio": time.time(), "dove": dove}
 
     async def fai():
         global lavoro
-        from . import approvazioni, avvisi
+        from . import app_su_misura, approvazioni, avvisi
 
         try:
             await _passo(0)
-            s = await costruisci(richiesta, da)
-            _pota()
+            s = await costruisci(richiesta, da, dove, motivo)
+            _pota(dove)
             lavoro = None
+            if dove == "telefono" and subito:
+                installa(s["id"])
+                await _avvisa()
+                await avvisi.notifica(f"📱 «{s['nome']}» è nell'app del telefono: {s['descrizione']} Se non ti serve, si toglie da ☰ → Aggiorna Morgana.",
+                                      categoria="suggerimento", telefono="importante")
+                return
             await _avvisa()
             await approvazioni.chiedi(
+                "miglioria", f"{s['icona']} «{s['nome']}» è pronta per l'app: {s['descrizione']} L'ho provata e funziona. La metto?",
+                f"mettere «{s['nome']}» nell'app", {"id": s["id"]}) if dove == "telefono" else await approvazioni.chiedi(
                 "miglioria", f"{s['icona']} «{s['nome']}» è pronta: {s['descrizione']} Ha superato {len(s['prove'])} prove su {len(s['prove'])}. "
                 "Non è ancora installata: la metto?", f"mettere «{s['nome']}» nella finestra", {"id": s["id"]}, ui=[{"tipo": "migliorie", "id": s["id"]}])
         except asyncio.CancelledError:
@@ -681,6 +705,7 @@ def comincia(richiesta: str, da: dict | None = None):
         finally:
             lavoro = None
             await _avvisa()
+            app_su_misura.prossima()
 
     _compito = asyncio.get_running_loop().create_task(fai())
 
@@ -701,6 +726,10 @@ def _data(iso: str) -> str:
 
 async def esegui(a: dict, ctx) -> str:
     """Lo strumento «migliorie»."""
+    from . import app_su_misura
+
+    if app_su_misura.e_per_l_app(a, ctx):
+        return await app_su_misura.esegui(a, ctx)
     azione, nome = a.get("azione") or "crea", str(a.get("nome") or "")
     richiesta = str(a.get("richiesta") or "").strip()
     apri = {"tipo": "migliorie"}

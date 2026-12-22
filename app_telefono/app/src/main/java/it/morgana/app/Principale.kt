@@ -411,7 +411,7 @@ class Principale : Activity() {
         val b = AlertDialog.Builder(this).setTitle("🔄 C'è la versione 1.${n.versione} di Morgana")
         if (Impostazioni.consensoAggiornamenti(this).isEmpty()) {
             b.setMessage("Vuoi che d'ora in poi Morgana si aggiorni da sola quando esce una versione nuova?$novita\n\n" +
-                    "Puoi cambiarlo quando vuoi dal menu ☰ → Aggiornamenti.")
+                    "Puoi cambiarlo quando vuoi dal menu ☰ → Aggiornamenti automatici.")
                 .setPositiveButton("⚡ Sì, da sola") { _, _ ->
                     Impostazioni.impostaConsensoAggiornamenti(this, true)
                     Aggiornamento.aggiornaAmici(this)
@@ -429,7 +429,20 @@ class Principale : Activity() {
         b.show()
     }
 
-    /** ☰ → 🔄 Aggiornamenti (versione per gli amici): da sola sì/no e «Controlla adesso». */
+    /** ☰ → 🔄 Aggiorna Morgana: controlla adesso; come va lo racconta alla pagina, che è aperta lì. */
+    private fun aggiornaOra() {
+        val racconta = { fase: String, versione: Int, testo: String ->
+            val dati = JSONObject().put("fase", fase).put("versione", versione).put("testo", testo)
+            runOnUiThread { perPagina("window.morganaDaApp&&morganaDaApp.aggiornamento&&morganaDaApp.aggiornamento($dati)", sePronta = true) }
+        }
+        if (BuildConfig.AMICI) Aggiornamento.controllaAmici(this, { n ->
+            racconta("testo", n.versione, "C'è la versione 1.${n.versione}: dimmi se la installo.")
+            runOnUiThread { chiediAggiornamento(n) }
+        }, forza = true, esito = { t -> racconta("testo", 0, t) })
+        else Aggiornamento.adesso(this) { fase, versione, testo -> racconta(fase, versione, testo) }
+    }
+
+    /** ☰ → ⚙️ Aggiornamenti automatici (versione per gli amici): da sola sì/no e «Controlla adesso». */
     private fun menuAggiornamenti() {
         val daSola = Impostazioni.consensoAggiornamenti(this) == "si"
         val mostra = { testo: String -> runOnUiThread { Toast.makeText(this, testo, Toast.LENGTH_LONG).show() } }
@@ -862,6 +875,12 @@ class Principale : Activity() {
 
         @JavascriptInterface
         fun versioneNumero(): Int = BuildConfig.VERSION_CODE
+
+        /** ☰ → 🔄 Aggiorna Morgana → «Aggiorna adesso». */
+        @JavascriptInterface
+        fun aggiornaOra(k: String) {
+            if (buona(k)) runOnUiThread { if (visibile) this@Principale.aggiornaOra() }
+        }
 
         /** ☰ → 🔄 Aggiornamenti: c'è solo nella versione per gli amici che sa dove trovarli (il progetto GitHub). */
         @JavascriptInterface

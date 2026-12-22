@@ -18,6 +18,7 @@ log = logging.getLogger("morgana.crescita")
 MASSIME = 200
 # tipo: (icona, come si dice)
 TIPI = {"nuova": ("🌱", "Ho imparato"), "migliorata": ("⬆️", "Ho migliorato"), "riparata": ("🔧", "Ho riparato"), "finestra": ("🧩", "Ho aggiunto alla finestra"),
+        "telefono": ("📱", "Ho aggiunto all'app del telefono"),
         "versione": ("✨", "Sono aggiornata"), "indietro": ("↶", "Sono tornata indietro con"), "computer": ("🖥", "Ho notato"),
         "app": ("🛠", "Ho aggiornato")}
 _lucchetto = threading.Lock()

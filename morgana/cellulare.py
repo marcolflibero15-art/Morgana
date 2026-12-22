@@ -419,6 +419,12 @@ async def casa_cambiata(entrato: bool):
     memoria.imposta("dove_marco", json.dumps({"casa": entrato, "quando": time.time()}))
     log.info("L'utente %s casa (dal telefono)", "è arrivato a" if entrato else "è uscito di")
     ctx = strumenti.Contesto("pc", config.NOME_UTENTE, "proprietario")
+    try:
+        from . import casa_regole
+
+        await casa_regole.evento("arrivo" if entrato else "uscita")  # «quando torno, se è buio, accendi la luce»
+    except Exception as e:  # noqa: BLE001
+        log.warning("Automazioni della casa: %s", e)
     if entrato:
         guida(False)  # a casa non si guida più
         fatto = await scene.esegui("rientro", ctx) if "rientro" in scene.scene() else ""

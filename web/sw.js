@@ -8,8 +8,8 @@
 // Il modello 3D (web/volto/*.vrm, quasi 7 MB) e le librerie 3D (web/lib) non si riscaricano a ogni apertura: il modello
 // ha la versione nell'indirizzo (?v=…), quindi resta nella copia finché il PC non ne ha uno nuovo (quello vecchio si
 // toglie); le librerie si usano dalla copia e si aggiornano in sottofondo.
-const COPIA = 'morgana-telefono-5';
-const GUSCIO = ['/telefono', '/static/telefono.js', '/static/plancia.js', '/static/ponte.js', '/static/parlato.js', '/static/temi.js', '/static/avatar2d.js', '/static/avatar_vrm.js',
+const COPIA = 'morgana-telefono-7';
+const GUSCIO = ['/telefono', '/static/telefono.js', '/static/plancia.js', '/static/app_su_misura.js', '/static/casa.js', '/static/casa.css', '/static/su_misura.json', '/static/su_misura_testa.html', '/static/ponte.js', '/static/parlato.js', '/static/temi.js', '/static/avatar2d.js', '/static/avatar_vrm.js',
                 '/static/icona.png', '/static/squillo.wav', '/manifest.webmanifest'];
 self.addEventListener('install', (e) => e.waitUntil(caches.open(COPIA)
   .then((c) => Promise.all(GUSCIO.map((u) => c.add(u).catch(() => {})))).then(() => self.skipWaiting())));

@@ -33,7 +33,7 @@ PROTOCOLLI = {
 NOMI_PROTOCOLLI = {"uscita": "quando esci", "rientro": "quando torni", "notte": "la buonanotte",
                    "buongiorno": "il buongiorno"}
 # i comandi immediati che possono stare in una scena (tutti senza conferme e senza testo scritto da altri)
-PASSI_AMMESSI = {"domotica", "play", "pausa", "avanti", "indietro", "precedente", "volume", "volume_su",
+PASSI_AMMESSI = {"domotica", "casa_voce", "play", "pausa", "avanti", "indietro", "precedente", "volume", "volume_su",
                  "volume_giu", "muto", "apri_app", "apri_sito", "timer", "concentrazione_avvia", "chat_nascondi",
                  "chat_mostra"}
 MAX_PASSI = 12
@@ -119,7 +119,15 @@ def classifica_passo(passo: str) -> tuple[str, str] | None:
         return None
     if passo_telefono(frase):
         return "telefono", frase
-    # la casa prima di tutto: senza dispositivi riconosci() la lascia al cervello, ma la scena può nascere prima
+    # la casa prima di tutto: senza dispositivi riconosci() la lascia al cervello, ma la scena può nascere prima.
+    # Aprire una porta o accendere una stufa vuole un «sì» dato sul momento: in una scena non ci sta
+    from . import casa_voce, domotica
+
+    if re.match(r"(ri)?accend|metti", frase) and domotica.RISCHIOSE.search(domotica._semplice(frase)):
+        return None
+    a = casa_voce.capisci(frase, senza_casa=True)
+    if a:
+        return None if a.get("tipo") == "varco" and a["azione"] == "apri" else ("casa_voce", frase)
     if comandi_rapidi.DOMOTICA.fullmatch(frase):
         return "domotica", frase
     r = comandi_rapidi.riconosci(passo)
@@ -231,6 +239,16 @@ async def rimasti_accesi(protocollo: str) -> tuple[list[dict], list[dict]]:
     return accesi, aperte
 
 
+async def porte_aperte(protocollo: str) -> list[dict]:
+    """Uscendo o andando a dormire: porte, finestre e cancelli che i sensori dicono ancora aperti."""
+    from . import domotica
+
+    quali = [d for d in domotica.dispositivi() if d.get("misura") in ("porta", "finestra") or d["tipo"] == "varco"]
+    if protocollo not in ("uscita", "notte") or not quali:
+        return []
+    return [d for d in await domotica.elenco_con_stato(quali) if d.get("raggiungibile") and (d.get("attivo") or d.get("aperto"))]
+
+
 async def dopo_protocollo(protocollo: str, ctx) -> str:
     """Dopo «sto uscendo», «buonanotte», «sono tornato», «buongiorno»: la scena dell'utente per quel momento, se c'è;
     altrimenti (uscendo o a letto) chi è rimasto acceso, con la domanda «li spengo?» che aspetta il sì."""
@@ -244,8 +262,10 @@ async def dopo_protocollo(protocollo: str, ctx) -> str:
     accesi, aperte = await rimasti_accesi(protocollo)
     accesi = [d for d in accesi if permessi.puo(ctx, domotica.CATEGORIA[d["tipo"]])]
     aperte = [d for d in aperte if permessi.puo(ctx, "serrande")]
+    porte = await porte_aperte(protocollo) if permessi.puo(ctx, "varchi") else []
+    nota = f"Attenzione, risulta ancora apert{'o' if len(porte) == 1 else 'i'}: {', '.join(_nome(d) for d in porte)}." if porte else ""
     if not accesi and not aperte:
-        return ""
+        return nota
 
     def _lista(ds):
         nomi = [_nome(d) for d in ds]
@@ -257,7 +277,7 @@ async def dopo_protocollo(protocollo: str, ctx) -> str:
     if aperte:
         parti.append(f"{'Ancora' if accesi else 'ancora'} apert{'a' if len(aperte) == 1 else 'e'}: {_lista(aperte)}.")
     verbi = " e ".join(v for v, c in (("spengo", accesi), ("chiudo", aperte)) if c)
-    domanda = "Ah, " + " ".join(parti) + f" {verbi.capitalize()} tutto?"
+    domanda = (nota + " " if nota else "") + "Ah, " + " ".join(parti) + f" {verbi.capitalize()} tutto?"
 
     async def sistema():
         esiti = []

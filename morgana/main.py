@@ -23,9 +23,9 @@ from fastapi import FastAPI, File, Form, Request, UploadFile, WebSocket, WebSock
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 
-from . import (aggiornamenti_pc, app_necessarie, apprendimento, approvazioni, crescita, dispositivo, arrivi, ascolto, aspetto, avvisi, capacita, cellulare, cervello,
+from . import (aggiornamenti_pc, app_necessarie, app_su_misura, apprendimento, approvazioni, crescita, dispositivo, arrivi, ascolto, aspetto, avvisi, capacita, cellulare, cervello,
                chiavi, codice_pc, conoscenze, github_rilasci,
-               documenti, domotica,
+               casa_marche, casa_regole, casa_voce, documenti, domotica,
                giochi_attivi, permessi,
                comandi_rapidi,
                computer, concentrazione, config, creativita, cucina, diario, lettura, interprete, llm, lol, memoria, migliorie,
@@ -150,6 +150,7 @@ async def esegui_compito(imp: dict):
     # la casa a orario («alle 21 chiudi le tapparelle», «alle 7 accendi la macchina del caffè»): in ritardo di più di
     # 20 minuti non si fa (il caffè acceso a mezzogiorno non serve), ma glielo dice
     if ritardo > 1200 and (comandi_rapidi.DOMOTICA.search(comandi_rapidi.pulisci(richiesta))
+                           or casa_voce.capisci(comandi_rapidi.pulisci(richiesta), senza_casa=True)
                            or comandi_rapidi.SCENA.search(comandi_rapidi.pulisci(richiesta))):
         log.info("Compito della casa saltato (%.0f minuti di ritardo): %s", ritardo / 60, richiesta)
         await avvisi.notifica(f"Non ho fatto «{richiesta}» alle {datetime.fromtimestamp(imp['quando']):%H:%M}: "
@@ -441,6 +442,7 @@ async def ciclo_vita(app: FastAPI):
         asyncio.create_task(_sicuro(conoscenze.ciclo(), "novità su misura")),
         asyncio.create_task(_sicuro(settimana.ciclo(), "resoconto della settimana")),
         asyncio.create_task(_sicuro(cellulare.ciclo_promemoria(), "promemoria sulla sveglia del telefono")),
+        asyncio.create_task(_sicuro(casa_regole.ciclo(), "automazioni della casa")),
         asyncio.create_task(_sicuro(saluto_automatico(), "saluto all'accensione")),
         asyncio.create_task(_sicuro(utilita.ciclo_backup(), "backup settimanale")),
         asyncio.create_task(_sicuro(_prepara_chiamate(), "risposte alla chiamata")),
@@ -454,6 +456,8 @@ async def ciclo_vita(app: FastAPI):
         asyncio.create_task(_sicuro(apprendimento.ciclo_iniziativa(), "iniziativa")),
         # le funzioni nuove che impara da sola, secondo quello che serve all'utente (capacita.py)
         asyncio.create_task(_sicuro(capacita.ciclo(), "capacità su misura")),
+        # i tasti e le piccole funzioni che aggiunge all'app del telefono (app_su_misura.py)
+        asyncio.create_task(_sicuro(app_su_misura.ciclo(), "app su misura")),
         # cosa è cambiato in lei dall'ultima accensione, e le domande che aspettano un sì (crescita.py, approvazioni.py)
         asyncio.create_task(_sicuro(crescita.all_avvio(), "novità dall'ultima accensione")),
         asyncio.create_task(_sicuro(approvazioni.ciclo(), "domande al telefono")),
@@ -573,6 +577,7 @@ BISCOTTO_APP = "morgana_app"  # il gettone del telefono collegato con il codice 
 # senza essere collegati si può solo aprire la pagina che chiede il codice (e mandare il codice)
 LIBERI = {"/telefono", "/installa", "/manifest.webmanifest", "/sw.js", "/static/icona.png", "/api/telefono/abbina",
           "/api/versione", "/static/telefono.js", "/static/plancia.js", "/static/temi.js", "/static/ponte.js",  # il programma della pagina, niente di personale
+          "/static/app_su_misura.js", "/static/su_misura.json", "/static/su_misura_testa.html",
           "/app/Morgana.apk",  # l'app Android: per collegarla serve comunque il codice del PC
           "/app/MorganaAmici.apk",  # la versione per gli amici (da sola, senza PC: niente di personale)
           "/static/come_installare.html", "/static/come_installare.pdf",  # la guida per installarla
@@ -2587,6 +2592,27 @@ async def api_miglioria_dati(uno: str, dati: dict):
     return {"ok": migliorie.salva_dati(uno, dati.get("dati"))}
 
 
+# --- L'app del telefono su misura: aggiornarla, e le funzioni che ci aggiunge Morgana (vedi app_su_misura.py) ----------------
+@app.post("/api/telefono/app/sincronizza")
+async def api_app_sincronizza(dati: dict):
+    cambiato = any(dati.get(k) for k in ("coda", "nuove"))
+    d = app_su_misura.sincronizza(dati)
+    if cambiato:
+        await migliorie._avvisa()
+    return d
+
+
+@app.post("/api/telefono/app")
+async def api_app_azione(dati: dict):
+    d = await app_su_misura.azione(dati)
+    return JSONResponse(d, status_code=400) if d.get("errore") == "Richiesta non valida." else d
+
+
+@app.post("/api/telefono/app/aggiorna")
+async def api_app_aggiorna():
+    return await app_su_misura.aggiorna_app()
+
+
 # --- Le capacità su misura: le funzioni che Morgana impara da sola per chi la usa (vedi capacita.py) ----------------------
 @app.get("/api/capacita")
 async def api_capacita():
@@ -2672,7 +2698,64 @@ async def _casa_cambiata():
 
 @app.get("/api/casa")
 async def api_casa():
-    return {"dispositivi": await domotica.elenco_con_stato(), "tipi": domotica.TIPI, "scene": scene.elenco()}
+    ponti = {t: {"indirizzo": p.get("indirizzo"), "nome": casa_marche.NOMI[t]} for t, p in casa_marche.ponti().items()}
+    return {"dispositivi": await domotica.elenco_con_stato(), "tipi": domotica.TIPI, "scene": scene.elenco(),
+            "regole": casa_regole.elenco(), "idee": casa_regole.idee(), "ponti": ponti, "marche": casa_marche.NOMI,
+            "misure": {k: v[0] for k, v in casa_marche.MISURE.items()}, "stanze": list(domotica.STANZE)}
+
+
+@app.post("/api/casa/regola")
+async def api_casa_regola(dati: dict):
+    """Le automazioni dal pannello: crearne una scrivendola, accenderla, spegnerla, provarla, toglierla."""
+    ident = str(dati.get("id") or "")
+    if dati.get("testo"):
+        pezzi = casa_regole.smonta(str(dati["testo"])[:300])
+        if not pezzi:
+            return {"errore": "Scrivila così: «quando si apre la porta accendi la luce», «al tramonto chiudi le tapparelle», "
+                              "«se la temperatura in camera scende sotto 18 accendi il riscaldamento»."}
+        try:
+            r = casa_regole.crea(pezzi[0], pezzi[2], pezzi[1])
+        except casa_regole.NonCapito as e:
+            return {"errore": f"Non posso crearla: {e}."}
+        await _casa_cambiata()
+        return {"ok": True, "testo": casa_regole.descrivi(r)}
+    regola = next((r for r in casa_regole.regole() if r["id"] == ident), None)
+    if not regola:
+        return JSONResponse({"errore": "Automazione sconosciuta."}, status_code=404)
+    if dati.get("prova"):
+        return {"ok": True, "testo": await casa_regole.esegui(regola)}
+    if dati.get("togli"):
+        casa_regole.togli(ident)
+    else:
+        casa_regole.attiva(ident, bool(dati.get("attiva")))
+    await _casa_cambiata()
+    return {"ok": True}
+
+
+@app.post("/api/casa/ponte")
+async def api_casa_ponte(dati: dict):
+    """Philips Hue (si preme il bottone del ponte) e Home Assistant (indirizzo e token): poi si sceglie cosa aggiungere."""
+    tipo = str(dati.get("tipo") or "")
+    if tipo not in casa_marche.PONTI:
+        return JSONResponse({"errore": "Ponte sconosciuto."}, status_code=400)
+    if dati.get("togli"):
+        for d in [x for x in domotica.dispositivi() if x["driver"] == tipo]:
+            domotica.togli(d["id"])
+        casa_marche.togli_ponte(tipo)
+        await _casa_cambiata()
+        return {"ok": True}
+    try:
+        if dati.get("indirizzo"):
+            r = (await casa_marche.collega_hue(str(dati["indirizzo"])) if tipo == "hue" else
+                 await casa_marche.collega_home_assistant(str(dati["indirizzo"]), str(dati.get("token") or "")))
+            if not r.get("ok"):
+                return r
+        return {"ok": True, "trovati": await domotica.dispositivi_del_ponte(tipo)}
+    except (ValueError, casa_marche.NonSiPuo) as e:
+        return {"errore": str(e)[:1].upper() + str(e)[1:] + "."}
+    except Exception as e:  # noqa: BLE001
+        log.info("Ponte %s non collegato: %s", tipo, type(e).__name__)
+        return {"errore": f"{casa_marche.NOMI[tipo]} non risponde: è acceso e collegato alla stessa rete del PC?"}
 
 
 @app.post("/api/casa/scena")
@@ -2692,10 +2775,16 @@ async def api_casa_scena(dati: dict):
 async def api_casa_comando(dati: dict):
     d = next((x for x in domotica.dispositivi() if x["id"] == dati.get("id")), None)
     azione = str(dati.get("azione") or "")
-    if not d or azione not in domotica.AZIONI_PER_TIPO.get(d["tipo"], ()):
+    simula = bool(d) and azione == "simula" and d["driver"] == "prova"
+    if not d or (azione not in domotica.AZIONI_PER_TIPO.get(d["tipo"], ()) and not simula):
         return JSONResponse({"errore": "Dispositivo o comando sconosciuto."}, status_code=400)
+    cosa = domotica.delicata(d, azione)
+    if cosa and not dati.get("confermato"):
+        return {"conferma": f"{cosa[:1].upper()}{cosa[1:]}?"}
     try:
-        await domotica.comanda(d, azione, dati.get("valore"))
+        await domotica.comanda(d, azione, dati.get("valore"), str(dati.get("colore") or ""))
+    except casa_marche.NonSiPuo as e:
+        return {"errore": f"{domotica.nome_pieno(d)} {e}."}
     except Exception as e:  # noqa: BLE001
         return JSONResponse({"errore": f"{d['nome']} non risponde: {e}"}, status_code=502)
     await _casa_cambiata()
@@ -2707,7 +2796,8 @@ async def api_casa_aggiungi(dati: dict):
     try:
         d = domotica.aggiungi(str(dati.get("nome") or ""), str(dati.get("stanza") or ""), str(dati.get("tipo") or ""),
                               str(dati.get("driver") or "prova"), str(dati.get("indirizzo") or ""),
-                              int(dati.get("canale") or 0), int(dati.get("gen") or 2))
+                              int(dati.get("canale") or 0), int(dati.get("gen") or 2),
+                              **{k: dati[k] for k in ("comp", "sa", "misura", "entita", "modi") if dati.get(k)})
     except (ValueError, TypeError) as e:
         return JSONResponse({"errore": str(e)}, status_code=400)
     await _casa_cambiata()
@@ -2730,15 +2820,24 @@ async def api_casa_togli(dati: dict):
 
 
 @app.post("/api/casa/prova")
-async def api_casa_prova():
+async def api_casa_prova(dati: dict | None = None):
+    if (dati or {}).get("togli"):
+        domotica.togli_prova()
+        await _casa_cambiata()
+        return {"ok": True}
     fatti = domotica.aggiungi_prova()
     await _casa_cambiata()
     return {"ok": True, "aggiunti": len(fatti)}
 
 
 @app.post("/api/casa/cerca")
-async def api_casa_cerca():
-    return {"trovati": await domotica.cerca_in_rete()}
+async def api_casa_cerca(dati: dict | None = None):
+    """Tutta la rete di casa, oppure un indirizzo solo (quello scritto a mano)."""
+    solo = str((dati or {}).get("indirizzo") or "").strip()
+    try:
+        return {"trovati": await domotica.cerca_in_rete([casa_marche.indirizzo_di_casa(solo)] if solo else None)}
+    except ValueError as e:
+        return {"errore": str(e)[:1].upper() + str(e)[1:] + "."}
 
 
 @app.get("/api/permessi")

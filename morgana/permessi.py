@@ -13,6 +13,8 @@ from . import memoria
 CATEGORIE = {
     "luci": "💡 Luci",
     "serrande": "🪟 Serrande e tapparelle",
+    "clima": "🌡️ Riscaldamento e clima",
+    "varchi": "🚪 Porte, cancelli e sapere se è aperto",
     "prese": "🔌 Prese e altri dispositivi",
     "messaggi_leggere": "📨 Sentire email e messaggi",
     "messaggi_mandare": "📤 Mandare messaggi ed email",
@@ -21,9 +23,9 @@ CATEGORIE = {
 # i permessi di partenza di ogni livello (poi si cambiano persona per persona)
 PREDEFINITI = {
     "proprietario": {c: True for c in CATEGORIE},
-    "fidato": {"luci": True, "serrande": True, "prese": True, "messaggi_leggere": False, "messaggi_mandare": False,
+    "fidato": {"luci": True, "serrande": True, "prese": True, "clima": True, "varchi": False, "messaggi_leggere": False, "messaggi_mandare": False,
                "pc": False},
-    "ospite": {"luci": True, "serrande": False, "prese": False, "messaggi_leggere": False, "messaggi_mandare": False,
+    "ospite": {"luci": True, "serrande": False, "prese": False, "clima": False, "varchi": False, "messaggi_leggere": False, "messaggi_mandare": False,
                "pc": False},
 }
 LIVELLI = ("proprietario", "fidato", "ospite")

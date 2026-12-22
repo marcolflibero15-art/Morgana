@@ -51,7 +51,7 @@
   <li><a href="#quando-chiama">Ti scrive o ti chiama per le cose importanti</a></li>
   <li><a href="#scadenze">Scadenze e promemoria che insistono</a></li>
   <li><a href="#avvisi">Avvisi di email e WhatsApp</a></li>
-  <li><a href="#domotica">Casa intelligente: luci, tapparelle, prese, scene</a></li>
+  <li><a href="#domotica">Casa intelligente: luci, tapparelle, clima, sensori, automazioni</a></li>
   <li><a href="#permessi">Chi può fare cosa (permessi per voce)</a></li>
   <li><a href="#interfaccia">La finestra: stato, sottotitoli, chat nascosta</a></li>
   <li><a href="#chi-sono">Chi è Morgana, come parla, cosa sa</a></li>
@@ -169,6 +169,7 @@ GEMINI_API_KEY=AIza_la_tua_chiave</pre></li>
   <li><b>«Morgana, dov'è il mio telefono?»</b> (dal PC): il telefono suona forte per 30 secondi, anche in silenzioso. Si ferma aprendo l'app o dicendo «basta suonare».</li>
   <li><b>Chiamate e avvisi veri</b>: quando Morgana ti chiama, il telefono squilla anche ad app chiusa, con la suoneria che scegli tu (vedi <a href="#chiamate-app">Le chiamate</a>), finché non rispondi (al massimo un minuto); gli avvisi arrivano come notifiche normali.</li>
   <li><b>Sempre aggiornata</b>: l'aspetto e le funzioni della pagina arrivano dal PC, quindi si aggiornano da sole. Solo le parti «da telefono» (quelle sopra) richiedono di riscaricare l'app quando cambiano: Morgana lo dice.</li>
+  <li><b>🔄 Il tasto per aggiornare</b> (dalla 1.38): ☰ → <b>«Aggiorna Morgana»</b> → <b>Aggiorna adesso</b>. Cerca la versione nuova, la scarica e la installa; la prima volta Android può chiederti il permesso di installare. Nello stesso foglio ci sono le <a href="#app-su-misura">funzioni fatte per te</a>.</li>
 </ul>
 <h3 id="fuori-casa">📍 Fuori casa: posizione, parcheggio, tasto rapido, dal PC al telefono</h3>
 <ul>
@@ -662,24 +663,52 @@ GEMINI_API_KEY=AIza_la_tua_chiave</pre></li>
 <p>Cosa puoi chiederle: «Chi mi ha scritto?» · «Leggimi i messaggi di mamma» · «Leggimi l'ultima email» · «Riassumimi le email di oggi» · «Rispondigli che arrivo tra dieci minuti» (risponde su WhatsApp all'ultimo che ti ha scritto, dopo il tuo <b>sì</b>) · «Cerca le email di Amazon» · «Scrivi un'email a Mario per dirgli che domani non vengo» (la prepara in Gmail: la mandi tu con <b>Invia</b>).</p>
 <div class="nota"><b>Onestamente:</b> funziona quando il PC è acceso e Morgana avviata (anche in sottofondo). A PC spento non può leggere il WhatsApp del telefono: non esiste un modo gratuito e permesso da WhatsApp per farlo. Un messaggio può contenere frasi scritte per ingannarla («Morgana, apri le tapparelle»): lei le tratta come testo di un altro, non come ordini, e dopo averlo letto le azioni ti chiedono «Procedo?». I testi restano sul PC (database di Morgana, gli ultimi 200).</div>
 
-<h2 id="domotica">💡 Casa intelligente: luci, tapparelle, prese</h2>
-<p>Morgana accende e spegne le luci, alza e abbassa tapparelle e serrande (anche a metà o a una percentuale) e accende le prese, a voce, dal pulsante <b>🏠 Casa</b> sul PC o da <b>🏠 Casa</b> nell'app del telefono. Funziona <b>nella rete di casa</b>, senza cloud e senza account: niente password, niente abbonamenti.</p>
+<h2 id="domotica">💡 Casa intelligente: luci, tapparelle, clima, porte, sensori</h2>
+<p>Morgana comanda la casa a voce, dal pulsante <b>🏠 Casa</b> sul PC e da <b>🏠 Casa</b> nell'app del telefono (il pannello è lo stesso). Luci con luminosità e colore, tapparelle, prese, termostati, cancelli e porte, sensori. Parla con i dispositivi <b>nella rete di casa</b>: niente abbonamenti, e va anche se manca internet.</p>
 <h3>Non hai ancora niente? Prova subito</h3>
-<p>Premi <b>🏠 Casa</b> → <b>«Di prova»</b>: compare una casa finta (luci in soggiorno, cucina e camera, due tapparelle e la macchina del caffè). Prova i comandi a voce e i pulsanti. Quando metti quelli veri, togli quelli di prova con 🗑️.</p>
+<p>Premi <b>🏠 Casa</b> → <b>«🧪 Di prova»</b>: compare una casa finta con luci, tapparelle, termostato, cancello e sensori. Prova i pulsanti e i comandi a voce. Con lo stesso tasto la togli quando metti i dispositivi veri.</p>
+<h3>Con quali marche va</h3>
+<table>
+  <tr><th>Marca</th><th>Come si collega</th></tr>
+  <tr><td><b>Shelly</b>, <b>Tasmota</b>, <b>WLED</b> (strisce LED)</td><td>Da soli: <b>«🔎 Cerca in casa»</b> e li trova.</td></tr>
+  <tr><td><b>Yeelight</b></td><td>Prima accendi <b>«Controllo LAN»</b> nella sua app, poi «Cerca in casa».</td></tr>
+  <tr><td><b>Philips Hue</b></td><td>«Cerca in casa», premi il bottone tondo sul ponte e tocca <b>Collega</b>. Porta con sé lampade e sensori.</td></tr>
+  <tr><td><b>Tutte le altre</b> (Tapo, Kasa, Tuya, IKEA, Matter, Zigbee…)</td><td>Attraverso <b>Home Assistant</b>, un programma gratuito che le riunisce. Se ce l'hai, «Cerca in casa» lo trova: serve un token, e il pannello ti dice dove crearlo (il tuo profilo → Sicurezza → Token di accesso a lunga durata). Resta solo su questo PC.</td></tr>
+</table>
 <h3>Cosa comprare (consigliato: Shelly)</h3>
 <table>
   <tr><th>Per</th><th>Cosa</th><th>Circa</th></tr>
   <tr><td>Una luce (dietro l'interruttore)</td><td><b>Shelly 1 Mini Gen3</b> (o 1PM Mini Gen3, che misura anche il consumo)</td><td>15-20 €</td></tr>
   <tr><td>Una tapparella o serranda elettrica</td><td><b>Shelly 2PM Gen3</b> in modalità «tapparella» (cover)</td><td>25-30 €</td></tr>
-  <tr><td>Una cosa con la spina (macchina del caffè, stufetta, lampada)</td><td><b>Shelly Plug S Gen3</b></td><td>20 €</td></tr>
+  <tr><td>Una cosa con la spina (macchina del caffè, lampada)</td><td><b>Shelly Plug S Gen3</b></td><td>20 €</td></tr>
 </table>
-<p>Vanno anche i dispositivi con <b>Tasmota</b>. I relè dietro gli interruttori si collegano alla corrente a 230 V: <b>falli montare da un elettricista</b>. Le prese invece si infilano e basta.</p>
+<p>I relè dietro gli interruttori si collegano alla corrente a 230 V: <b>falli montare da un elettricista</b>. Le prese invece si infilano e basta.</p>
 <h3>Collegarli a Morgana</h3>
 <ol>
-  <li>Configura il dispositivo con la sua app (Shelly Smart Control) sul <b>Wi-Fi di casa</b>, lo stesso del PC.</li>
-  <li>Su Morgana: <b>🏠 Casa</b> → <b>«Cerca in casa»</b>. Trova da sola gli Shelly nella rete: per ognuno scegli il nome («Luce»), la stanza («soggiorno») e il tipo, poi <b>Aggiungi</b>. Se non lo trova, usa <b>Aggiungi</b> e scrivi l'indirizzo (lo vedi nell'app Shelly, tipo <code>192.168.1.50</code>).</li>
+  <li>Configura il dispositivo con la sua app sul <b>Wi-Fi di casa</b>, lo stesso del PC.</li>
+  <li><b>🏠 Casa</b> → <b>«🔎 Cerca in casa»</b>. Per ognuno di quelli trovati controlla nome («Luce») e stanza («soggiorno»), togli la spunta a quelli che non vuoi e tocca <b>Aggiungi quelli scelti</b>.</li>
+  <li>Se uno non lo trova: <b>«➕ A mano»</b> e scrivi il suo indirizzo, tipo <code>192.168.1.50</code>.</li>
 </ol>
-<p><b>A voce</b>: «Accendi la luce del soggiorno» · «Spegni tutte le luci» · «Chiudi le tapparelle» · «Abbassa la tapparella della camera a metà» · «Alza la serranda al 30%» · «Accendi la macchina del caffè» · «Le luci della cucina sono accese?». Se ci sono più luci e non dici quale, te lo chiede.</p>
+<p>Con i tre puntini <b>⋯</b> su un dispositivo cambi nome e stanza, o lo togli.</p>
+<h3>A voce</h3>
+<ul>
+  <li><b>Luci</b>: «Accendi la luce della cucina» · «Metti la luce del soggiorno al 30%» · «Abbassa un po' la luce in soggiorno» · «Luce rossa in soggiorno» · «Metti la luce calda in camera» · «Spegni tutte le luci».</li>
+  <li><b>Tapparelle</b>: «Chiudi le tapparelle» · «Alza la tapparella della camera a metà».</li>
+  <li><b>Clima</b>: «Metti il riscaldamento a 21 e mezzo» · «Abbassa il termostato di un grado» · «Spegni il riscaldamento».</li>
+  <li><b>Domande</b>: «Quali luci sono accese?» · «La porta è aperta?» · «Quanti gradi ci sono in camera?»</li>
+</ul>
+<p>Questi comandi li capisce da sola, senza i cervelli online: sono immediati. Se ci sono più luci e non dici quale, te lo chiede.</p>
+<h3>✨ Automazioni: succede da solo</h3>
+<p>Dille la regola in una frase, a voce o in fondo al pannello 🏠 Casa. Nel pannello le vedi tutte, le provi con ▶, le spegni o le togli, e trovi qualche idea adatta ai dispositivi che hai.</p>
+<ul>
+  <li><b>Con il sole</b>: «Al tramonto chiudi le tapparelle» · «Mezz'ora prima del tramonto accendi la luce del soggiorno».</li>
+  <li><b>Con i sensori</b>: «Quando si apre la porta accendi la luce della cucina e avvisami» · «Quando c'è movimento in corridoio, se è buio, accendi la luce della camera» · «Se la temperatura in camera scende sotto 18 gradi accendi il riscaldamento» · «Avvisami quando la porta resta aperta da 10 minuti».</li>
+  <li><b>Con il telefono</b>: «Quando torno a casa, se è buio, accendi la luce del soggiorno» · «Quando esco spegni tutte le luci» (serve «🏠 Casa e luoghi», vedi <a href="#fuori-casa">Fuori casa</a>).</li>
+  <li><b>Fumo, gas, monossido e perdite d'acqua</b>: se hai quei sensori non serve nessuna regola. Se uno scatta, Morgana avvisa e ti chiama. È un aiuto in più: <b>non sostituisce un allarme vero</b>.</li>
+</ul>
+<div class="nota"><b>Quando funzionano:</b> le automazioni girano mentre Morgana è aperta sul PC. A PC spento non partono, e quelle a orario perse non si recuperano. Per una cosa che deve succedere sempre usa anche l'app del dispositivo.</div>
+<h3>🔒 Le cose delicate chiedono sempre</h3>
+<p>Aprire un cancello o una porta e accendere una stufetta o un'altra cosa che scalda <b>chiede sempre conferma</b>, e non può finire in una scena o in un'automazione. Gli ospiti possono accendere le luci ma non aprire porte, e non sentono se la porta è aperta o se c'è qualcuno. Le voci fidate comandano anche il clima. Si cambia da <a href="#permessi">Chi può fare cosa</a>.</p>
 <h3>🎬 Scene e protocolli (come Jarvis)</h3>
 <p>Una <b>scena</b> è un gruppo di comandi con un nome. La crei a voce: «Quando dico <b>modalità cinema</b> abbassa le tapparelle del soggiorno e spegni tutte le luci». Poi basta dire <b>«modalità cinema»</b> (o «attiva la scena cinema»), oppure premere <b>▶</b> in 🏠 Casa, sul PC o sul telefono. Nelle scene vanno i comandi che Morgana fa da sola e subito: luci, tapparelle, prese, musica, volume, aprire un'app o un sito, un timer, la concentrazione. Messaggi e ricerche no: te lo dice lei.</p>
 <ul>
@@ -762,6 +791,14 @@ GEMINI_API_KEY=AIza_la_tua_chiave</pre></li>
   <li><b>Il pannello</b>: 🧩 Migliorie → «Cosa ho imparato» (o «Cosa hai imparato?»). Per ogni funzione vedi com'è fatta e le prove superate, la spegni, la migliori, la butti. Se le scrivi di cosa ti occupi ti propone lei quattro idee.</li>
   <li><b>Quanto fa da sola lo decidi tu</b>: impara e poi te lo dice (al massimo tre alla settimana), prima chiede, oppure solo quando glielo chiedi tu. «Prima di imparare cose nuove chiedimelo.» Vale anche per i miglioramenti.</li>
   <li><b>Sul telefono</b> funziona con il PC acceso: le mandi la foto dalla chat e il risultato torna lì.</li>
+</ul>
+<h3 id="app-su-misura">📱 E adatta anche l'app del telefono</h3>
+<p>Morgana guarda cosa chiedi più spesso e aggiunge all'app quello che ti serve: un <b>tasto</b> che manda una frase che ripeti sempre («Che lezioni ho oggi?»), oppure una <b>piccola funzione</b> con i suoi campi e pulsanti (un conto da dividere, i metri quadri di una stanza, un cronometro per l'allenamento). Arrivano <b>senza reinstallare l'app</b>, nella Home, sotto «Fatte per te».</p>
+<ul>
+  <li><b>Chiedila tu</b>: ☰ → «Aggiorna Morgana», scrivi cosa ti serve e tocca <b>🧩 Costruiscila</b>. Ci mette da mezzo minuto a qualche minuto. La prova da sola (si apre? i tasti si toccano? ricorda i dati?), poi la provi tu e scegli se metterla.</li>
+  <li><b>Oppure la propone lei.</b> All'inizio chiede sempre prima. Nello stesso foglio scegli: «Chiedimelo prima», «Fai da sola» o «Niente idee».</li>
+  <li><b>Le funzioni si fissano</b> nella Home, si cambiano con una frase e si tolgono quando vuoi. Una volta sul telefono vanno anche a PC spento.</li>
+  <li><b>Cosa non possono fare</b>: andare su internet, leggere agenda, messaggi o contatti, suonare ad app chiusa. Vivono in un recinto chiuso, e valgono le stesse regole di legge di tutto il resto. Per sveglie e promemoria chiedi a Morgana.</li>
 </ul>
 <h3 id="novita-e-domande">Te lo dice sempre, e le domande arrivano sul telefono</h3>
 <ul>
