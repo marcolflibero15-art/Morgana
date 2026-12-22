@@ -100,6 +100,9 @@ async def pubblica(d: dict, dati: dict) -> bool:
         if r.status_code == 429:
             stato["errore"] = "ntfy: finiti i messaggi di oggi"
             log.warning("Ponte: ntfy dice che i messaggi di oggi sono finiti")
+        elif r.status_code >= 400:
+            stato["errore"] = f"ntfy rifiuta i messaggi ({r.status_code})"
+            log.warning("Ponte: ntfy ha rifiutato un messaggio (%d)", r.status_code)
         return r.status_code < 300
     except Exception as e:  # noqa: BLE001
         log.info("Ponte: messaggio al telefono non partito (%s)", e)
@@ -153,7 +156,7 @@ async def ascolta():
             raise
         except Exception as e:  # noqa: BLE001
             stato.update(in_ascolto=False, errore=str(e)[:200])
-            log.info("Ponte: ascolto di ntfy interrotto (%s), riprovo tra %d s", e, attesa)
+            log.info("Ponte: ascolto di ntfy interrotto (%s), riprovo tra %d s", str(e) or type(e).__name__, attesa)
             await asyncio.sleep(attesa)
             attesa = min(attesa * 2, 120)
 

@@ -36,18 +36,25 @@ export async function telecamere() {
   return tutte.filter((d) => d.kind === 'videoinput');
 }
 
-// dove cade un punto della telecamera (0..1, già specchiato) sull'elemento che mostra il video «a tutto riquadro»
+// La webcam si vede come in uno specchio. Il telefono che fa da webcam può usare anche la fotocamera di dietro (quella
+// che guarda il tavolo o le mani da sopra): lì lo specchio confonderebbe, destra e sinistra restano al loro posto
+let specchiata = true;
+export function impostaSpecchio(si) { specchiata = !!si; }
+
+// dove cade un punto della telecamera (0..1, già specchiato) sull'elemento che mostra il video «a tutto riquadro». Un
+// video in piedi in un riquadro largo (il telefono tenuto dritto) si mostra intero, non una striscia
 export function mappatura(video, elemento) {
   const W = elemento.clientWidth, H = elemento.clientHeight;
-  const vw = video.videoWidth || 640, vh = video.videoHeight || 480;
-  const s = Math.max(W / vw, H / vh), dw = vw * s, dh = vh * s;
+  const vw = video.videoWidth || 640, vh = video.videoHeight || 480, intero = vh > vw && W > H;
+  if (video.classList.contains('intero') !== intero) video.classList.toggle('intero', intero);
+  const s = intero ? Math.min(W / vw, H / vh) : Math.max(W / vw, H / vh), dw = vw * s, dh = vh * s;
   return (p) => ({ x: (W - dw) / 2 + p.x * dw, y: (H - dh) / 2 + p.y * dh });
 }
 
 function leggiMano(lm, gesti, lato) {
-  const specchio = (p) => ({ x: 1 - p.x, y: p.y });  // la telecamera si vede come in uno specchio
+  const specchio = specchiata ? (p) => ({ x: 1 - p.x, y: p.y }) : (p) => ({ x: p.x, y: p.y });
   const misura = dist(lm[0], lm[9]) || 0.1;
-  const palmo = [0, 5, 9, 13, 17].reduce((s, i) => ({ x: s.x + (1 - lm[i].x) / 5, y: s.y + lm[i].y / 5 }), { x: 0, y: 0 });
+  const palmo = [0, 5, 9, 13, 17].reduce((s, i) => { const p = specchio(lm[i]); return { x: s.x + p.x / 5, y: s.y + p.y / 5 }; }, { x: 0, y: 0 });
   const gesto = gesti?.[0];
   return {
     lm: lm.map(specchio), lato, palmo, indice: specchio(lm[8]), misura,
@@ -136,7 +143,7 @@ export function ritaglioIndicato(W, H, mani = []) {
   const m = mani.find((x) => x.indiceSu) || mani[0];
   let cx = W / 2, cy = H / 2, lato = Math.min(W, H) * 0.6, punta = null;
   if (m) {
-    const vero = (p) => ({ x: (1 - p.x) * W, y: p.y * H });  // m.lm è specchiato per lo schermo: si torna indietro
+    const vero = (p) => ({ x: (specchiata ? 1 - p.x : p.x) * W, y: p.y * H });  // m.lm è come sullo schermo: si torna indietro
     const n = vero(m.lm[5]), p = vero(m.lm[8]), polso = vero(m.lm[0]);
     const misura = Math.hypot(n.x - polso.x, n.y - polso.y) || 60;
     if (m.indiceSu) {

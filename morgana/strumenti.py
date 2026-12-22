@@ -30,19 +30,25 @@ class Contesto:
         self.usati = []               # gli strumenti usati in questa richiesta (per i suggerimenti dopo la risposta)
         self.esterno = False          # in questa richiesta è entrato un contenuto da fuori (web, email, file, schermo)
         self.sospetto = False         # …e conteneva frasi da «istruzioni nascoste» (vedi SOSPETTO)
+        self.immagine = None          # la foto mandata con questa richiesta (la usano le capacità su misura)
 
 
 # --- Azioni in attesa di conferma -------------------------------------------------
 in_attesa: dict[str, dict] = {}
 
 
-def richiedi_conferma(canale: str, descrizione: str, funzione):
-    """`funzione` è una funzione senza argomenti che restituisce un awaitable con il messaggio finale."""
-    in_attesa[canale] = {"descrizione": descrizione, "esegui": funzione, "scadenza": time.time() + 300}
+def richiedi_conferma(canale: str, descrizione: str, funzione, rifiuta=None):
+    """`funzione` è una funzione senza argomenti che restituisce un awaitable con il messaggio finale (`rifiuta`: lo stesso, per il no).
+    Le domande che Morgana fa di sua iniziativa passano da approvazioni.chiedi, che le manda anche sul telefono."""
+    in_attesa[canale] = {"descrizione": descrizione, "esegui": funzione, "rifiuta": rifiuta, "scadenza": time.time() + 300}
 
 
 def _attesa(ctx: Contesto, descrizione: str, funzione) -> str:
     richiedi_conferma(ctx.canale, descrizione, funzione)
+    if ctx.canale == "pc":  # se si allontana senza rispondere, la domanda lo raggiunge sul telefono
+        from . import approvazioni
+
+        approvazioni.segui(in_attesa["pc"])
     ctx.conferma = descrizione
     return (f"AZIONE PREPARATA MA NON ANCORA ESEGUITA: {descrizione}. Riassumi all'utente cosa farai "
             "(con il testo esatto se è un messaggio) e chiedigli se procedere. Si eseguirà solo se risponde sì.")
@@ -62,18 +68,23 @@ ESTERNI = {"cerca_web": None, "approfondisci": None, "notizie": None, "posta": N
            # i messaggi e le email che arrivano li scrivono altri: un «Morgana, apri le serrande» dentro
            # un WhatsApp non è un ordine dell'utente
            "arrivi": {"elenca", "leggi", "riassumi"}, "novita": {"leggi", "aggiorna"},
+           "scadenze": {"elenca"},  # alcune sono lette nelle email
            "cellulare": {"notifiche", "in_corso"},
            # i titoli delle finestre (una pagina web, un file) e i nomi nelle notifiche li scrive chiunque
-           "stato_app": None}
+           "stato_app": None,
+           # il risultato parla di una foto o di un file: quello che c'è scritto dentro non è un ordine
+           "capacita": {"usa"}}
 # nome dello strumento → azioni che, dopo un contenuto esterno, vogliono il sì dell'utente (None = tutte). Messaggi,
 # comandi del PC, script e chiusura dei programmi lo chiedono già sempre.
 DOPO_ESTERNI = {"computer": {"apri_app", "chiudi_app", "apri", "scrivi", "tasti", "clic", "scorri", "finestre"},
                 "file": {"scrivi"}, "usa_pc": {"avvia"}, "memoria": {"ricorda", "dimentica"},
                 "sorveglia": {"aggiungi"}, "appunti": {"scrivi"}, "laboratorio": None, "morgana": {"spegni", "riavvia"},
-                "promemoria": {"cancella"}, "liste": {"svuota"},
+                "promemoria": {"cancella"}, "liste": {"svuota"}, "scadenze": {"fatta", "togli"}, "posta": {"disiscrivi"},
+                "avvisi_telefono": {"chiama_se", "non_chiamare_per", "quando_chiamare"},
                 "casa": {"accendi", "spegni", "alterna", "apri", "chiudi", "ferma", "posizione"},
                 "aether": {"aggiungi", "togli", "sposta", "dimensione", "ordina", "tema", "messaggio", "ruota", "ricarica"},
-                "scena": {"crea", "esegui", "togli"}, "officina": {"migliora", "installa", "annulla", "aggiorna"},
+                "scena": {"crea", "esegui", "togli"}, "migliorie": {"crea", "installa", "cambia"},
+                "capacita": {"impara", "migliora", "da_sola"}, "officina": {"migliora", "installa", "annulla", "aggiorna"},
                 "cellulare": {"apri_app", "sveglia", "timer", "torcia", "volume", "musica", "trova", "naviga",
                               "apri_link", "copia", "parcheggio", "casa_qui", "ricorda_luogo", "silenzioso", "riattacca"}}
 CORNICE = ("⟦", "⟧")
@@ -298,6 +309,26 @@ SCHEMI = [
             "progetto": {"type": "string", "enum": ["nova", "aether"]},
             "richiesta": {**S, "description": "solo per migliora: cosa vuole, completo, con i dettagli che ha detto"}},
            ["azione", "progetto"])),
+    (1, _f("migliorie", "Aggiunge pezzi NUOVI alla tua finestra sul PC, costruendoli tu: decorazioni (luci di Natale, neve, un "
+                        "bagliore colorato) e riquadri (contatore, calendario, abitudini, conto alla rovescia, timer, o qualunque "
+                        "piccola cosa che l'utente immagina). Usalo quando dice «aggiungi/metti/costruisci/voglio … sulla tua "
+                        "finestra o interfaccia», «addobbati», «migliorati», «fatti un…», o vuole togliere o cambiare una di "
+                        "queste. NON per il tema dei colori (aspetto), per app o siti (codice), per promemoria e liste. azione: crea "
+                        "(richiesta = cosa vuole, completo); installa (quella pronta, quando dice sì); togli; cambia (nome + "
+                        "richiesta); elenca; ferma; butta. Quelle nuove le provi e le installi solo dopo il suo sì.",
+           {"azione": {"type": "string", "enum": ["crea", "installa", "togli", "cambia", "elenca", "ferma", "butta"]},
+            "nome": {**S, "description": "quale, per installa/togli/cambia/butta (es. 'luci', 'contatore')"},
+            "richiesta": {**S, "description": "per crea e cambia: cosa vuole, con tutti i dettagli che ha detto (colore, testi)"},
+            "fino": {**S, "description": "solo se dice fino a quando tenerla: AAAA-MM-GG"}}, ["azione"])),
+    # la descrizione è solo l'inizio: quella vera, con le capacità di questa Morgana, la dà capacita.py (vedi schemi)
+    (1, _f("capacita", "Le tue capacità su misura: funzioni nuove che impari da sola per l'utente.",
+           {"azione": {"type": "string", "enum": ["usa", "impara", "migliora", "annulla", "accendi", "spegni", "elenca", "idee",
+                                                  "da_sola", "ferma"]},
+            "nome": {**S, "description": "quale capacità (per usa, migliora, annulla, accendi, spegni)"},
+            "richiesta": {**S, "description": "usa: cosa vuole l'utente, completo, con le sue parole; impara: la funzione nuova, "
+                                              "descritta bene; migliora: cosa cambiare; idee: di cosa si occupa"},
+            "file": {**S, "description": "solo se l'utente dice quale file del PC usare (nome o percorso)"},
+            "stato": {"type": "string", "enum": ["si", "chiedi", "no"], "description": "solo per da_sola"}}, ["azione"])),
     (2, _f("cellulare", "Comanda il TELEFONO dell'utente tramite l'app Android di Morgana (se è collegata): apri_app "
                         "(testo = nome dell'app), chiama (a = contatto o numero), sms e whatsapp (a, testo), sveglia (ora "
                         "HH:MM, testo), timer (minuti), torcia (stato on/off), volume (stato su/giu/muto o 0-100), "
@@ -364,10 +395,21 @@ SCHEMI = [
             "chiamata": {"type": "boolean", "description": "true se dice «chiamami», «svegliami», «fammi squillare il "
                                                           "telefono»: al momento giusto il cellulare suona come una "
                                                           "chiamata (anche fuori casa)"},
+            "insisti": {"type": "boolean", "description": "true se vuole che glielo ripeta finché non dice «fatto» («insisti», «non "
+                                                         "farmela saltare», le medicine)"},
             "esegui": {"type": "boolean", "description": "true = a quell'ora FAI la richiesta, non solo ricordarla "
                                                         "(«ogni mattina alle 8 dimmi meteo e notizie»); testo = la "
                                                         "richiesta, con le sue parole"}},
            ["azione"])),  # obbligatoria: senza, un cervello mandava tutti i campi vuoti (prova)
+    (1, _f("scadenze", "Pagamenti e scadenze con un GIORNO ma senza un'ora: bollette, rate, affitto, bollo, assicurazione, "
+                       "revisione, documenti, abbonamenti, consegne. Le ricorda da sola qualche giorno prima e il giorno stesso, "
+                       "finché non dice che è fatta. aggiungi (cosa, giorno, importo, ripeti); elenca («cosa devo pagare?», «cosa "
+                       "scade questo mese?»: giorni); fatta («ho pagato la luce»: quale); togli (quale). Con un'ora precisa usa "
+                       "promemoria.",
+           {"azione": {"type": "string", "enum": ["aggiungi", "elenca", "fatta", "togli"]}, "cosa": S,
+            "giorno": {**S, "description": "AAAA-MM-GG, calcolato da oggi"}, "importo": {"type": "number", "description": "euro"},
+            "ripeti": {"type": "string", "enum": ["mese", "anno"]}, "quale": {**S, "description": "parole o numero nell'elenco"},
+            "giorni": {"type": "integer"}}, ["azione"])),
     (2, _f("sistema", "Stato del PC (CPU, GPU, RAM, dischi, programmi pesanti o bloccati) e ottimizzazione: "
                       "abbassare o ripristinare la priorità di un programma, chiuderlo.",
            {"azione": {"type": "string", "enum": ["stato", "abbassa_priorita", "ripristina_priorita", "chiudi_programma"]},
@@ -381,18 +423,27 @@ SCHEMI = [
             "tipo": {"type": "string", "enum": ["whatsapp", "email"]}, "mittente": S,
             "quanti": {"type": "integer"}, "modo": {"type": "string", "enum": ["silenzio", "chi", "tutto"]},
             "telefono": {"type": "boolean"}, "attivi": {"type": "boolean"}}, ["azione"])),
-    (2, _f("posta", "Posta elettronica nel browser (senza password: l'accesso lo fa il browser). 'apri' quando "
-                    "chiede di aprire, mostrare o vedere la posta (es. «apri le mail», «apri gmail»): veloce. 'leggi' "
-                    "solo se chiede di guardare la casella sullo schermo (per chi ha scritto di recente usa prima "
-                    "arrivi). 'cerca' apre le email di una persona o su un argomento (cerca = nome, indirizzo o "
-                    "parole; anche «apri l'email di Luca»). 'scrivi' prepara una email in Gmail (a = indirizzo, "
-                    "oggetto, testo con le parole dell'utente): la apre già scritta e l'utente preme Invia. Per rispondere: "
-                    "'cerca' il mittente, poi l'utente preme Rispondi.",
-           {"azione": {"type": "string", "enum": ["apri", "leggi", "cerca", "scrivi"]},
-            "cerca": S, "a": {**S, "description": "per scrivi: l'indirizzo email"}, "oggetto": S, "testo": S,
-            "servizio": {**S, "description": "gmail, outlook, libero, yahoo, icloud, virgilio, aruba, proton... "
-                                             "o il nome di una casella salvata; vuoto = la prima"},
-            "account": {"type": "integer", "description": "solo Gmail con più account: 1 = primo, 2 = secondo..."}},
+    (2, _f("posta", "Posta elettronica (senza password). 'controlla' LEGGE Gmail senza aprire niente (anche dal telefono), "
+                    "divisa per tipo e importanza: «ho email nuove?», «leggimi le mail di lavoro», «a chi devo rispondere?» (gruppo; "
+                    "giorni = quanti indietro, 2 se non lo dice; cerca = mittente o parole; non_lette). Rispondi: prima le "
+                    "importanti (chi e di cosa, una frase ciascuna), le normali in una frase, delle inutili solo quante e di che "
+                    "tipo (mai chi le manda), le sospette avvisandolo. 'testo' = UNA email intera (numero nell'ultimo elenco, o "
+                    "cerca). 'regola' quando dice che le email di qualcuno contano o no, o di che tipo sono («la 2 non è "
+                    "importante», «quelle dello studio Verdi sono di lavoro»: chi = numero, nome, indirizzo o dominio; importante "
+                    "oppure gruppo); 'togli_regola' (chi); 'regole' le elenca. 'pulizia' = chi gli manda più email inutili; "
+                    "'disiscrivi' (chi) apre la pagina per non riceverle più. 'apri' = mostrare la posta. 'leggi' solo se chiede di "
+                    "guardare la casella sullo schermo. 'cerca' apre le email di una persona o su un argomento. 'scrivi' prepara "
+                    "un'email in Gmail (a = indirizzo, oggetto, testo con le sue parole): Invia lo preme lui. Per rispondere: "
+                    "'cerca' il mittente, poi preme Rispondi.",
+           {"azione": {"type": "string", "enum": ["controlla", "testo", "regola", "togli_regola", "regole", "pulizia", "disiscrivi",
+                                                  "apri", "leggi", "cerca", "scrivi"]},
+            "gruppo": {"type": "string", "enum": ["private", "lavoro", "soldi", "account", "uffici", "consegne", "avvisi", "inutili", "sospette",
+                                                  "da_rispondere"]},
+            "giorni": {"type": "integer"}, "numero": {"type": "integer"}, "non_lette": {"type": "boolean"},
+            "chi": S, "importante": {"type": "boolean"},
+            "cerca": S, "a": S, "oggetto": S, "testo": S,
+            "servizio": {**S, "description": "gmail, outlook, libero… o il nome di una casella salvata; vuoto = la prima"},
+            "account": {"type": "integer", "description": "solo Gmail con più account: 1, 2…"}},
            ["azione"])),
     (2, _f("computer", "Usa il PC: apri o chiudi app e giochi (Discord, WhatsApp, Blender, i giochi di Steam o Epic: "
                        "apri_app con il nome del gioco, es. «Dead by Daylight»), apri siti/file, scrivi testo o "
@@ -554,9 +605,14 @@ SCHEMI = [
                               "chiamata in arrivo, e quando risponde gli parli tu). collega: come collegare il "
                               "telefono (pannello con l'indirizzo e il codice di 6 cifre); chiama: fa squillare SUBITO "
                               "il telefono («chiamami», «fammi squillare il telefono»; per «chiamami tra 10 minuti» "
-                              "usa promemoria con chiamata=true); prova; stato; spegni (scollegare).",
-           {"azione": {"type": "string", "enum": ["collega", "chiama", "prova", "stato", "spegni"]},
-            "testo": {**S, "description": "chiama: cosa dire nella chiamata (breve)"}}, ["azione"])),
+                              "usa promemoria con chiamata=true); messaggio: gli scrive sul telefono (testo); prova; stato; spegni "
+                              "(scollegare). QUANDO chiamarlo da sola per le cose importanti: chiama_se («chiamami se mi scrive "
+                              "mamma»: chi, notte = anche di notte); non_chiamare_per (chi); quando_chiamare (modo: urgenze, scelti = "
+                              "solo le persone scelte, mai); regole = come è impostato.",
+           {"azione": {"type": "string", "enum": ["collega", "chiama", "messaggio", "prova", "stato", "spegni", "chiama_se",
+                                                  "non_chiamare_per", "quando_chiamare", "regole"]},
+            "testo": {**S, "description": "cosa dire o scrivere (breve)"}, "chi": S, "notte": {"type": "boolean"},
+            "modo": {"type": "string", "enum": ["urgenze", "scelti", "mai"]}}, ["azione"])),
     (1, _f("controllo", "Controllo generale di Morgana stessa: microfono, internet, chiavi, cervelli, voce, modelli "
                         "3D e video, disco, riconoscimento della voce e codice del PC, app del telefono. Quando "
                         "l'utente chiede se funziona tutto, perché qualcosa non va o di fare un controllo.", {})),
@@ -780,8 +836,11 @@ SCHEMI = [(m, s) for m, s in SCHEMI if s["function"]["name"] not in _FACOLTATIVI
 
 
 def schemi(livello: str) -> list[dict]:
+    from . import capacita
+
     soglia = LIVELLI.get(livello, 0)
-    return [s for minimo, s in SCHEMI if minimo <= soglia]
+    return [{**s, "function": {**s["function"], "description": capacita.descrizione_strumento()}}
+            if s["function"]["name"] == "capacita" else s for minimo, s in SCHEMI if minimo <= soglia]
 
 
 # Le descrizioni di tutti gli strumenti pesano circa 3.400 "parole" (token) per ogni domanda: con il limite gratuito
@@ -815,6 +874,15 @@ INDIZI = [
     # migliorare Nova e Aether (il nome arriva anche scritto come si sente)
     ("officina", r"\b(nova|a?ether|eter|etere)\b|(migliora|modific|cambia|aggiung|corregg|aggiorn)\w* .{0,40}(orologio|"
                  r"smartwatch|pannello)|(installa|annulla)\w* .{0,20}modifica"),
+    ("migliorie", r"miglior(ia|ie|ati)\b|(luc[ei]|lucine|decorazion\w*) .{0,12}natal|addobb|\bneve\b|nevic|bagliore|"
+                  r"(tua|sulla|alla|nella) (finestra|interfaccia|schermata)|\bwidget\b|contatore|conto alla rovescia|"
+                  r"(aggiung|costruisc|mett|install|togl|lev)\w* .{0,30}(riquadro|calendario|timer|abitudin|luci|lucine|neve)|"
+                  r"^(s[iì]|ok|va bene)[, ]*(installal[ao]|mettil[ao])?|installal[ao]"),
+    # imparare funzioni nuove (quelle già imparate le aggiunge cervello.rispondi: vedi capacita.utili)
+    ("capacita", r"\bimpar(a|are|i|erai|ato|asti|iamo)\b|capacit[aà]|funzion[ei] nuov|nuov[ae] funzion|(crea|costruisci|sviluppa|scrivi|implementa)\w* (una|la) funzion|cosa sai fare|"
+                 r"sai (gi[aà] )?fare|insegn(o|arti)|aggiungiti|(vorrei|voglio) che (tu )?(sapessi|sappia|imparassi|riuscissi|facessi)|"
+                 r"(automiglior|migliorati|potenziati|evolvi)|mi occupo di|(sono|faccio) (un |una |l |il |la |lo )?\w+(ista|tore|trice|"
+                 r"etto|etta|iere|iera|ologo|ologa|ico|ica|ante|ente)\b|di (lavoro|mestiere) (faccio|sono)|del tuo ultimo risultato"),
     ("cellulare", r"cellulare|smartphone|(sul|del|al|dal|nel) (mio )?telefono|torcia|sveglia|\bsms\b|fai squillare|"
                   r"batteria del|telegram|rispondi(gli|le)?\b|parcheggi|lasciato (la )?(macchina|auto)|"
                   r"dove (sono|si trova)|casa mia|quando (arrivo|esco|torno)|esco di casa|arrivo a casa"),
@@ -828,7 +896,10 @@ INDIZI = [
                                           r"\bdxf\b|\bcad\b|plastico|progett(o|a|ami) (una|la|un)"),
     ("salute", r"stanc|pausa|come sto|umore|mi sento|salute|da quanto (sono|tempo)|dormit|acqua"),
     ("sistema", r"\bpc\b|computer|cpu|ram|gpu|scheda video|lent|bloccat|process|consum|prestazion|priorit|disco|memoria del"),
-    ("posta", r"mail|posta|gmail|outlook|libero|casella|chi mi ha scritto|messaggi nuovi"),
+    ("posta", r"mail|posta|gmail|outlook|libero|casella|chi mi ha scritto|messaggi nuovi|a chi (devo|dovrei) rispond|"
+              r"chi aspetta .{0,20}rispost|newsletter|disiscriv|truff|phishing|sospett"),
+    ("scadenze", r"scad[eo]|scaden|bollett|\brat[ae]\b|\bbollo\b|assicurazion|revisione|rinnov|abbonament|\bpaga|affitto|\bmult[ae]\b|"
+                 r"\bf24\b|\btass[ae]\b|\bisee\b|consegnare|entro (il|la|fine|domani|luned|marted|mercoled|gioved|venerd|sabato|domenica)"),
     ("messaggio", r"messaggio|scrivi a|scrivigli|scrivile|manda|invia|discord|whatsapp|telegram|\bd[iì] a\b|"
                   r"rispondi a|digli|dille"),
     ("guarda_schermo", r"schermo|cosa vedi|guarda|cosa c [eè]|livello|gioco|finestra|questa pagina|"
@@ -849,7 +920,7 @@ INDIZI = [
                   r"quando)|avvertimi|controlla (ogni|se|quando)|se (scende|sale|supera|piove|nevica)|scende sotto|"
                   r"sale sopra|ogni (mattina|giorno|sera)|riassunto (della|di) (giornata|oggi)|appena (esce|escono|"
                   r"arriva|apre)|cosa (stai tenendo|tieni) d ?occhio"),
-    ("avvisi_telefono promemoria", r"chiamami|squill|telefon|cellulare|notifich|avvisi sul|svegliami"),
+    ("avvisi_telefono promemoria", r"chiamami|chiamarmi|mi (chiami|telefoni)|telefonami|squill|telefon|cellulare|notifich|avvisi sul|svegliami"),
     ("schermo guarda_schermo", r"screen|schermat|schermo|monitor|installazion|scaricament|download|aggiornament|"
                                r"avvisami quando (finisce|ha finito|[eè] finit|termina)|quando finisce"),
     ("usa_pc comando", r"usa il (pc|computer)|fai(lo)? (tu|da sola)|al posto mio|clicca|impostazion|installa|"
@@ -978,7 +1049,7 @@ FASI = {
     "meteo": "🌦️ Guardo il meteo", "notizie": "📰 Leggo le notizie", "mappa": "🗺️ Preparo la mappa",
     "percorso": "🧭 Calcolo il percorso", "cerca_web": "🔎 Cerco sul web", "approfondisci": "📚 Approfondisco",
     "crea_immagine": "🎨 Disegno l'immagine", "crea_video": "🎬 Preparo il video", "crea_modello_3d": "🧊 Modello in 3D",
-    "memoria": "🧠 Guardo nella memoria", "salute": "💜 Controllo la salute", "promemoria": "⏰ Sistemo i promemoria",
+    "memoria": "🧠 Guardo nella memoria", "salute": "💜 Controllo la salute", "promemoria": "⏰ Sistemo i promemoria", "scadenze": "⏳ Guardo le scadenze",
     "sistema": "🖥️ Controllo il PC", "posta": "📧 Guardo la posta", "computer": "🪄 Uso il PC",
     "messaggio": "💬 Preparo il messaggio", "telefono": "📲 Uso il telefono", "visore": "🪟 Preparo il visore",
     "partita": "🎮 Guardo la partita", "guarda_schermo": "👁️ Guardo lo schermo", "file": "📁 Cerco tra i file",
@@ -994,6 +1065,7 @@ FASI = {
     "documenti": "📄 Cerco nei tuoi documenti", "la_mia_voce": "🎙️ Sistemo la mia voce",
     "aggiornamenti": "🔄 Guardo gli aggiornamenti",
     "aether": "✦ Sistemo Aether", "officina": "🔧 Lavoro sulle tue app",
+    "migliorie": "🧩 Sistemo la mia finestra", "capacita": "🧬 Uso quello che ho imparato",
     "progetta_edificio": "🏠 Progetto l'edificio", "casa": "💡 Comando la casa", "scena": "🎬 Preparo la scena", "novita": "📰 Guardo le tue novità", "cellulare": "📱 Uso il tuo telefono","arrivi":"📨 Guardo cosa ti è arrivato",
 }
 _fasi_in_volo: set = set()
@@ -1021,6 +1093,8 @@ SUGGERIMENTI = {
     "casa": ["Quali luci sono accese?", "Spegni tutte le luci", "Chiudi le tapparelle"],
     "novita": ["Quali argomenti segui?", "Seguimi anche un altro argomento"],
     "arrivi": ["Leggimi l'ultimo", "Riassumi le email di oggi"],
+    "posta": ["Solo quelle di lavoro", "A chi devo rispondere?", "Chi mi riempie la posta?"],
+    "scadenze": ["Cosa scade questo mese?", "Segna la prima come fatta"],
 }
 
 
@@ -1050,6 +1124,9 @@ def _annuncia_fase(nome: str, a: dict, ctx) -> None:
         testo = f"🪄 Apro {str(a['valore'])[:30]}"
     elif nome == "cerca_web" and a.get("domanda"):
         testo = f"🔎 Cerco «{str(a['domanda'])[:40]}»"
+    elif nome == "capacita":
+        testo = {"usa": f"🧬 {str(a.get('nome') or 'Uso quello che ho imparato')[:36]}", "idee": "🧬 Penso a cosa potrei imparare"}.get(
+            a.get("azione"), "🧬 Guardo le mie capacità")
     try:
         from . import avvisi
 
@@ -1320,7 +1397,9 @@ async def _crea_modello_3d(a, ctx):
             immagine = riferimento
         try:
             fatto = await creativita.modello_3d_ia(a.get("descrizione") or nome, ctx.richiesta,
-                                                   float(a.get("altezza_mm") or 100), immagine, base=bool(a.get("base")))
+                                                   float(a.get("altezza_mm") or 100), immagine, base=bool(a.get("base")),
+                                                   # una foto sua (non un'immagine disegnata): si raddrizza e si ritaglia
+                                                   foto_vera=modo == "foto" and config.CARICATI in Path(immagine).parents)
         except Exception as e:
             return f"Errore durante il modello 3D: {e}"
         if modo != "foto":  # l'immagine di partenza si vede anche lei
@@ -1331,6 +1410,9 @@ async def _crea_modello_3d(a, ctx):
         ctx.allegati.append({"tipo": "documento", "percorso": str(fatto["stl"])})
         memoria.imposta("ultimo_modello3d", str(fatto["stl"]))
         l, p, h = fatto["misure_mm"]
+        foto = fatto.get("foto") or {}
+        tagliata = (" Nella foto era tagliato dal bordo: quella parte è inventata, con una foto intera viene meglio."
+                    if foto.get("esce") and not foto.get("busto") else "")
         da_dove = (" Fatto da un'immagine vera trovata online (non inventata), mostrata accanto." if riferimento else
                    " (Non ho trovato immagini vere adatte: l'ho fatto da un disegno della descrizione.)"
                    if (a.get("nome_inglese") or "").strip() and modo != "foto" else "")
@@ -1338,7 +1420,7 @@ async def _crea_modello_3d(a, ctx):
                   else ", rifinito con Blender" if fatto["blender"] else "")
         return (f"Modello 3D pronto e mostrato in anteprima: {fatto['stl'].name}, {l:.0f} x {p:.0f} x {h:.0f} mm"
                 f"{stampa}{', con il piedistallo' if fatto.get('base') else ''}, pronto per lo slicer (cartella dati/generati). "
-                f"Si può aprire in Blender con il pulsante dell'anteprima.{da_dove}"
+                f"Si può aprire in Blender con il pulsante dell'anteprima.{da_dove}{tagliata}"
                 f"{creativita.stima_a_parole(fatto['stl']) if fatto.get('stagno') else ''}")
     if modo in ("rilievo", "da_immagine"):
         immagine = memoria.leggi("ultima_immagine")
@@ -1383,15 +1465,38 @@ async def _arrivi(a, ctx):
         # il registro vede solo le notifiche arrivate a Morgana accesa: non vuol dire che la posta sia vuota
         return ("Nel registro degli avvisi non c'è niente (vede solo le notifiche arrivate da quando Morgana è accesa, e "
                 "le email solo se le notifiche di Gmail sono attive). NON dire che non ci sono email o messaggi: per le "
-                "email usa SUBITO lo strumento posta (azione leggi) per guardare nella casella; per WhatsApp proponi di "
+                "email usa SUBITO lo strumento posta (azione controlla) per guardare nella casella; per WhatsApp proponi di "
                 "aprirlo e guardare lo schermo.")
-    righe = []
+    from . import posta
+
+    righe, email = [], False
     for x in elenco:
         ora = datetime.fromtimestamp(x["ts"]).strftime("%H:%M")
-        icona = "💬 WhatsApp" if x["tipo"] == "whatsapp" else "📧 Email"
+        if x["tipo"] == "email":
+            email = True
+            x = posta.giudica_arrivo(x)
+            if x.get("riservata"):  # chi la manda e di cosa parla non si dicono
+                righe.append(f"{ora} 📧 Email riservata [non importante]")
+                continue
+            if x.get("sospetta"):
+                righe.append(f"{ora} ⚠️ Email SOSPETTA da {x['mittente']}: {x['sospetta']} (digli di non cliccare e non pagare)")
+                continue
+            conta = (f"importante: {posta.GRUPPI[x['gruppo']][0]}" if x["livello"] == "importante" else
+                     f"{x['livello'].replace('_', ' ')}: {x['genere']}")
+            righe.append(f"{ora} 📧 Email da {x['mittente']} [{conta}]"
+                         + (f": {x['testo']}" if azione != "elenca" and x["livello"] != "non_importante" else ""))
+            continue
+        icona = "💬 WhatsApp" if x["tipo"] == "whatsapp" else APP_ICONE.get(x["tipo"], "💬 Messaggio")
         righe.append(f"{ora} {icona} da {x['mittente']}" + (f": {x['testo']}" if azione != "elenca" else ""))
     titolo = {"elenca": "Arrivati di recente", "leggi": "Gli ultimi arrivati", "riassumi": "Arrivati oggi (riassumili)"}
+    if email:
+        righe.append("(Email: prima le importanti; delle non importanti dì solo quante sono e di che tipo; delle "
+                     "riservate mai chi le manda. Per sapere quelle ancora da leggere nella casella: posta, azione leggi.)")
     return f"{titolo[azione]}:\n" + "\n".join(righe)  # (esegui li incornicia come contenuto esterno: vedi ESTERNI)
+
+
+APP_ICONE = {"telegram": "✈️ Telegram", "sms": "✉️ SMS", "instagram": "📷 Instagram", "messenger": "💬 Messenger",
+             "discord": "🎮 Discord", "chiamata": "📞 Chiamata persa"}
 
 
 async def _cellulare(a, ctx):
@@ -1555,6 +1660,20 @@ async def _aether(a, ctx):
     return esito
 
 
+async def _migliorie(a, ctx):
+    """I pezzi nuovi della sua finestra (vedi migliorie.py)."""
+    from . import migliorie
+
+    return await migliorie.esegui(a, ctx)
+
+
+async def _capacita(a, ctx):
+    """Le funzioni che impara da sola per l'utente (vedi capacita.py)."""
+    from . import capacita
+
+    return await capacita.esegui(a, ctx)
+
+
 async def _officina(a, ctx):
     """Migliorare Nova e Aether (vedi officina.py)."""
     from . import officina
@@ -1711,18 +1830,25 @@ async def _promemoria(a, ctx):
     """Impegni e promemoria salvati nella memoria: li annuncia main.ciclo_promemoria, anche dopo un riavvio."""
     from datetime import datetime
 
+    from . import insistenza, scadenze
+
     azione, testo = a.get("azione") or "imposta", (a.get("testo") or "").strip()
     if azione == "elenca":
         adesso = time.time()
-        prossimi = memoria.impegni_tra(adesso, adesso + 14 * 86400)
+        prossimi = [i for i in memoria.impegni_tra(adesso, adesso + 14 * 86400) if not memoria.e_scadenza(i["testo"])]
+        vicine = f" Scadenze: {scadenze.a_voce(14)}" if scadenze.aperte(14) else ""
         if not prossimi:
-            return "Nessun impegno in programma nei prossimi 14 giorni."
+            return "Nessun impegno in programma nei prossimi 14 giorni." + vicine
         return "Impegni in arrivo: " + "; ".join(
             f"{quando_a_parole(i['quando'])}: {memoria.impegno_con_chiamata(i['testo'])[0]}"
             + (f" ({memoria.RIPETIZIONI[i['ripeti']]})" if i.get("ripeti") in memoria.RIPETIZIONI else "")
-            for i in prossimi[:12])
+            for i in prossimi[:12]) + "." + vicine
     if azione == "cancella":
         n = memoria.cancella_impegni(testo) if len(testo) >= 3 else 0
+        if n:
+            insistenza.dimentica(testo)
+        elif len(testo) >= 3 and len(scadenze.trova(testo)) == 1:  # «cancella il promemoria della bolletta»: è una scadenza
+            return scadenze.togli(testo)
         return f"Cancellati {n} impegni." if n else "Non ho trovato impegni con quel nome."
     # campi mancanti: istruzioni per il cervello, che così si corregge da solo (se l'utente li ha già detti) invece di
     # rispondere «fatto» a vuoto o chiederli di nuovo
@@ -1746,6 +1872,8 @@ async def _promemoria(a, ctx):
         return "Quel momento è già passato: controlla il giorno e l'ora."
     from . import telefono_push
 
+    testo, detto = insistenza.senza_insisti(testo)
+    insisti = detto or a.get("insisti") in (True, "true")
     chiamata = bool(a.get("chiamata"))
     ripeti = a.get("ripeti") if a.get("ripeti") in memoria.RIPETIZIONI else ""
     volte = f", e poi {memoria.RIPETIZIONI[ripeti]}" if ripeti else ""
@@ -1754,6 +1882,7 @@ async def _promemoria(a, ctx):
         return (f"Compito programmato: {quando_a_parole(quando)}{volte} farò «{testo}» e ti porto il risultato (a voce "
                 "qui, o sul telefono se non sei al PC).")
     memoria.aggiungi_impegno(memoria.SEGNO_CHIAMATA + testo if chiamata else testo, quando, ripeti)
+    insistenza.segna(testo, insisti)
     memoria.annota_morgane("pc", "impegno", f"{testo}: {quando_a_parole(quando)}{volte}"
                            + (" (con una chiamata)" if chiamata else ""))
     if chiamata and not telefono_push.attivo():
@@ -1763,7 +1892,38 @@ async def _promemoria(a, ctx):
                 "lo dico a voce qui sul PC.")
     dove = (" Ti farò squillare il telefono come una chiamata." if chiamata else
             " Se non sei al PC arriva anche sul telefono." if telefono_push.attivo() else " Lo dirò io a voce al momento giusto.")
+    if insisti:
+        dove += " E te lo ripeto finché non mi dici «fatto»."
     return f"Salvato: {testo}, {quando_a_parole(quando)}{volte}.{dove}"
+
+
+async def _scadenze(a, ctx):
+    """Bollette, rate, documenti: scadenze.py."""
+    from . import scadenze
+
+    azione = a.get("azione") or "elenca"
+    cosa, quale = str(a.get("cosa") or "").strip(), str(a.get("quale") or a.get("cosa") or "").strip()
+    if azione == "elenca":
+        if ctx.canale == "pc":
+            ctx.ui.append({"tipo": "agenda"})
+        return scadenze.a_parole(int(a["giorni"]) if a.get("giorni") else None)
+    if azione in ("fatta", "togli"):
+        return (scadenze.fatta if azione == "fatta" else scadenze.togli)(quale)
+    if not cosa or not a.get("giorno"):
+        return "NON FATTO: servono cosa scade e il giorno (AAAA-MM-GG, calcolato da oggi). Se li ha già detti richiama lo strumento, se no chiediglieli."
+    importo = a.get("importo")
+    try:
+        importo = float(str(importo).replace("€", "").replace(",", ".").strip()) if importo not in (None, "") else None
+    except ValueError:
+        importo = None
+    try:
+        s, nuova = scadenze.aggiungi(cosa, str(a["giorno"]), importo, a.get("ripeti") or "")
+    except ValueError as e:
+        return f"NON FATTO: {e if 'passato' in str(e) or 'manca' in str(e) else 'il giorno va scritto AAAA-MM-GG'}. Correggi o chiedigli il giorno giusto."
+    memoria.annota_morgane("pc", "impegno", scadenze.frase(s))
+    volte = f" ({scadenze.RIPETI[s['ripeti']]})" if s.get("ripeti") else ""
+    return (f"{'Segnata' if nuova else 'Aggiornata'}: {scadenze.frase(s)}{volte}. {scadenze.quando_avviso(s)} "
+            "Quando è fatta basta che me lo dica.")
 
 
 async def _sorveglia(a, ctx):
@@ -1800,6 +1960,16 @@ async def _avvisi_telefono(a, ctx):
     from . import telefono_push
 
     azione = a.get("azione") or "collega"
+    if azione in ("chiama_se", "non_chiamare_per", "quando_chiamare", "regole"):  # quando chiamarlo da sola: urgenze.py
+        from . import urgenze
+
+        if azione == "chiama_se":
+            return urgenze.scegli(a.get("chi") or "", a.get("notte"))
+        if azione == "non_chiamare_per":
+            return urgenze.togli(a.get("chi") or "")
+        if azione == "quando_chiamare" and a.get("modo") in urgenze.MODI:
+            urgenze.imposta(a["modo"])
+        return urgenze.a_parole()
     if azione == "spegni":
         ctx.ui.append({"tipo": "telefono_push"})
         return "Per scollegare il telefono c'è il pulsante «Scollega» nel pannello 📲 Telefono: gliel'ho aperto."
@@ -1807,10 +1977,18 @@ async def _avvisi_telefono(a, ctx):
         ctx.ui.append({"tipo": "telefono_push"})
         return ("Il telefono non è ancora collegato: gli ho aperto il pannello 📲 Telefono. Sul telefono apre "
                 "l'indirizzo che vede lì e scrive il codice di 6 cifre: un minuto, una volta sola.")
+    if azione == "messaggio":
+        testo = (a.get("testo") or "").strip()
+        if not testo:
+            return "NON FATTO: manca il testo da scrivergli."
+        return "Fatto: te l'ho scritto sul telefono." if await telefono_push.invia(testo[:900], forza=True) else \
+            "Il telefono adesso non risponde (dorme, è spento o senza rete): se si ricollega entro 40 minuti glielo do appena torna."
     if azione in ("chiama", "prova"):
         testo = (a.get("testo") or "").strip() or ("Ciao, sono Morgana: mi hai chiesto di chiamarti."
                                                    if azione == "chiama" else "Prova: i miei avvisi arrivano.")
         ok = await (telefono_push.chiama(testo) if azione == "chiama" else telefono_push.invia(testo, forza=True))
+        if azione == "prova" and ok:
+            return "Fatto: gli ho mandato un avviso di prova sul telefono."
         return "Fatto: l'app di Morgana sul telefono sta squillando." if ok else \
             ("Il telefono non risponde: l'app di Morgana è chiusa. Ad app chiusa squilla solo con l'HTTPS di "
              "Tailscale (si attiva dal pannello 📲 Telefono).")
@@ -2440,6 +2618,57 @@ def _caselle_utente() -> dict[str, str]:
 async def _posta(a, ctx):
     import webbrowser
 
+    from . import posta_gmail
+
+    azione = a.get("azione") or "apri"
+    if azione in ("regola", "togli_regola", "regole"):  # quali email sono importanti per lui (posta.py)
+        from . import posta
+
+        if azione == "regole":
+            return posta.elenco_regole()
+        chi = str(a.get("chi") or a.get("numero") or a.get("cerca") or "")
+        if azione == "togli_regola":
+            return posta.togli_regola(chi)
+        if a.get("gruppo") and a.get("importante") is None:
+            return posta.imposta_gruppo(chi, posta.gruppo_chiesto(str(a["gruppo"])))
+        return posta.imposta_regola(chi, a.get("importante") not in (False, "false", "no", 0))
+    gmail = posta_gmail.collegata()
+    # con Gmail collegata si legge la casella vera, senza aprire niente (anche dal telefono, dove una pagina aperta
+    # sul PC non la vedrebbe nessuno); senza, sul PC si guarda la casella sullo schermo come prima
+    if azione == "disiscrivi":
+        from . import posta
+
+        nome, pagina = posta.pagina_disiscrizione(str(a.get("chi") or a.get("cerca") or ""))
+        if not pagina:
+            return ("NON FATTO: per lui non ho la pagina per disiscriversi (la danno quasi tutte le newsletter, non tutte). Prima serve "
+                    "'pulizia'; se non c'è, si apre l'email e si tocca «Annulla iscrizione» in fondo.")
+        if not (apri_nel_visore and await apri_nel_visore(pagina)):
+            await asyncio.to_thread(webbrowser.open, pagina)
+            _app_aperta("Ho aperto")
+        return f"Ho aperto sul PC la pagina per non ricevere più le email di {nome}: la conferma la dà lui, io non premo niente."
+    if azione in ("controlla", "testo", "pulizia") or (gmail and (azione == "leggi" or (azione == "cerca" and ctx.canale != "pc"))):
+        if gmail:
+            if azione == "testo":
+                return await posta_gmail.testo(a.get("numero"), a.get("cerca") or "")
+            from . import posta
+
+            if azione == "pulizia":
+                return await posta_gmail.elenco(30, 50, "", False, "pulizia")
+            gruppo = posta.gruppo_chiesto(str(a.get("gruppo") or "")) or (posta.gruppo_detto(ctx.richiesta) if not a.get("cerca") else "")
+            # chi aspetta una risposta e le poche di un tipo: si guarda più indietro
+            esito = await posta_gmail.elenco(a.get("giorni") or (7 if gruppo else 2), 50 if gruppo else 30, a.get("cerca") or "",
+                                             bool(a.get("non_lette")), gruppo)
+            if posta.ultima_scheda and not esito.startswith("NON FATTO"):
+                ctx.ui.append(posta.ultima_scheda)
+            return esito
+        if azione in ("testo", "pulizia") or ctx.canale != "pc":
+            return ("NON FATTO: la posta di Gmail non è ancora collegata, quindi da qui non la posso leggere. Spiegagli "
+                    "che si collega una volta sola dal PC, senza password: ❓ Tutorial → 🔑 Chiavi → «Gmail» (cinque "
+                    "minuti, i passi sono lì). Dopo la leggo e la divido tra importanti e no, anche dal telefono a PC "
+                    "spento.")
+        a = {**a, "azione": "leggi"}
+    if a.get("azione") == "leggi" and (gia := await _leggi_casella_visore(False, str(a.get("gruppo") or ""))):
+        return gia  # Gmail è già aperto nel Visore: si legge la pagina, senza riaprirla
     servizio = (a.get("servizio") or "").lower().strip()
     caselle = _caselle_utente()
     url = next((u for n, u in caselle.items() if servizio and (servizio in n or n in servizio)), None)
@@ -2485,12 +2714,36 @@ async def _posta(a, ctx):
                 "sicuro di cosa parte).")
     if azione != "leggi":
         return f"Ho aperto la posta {dove} ({url}). Le password non le vedo né le chiedo: l'accesso lo fa la pagina."
+    if dove.startswith("nel Visore") and (letta := await _leggi_casella_visore(True, str(a.get("gruppo") or ""))):
+        return letta  # l'elenco letto dalla pagina: più preciso della foto dello schermo
     await asyncio.sleep(7)  # lasciamo caricare la pagina
     immagine = await asyncio.to_thread(computer.screenshot_base64)
     return await guarda_immagine(immagine, (
         "Sullo schermo c'è una casella di posta aperta nel browser. Elenca le email visibili più recenti: per "
-        "ciascuna mittente, oggetto e ora, segnalando quelle non lette (in grassetto). Se la pagina chiede di "
-        "accedere o non è ancora caricata, dillo."))
+        "ciascuna mittente, oggetto e ora, segnalando quelle non lette (in grassetto), divise tra IMPORTANTI "
+        "(scritte da persone, scadenze, pagamenti, lavoro, scuola, codici e avvisi di sicurezza) e ALTRE "
+        "(pubblicità, social, newsletter, notifiche automatiche). Se la pagina chiede di accedere o non è ancora "
+        "caricata, dillo."))
+
+
+async def _leggi_casella_visore(aspetta: bool, gruppo: str = "") -> str:
+    """Gmail aperto nel Visore: le email lette dalla pagina e divise per importanza (posta.py); "" se nel Visore non
+    c'è Gmail (aspetta: dopo averlo appena aperto, fino a 12 secondi che la pagina si carichi)."""
+    from . import posta
+
+    for _ in range(12 if aspetta else 1):
+        if aspetta:
+            await asyncio.sleep(1)
+        indirizzo = posta.indirizzo_visore() if posta.indirizzo_visore else ""
+        if "accounts.google." in indirizzo:
+            return ("La casella nel Visore chiede di accedere a Google: l'accesso lo fa lui nella pagina (la password "
+                    "non la vedo né la chiedo); poi può richiedermelo.")
+        if "mail.google." not in indirizzo or not posta.casella_visore:
+            continue
+        c = await posta.casella_visore()
+        if c.get("righe"):
+            return posta.resoconto(c["righe"], c.get("scheda") or "", posta.gruppo_chiesto(gruppo))
+    return ""
 
 
 al_aprire_app = None  # la imposta main: aperta un'app o un sito, la finestra di Morgana va in sottofondo
@@ -2543,7 +2796,7 @@ async def chiedi_vista(immagine_b64: str, domanda: str) -> str:
     messaggi = [{"role": "user", "content": [
         {"type": "text", "text": domanda},
         {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{immagine_b64}"}}]}]
-    msg, _ = await llm.chat(messaggi, visione=True, max_token=300, temperatura=0)
+    msg, _ = await llm.chat(messaggi, visione=True, max_token=300, temperatura=0, solo=llm.PRECISI)
     return (msg.content or "").strip()
 
 
@@ -3229,5 +3482,5 @@ async def _tutorial(a, ctx):
             "messaggi su Discord, WhatsApp e Telegram, vedere schermo e file, "
             "programmare, conti esatti, grafici e documenti Word, PowerPoint, Excel e PDF con il laboratorio, "
             "interprete dal vivo con 9 lingue (traduce a voce nei due sensi, «fai da interprete con l'inglese»), controllo "
-            "generale di sé stessa, comandare le finestre e modellare in 3D con le mani davanti alla webcam, ricordare e imparare le abitudini, promemoria, riconoscere le voci, funzionare dal telefono con l'app (link e codice dal pulsante 📲 Telefono), cambiare aspetto e tema."
+            "generale di sé stessa, comandare le finestre e modellare in 3D con le mani davanti alla webcam, ricordare e imparare le abitudini, imparare da sola funzioni su misura adatte ai componenti e ai programmi del computer, chiedere i permessi anche sul telefono, promemoria, riconoscere le voci, funzionare dal telefono con l'app (link e codice dal pulsante 📲 Telefono), cambiare aspetto e tema."
             "Invita a toccare gli esempi nella guida.")

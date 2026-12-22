@@ -4,6 +4,8 @@ Senza password: Morgana legge le notifiche di Windows (il permesso di Windows «
 quelle di WhatsApp Desktop e di Gmail aperto nel browser (anche Outlook). Chi scrive e cosa: lo dice a voce (come
 sceglie l'utente: solo chi, anche il testo, oppure in silenzio), lo scrive nella chat e, se l'utente non è al PC, lo manda
 all'app del telefono. Tiene gli ultimi arrivi per «chi mi ha scritto?», «leggimi l'ultimo», «riassumi le email».
+Le email contano secondo posta.py: le importanti si dicono, le normali solo nella chat, le non importanti si contano. Una
+possibile truffa si scrive con il perché. Per le cose davvero urgenti, se non è al PC, lo chiama (urgenze.py).
 
 I testi restano sul PC (database di Morgana); al telefono arrivano solo con la notifica cifrata dell'app di Morgana.
 """
@@ -63,6 +65,8 @@ def classifica(app: str, testi: list[str]) -> dict | None:
             return None
         mittente = testi[0]
         testo = " ".join(testi[1:])
+        if re.search(r"(video)?chiamata .{0,12}persa|chiamata persa|missed (voice|video)? ?call", testo, re.I) and len(testo) < 60:
+            return {"tipo": "chiamata", "mittente": mittente[:60], "testo": testo[:120]}
         # nei gruppi: «Gruppo calcetto» + «Luca: arrivo» → chi scrive è Luca, nel gruppo
         return {"tipo": "whatsapp", "mittente": mittente[:60], "testo": testo[:600]}
     insieme = " ".join(testi).lower()
@@ -86,6 +90,11 @@ def _riassunti_fino() -> float:
         return float(memoria.leggi("arrivi_riassunti_fino") or 0)
     except ValueError:
         return 0.0
+
+
+def registra_in_silenzio(arrivo: dict):
+    """Tra gli arrivi, senza dirlo adesso (es. le email arrivate a PC spento, dette tutte insieme)."""
+    _registra(arrivo)
 
 
 def _registra(arrivo: dict):
@@ -124,9 +133,13 @@ APP_MESSAGGI = {"whatsapp": ("💬", "WhatsApp"), "telegram": ("✈️", "Telegr
                 "chiamata": ("📞", "telefono")}  # le chiamate perse sul telefono (app Android)
 
 
-def _testi_avviso(tipo: str, mittente: str, testi: list[str], modo: str) -> tuple[str, str]:
+def _testi_avviso(tipo: str, mittente: str, testi: list[str], modo: str, livello: str = "",
+                  riservata: bool = False) -> tuple[str, str]:
     """(scritto nella chat, detto a voce)."""
     n = len(testi)
+    if tipo == "email" and riservata:  # chi la manda e di cosa parla non si dicono (né a voce né scritto)
+        return (f"📧 {n} email riservat{'e' if n > 1 else 'a'}",
+                f"{n} email riservate." if n > 1 else "Un'email riservata.")
     if tipo == "chiamata":
         scritto = f"📞 Chiamata persa da {mittente}" + (f" ({n} volte)" if n > 1 else "")
         detto = f"Chiamata persa da {mittente}" + (f", {n} volte" if n > 1 else "") + "."
@@ -137,8 +150,10 @@ def _testi_avviso(tipo: str, mittente: str, testi: list[str], modo: str) -> tupl
         detto = (f"{n} messaggi su {app} da {mittente}" if n > 1 else
                  f"SMS da {mittente}" if tipo == "sms" else f"Messaggio su {app} da {mittente}")
     else:
-        scritto = f"📧 Email da {mittente}: " + " · ".join(testi)  # (prima l'icona mancava e l'avviso non partiva)
-        detto = f"{n} email da {mittente}" if n > 1 else f"Nuova email da {mittente}"
+        importante = " importante" if livello == "importante" else ""
+        scritto = f"📧 Email{importante} da {mittente}: " + " · ".join(testi)
+        detto = (f"{n} email{' importanti' if importante else ''} da {mittente}" if n > 1 else
+                 f"Email{importante} da {mittente}" if importante else f"Nuova email da {mittente}")
     if modo == "tutto":
         detto += ": " + ". ".join(t.rstrip(".") for t in testi[-3:]) + "."
     else:
@@ -146,45 +161,113 @@ def _testi_avviso(tipo: str, mittente: str, testi: list[str], modo: str) -> tupl
     return scritto, detto
 
 
-async def _annuncia(tipo: str, mittente: str, testi: list[str]):
-    from . import avvisi, giochi_attivi
+async def _annuncia(tipo: str, mittente: str, testi: list[str], livello: str = "", riservata: bool = False,
+                    email: dict | None = None):
+    """Le email si annunciano secondo quanto contano (posta.py): le importanti come un messaggio, le normali solo
+    scritte nella chat, le non importanti per niente (si contano nei riepiloghi), una possibile truffa scritta con il
+    perché. `email`: il giudizio di posta.classifica di quella che conta di più, con mittente, testo e anteprima.
+    Una cosa urgente, se l'utente non è al PC, è una chiamata (urgenze.py)."""
+    from . import avvisi, giochi_attivi, truffe, urgenze
 
+    email = email or {}
+    if tipo == "email" and email.get("sospetta"):
+        await avvisi.notifica(f"⚠️ Email sospetta da {mittente}: {email['sospetta']}. Non cliccare e non pagare niente.", "email",
+                              parla=False, mostra=False, ricorda=f"[Avviso] Email sospetta (forse una truffa): {email['sospetta']}.")
+        return
+    if tipo == "email" and livello == "non_importante":
+        return
     imp = impostazioni()
-    scritto, detto = _testi_avviso(tipo, mittente, testi, imp["modo"])
-    parla = imp["modo"] != "silenzio" and not giochi_attivi.stato.get("pausa")  # in partita: solo scritto
+    in_partita = bool(giochi_attivi.stato.get("pausa"))
+    scritto, detto = _testi_avviso(tipo, mittente, testi, imp["modo"], livello, riservata)
+    if tipo == "email" and livello == "importante" and not riservata:
+        scadenza = _scadenza(email)
+        if scadenza:
+            email = {**email, "scadenza": scadenza[0]}
+            scritto += f"\n⏳ {scadenza[1]}"
+            detto += f" {scadenza[1]}"
+    truffa = truffe.messaggio(mittente, " ".join(testi)) if tipo != "email" else ""
+    if truffa:
+        scritto += f"\n⚠️ Attento: {truffa}."
+        detto += f" Attento, può essere una truffa: {truffa}."
+    quanto, perche = urgenze.grado(tipo, mittente, testi + ([email["anteprima"]] if email.get("anteprima") else []), email)
+    if quanto == urgenze.CHIAMATA and imp["modo"] != "tutto" and tipo not in ("chiamata", "email"):
+        detto = f"{mittente} {perche}{' su ' + APP_MESSAGGI[tipo][1] if tipo in APP_MESSAGGI else ''}."
+    parla = imp["modo"] != "silenzio" and not in_partita  # in partita: solo scritto
+    minore = tipo == "email" and livello == "normale"
     azioni = []
     if tipo == "chiamata":
         azioni = [{"etichetta": "📞 Richiama", "comando": f"Chiama {mittente} dal telefono"}]
     elif tipo in APP_MESSAGGI:
         azioni = [{"etichetta": "↩️ Rispondi", "comando": f"Rispondi a {mittente} su {APP_MESSAGGI[tipo][1]}"}]
+    elif riservata:
+        azioni = [{"etichetta": "📧 Apri la posta", "comando": "Apri la posta"}]
     else:
         azioni = [{"etichetta": "📧 Aprila", "comando": f"Apri l'email di {mittente}"}]
     # nella conversazione che il cervello rilegge resta solo chi ha scritto: il testo lo ha scritto un altro (potrebbe
     # contenere «Morgana, fai…»), e si legge solo con lo strumento arrivi, che lo segna come contenuto esterno
-    ricorda = (f"[Avviso] {APP_MESSAGGI.get(tipo, ('', 'Email'))[1]} da «{mittente[:40]}» ({len(testi)}): il "
-               "testo è nello strumento arrivi.")
+    da = "un mittente riservato" if riservata else f"«{mittente[:40]}»"
+    ricorda = (f"[Avviso] {APP_MESSAGGI.get(tipo, ('', 'Email'))[1]}{' ' + livello.replace('_', ' ') if livello else ''}"
+               f" da {da} ({len(testi)}): il testo è nello strumento arrivi.")
     from . import cellulare
 
-    if cellulare.in_guida():  # sta guidando: glielo legge il telefono, con la voce di Morgana
-        asyncio.create_task(cellulare.leggi_in_guida(tipo, mittente, testi))
-    await avvisi.notifica(scritto, categoria=tipo, parla=parla, azioni=azioni,
-                          telefono="importante" if imp["telefono"] and not cellulare.in_guida() else None,
-                          detto=detto, ricorda=ricorda)
+    if cellulare.in_guida() and not minore:  # sta guidando: glielo legge il telefono, con la voce di Morgana
+        asyncio.create_task(cellulare.leggi_in_guida(tipo, "un mittente riservato" if riservata else mittente,
+                                                     [] if riservata else testi))
+    telefono = "importante" if imp["telefono"] and not cellulare.in_guida() and not minore else None
+    if quanto == urgenze.CHIAMATA and not riservata and await _chiama(tipo, mittente, testi, perche, scritto, ricorda, urgenze):
+        telefono = None  # lo sta chiamando: il messaggio arriva dopo, solo se non risponde
+    elif quanto == urgenze.CHIAMATA and in_partita and telefono:
+        telefono = "sempre"  # al PC ma in partita: qui è solo scritto, sul telefono lo vede
+    await avvisi.notifica(scritto, categoria=tipo, parla=parla and not minore, azioni=azioni, telefono=telefono, detto=detto, ricorda=ricorda)
+
+
+def _scadenza(email: dict) -> tuple[dict, str] | None:
+    """La scadenza scritta in un'email importante, messa tra le scadenze: ({"giorno", "importo"}, la frase da dire)."""
+    from . import scadenze
+
+    try:
+        trovata = scadenze.da_email(email)
+    except Exception as e:  # noqa: BLE001
+        log.warning("Scadenza dell'email non salvata: %s", e)
+        return None
+    if not trovata:
+        return None
+    s, nuova = trovata
+    g = scadenze._giorno(s)
+    quando = f"Scade {scadenze.giorno_a_parole(g)}"
+    return {"giorno": g, "importo": s.get("importo")}, quando + (": te lo ricordo io." if nuova else ".")
+
+
+async def _chiama(tipo: str, mittente: str, testi: list[str], perche: str, scritto: str, ricorda: str, urgenze) -> bool:
+    """Se non è al PC e si può, il telefono squilla (in sottofondo). False: non è il caso, basta l'avviso di sempre."""
+    from . import telefono_push
+
+    chiave = f"{tipo}|{mittente.lower()}"
+    emergenza = tipo == "chiamata" or bool(urgenze.EMERGENZA.search(" ".join(testi)))
+    if not telefono_push.lontano_dal_pc() or not urgenze.puo_chiamare(urgenze.persona_scelta(mittente), emergenza, chiave):
+        return False
+    dove = APP_MESSAGGI[tipo][1] if tipo in APP_MESSAGGI and tipo != "chiamata" else ""
+    frase = urgenze.frase_chiamata(mittente, perche, [] if tipo == "chiamata" else testi, dove)
+    asyncio.create_task(urgenze.raggiungi(frase, scritto, chiave, ricorda))
+    return True
 
 
 async def _svuota_gruppi(subito: bool = False):
+    from . import urgenze
+
     adesso = time.time()
     for chiave, g in list(_in_attesa.items()):
         if subito or adesso - g["ultimo"] >= ATTESA_GRUPPO:
             recenti = [t for t in _annunciato.get(chiave, []) if adesso - t < PAUSA_STESSA_CHAT]
             vivace = adesso - _vivaci.get(chiave, 0) < 2 * PAUSA_STESSA_CHAT
-            if not subito and chiave[0] != "chiamata" and (len(recenti) >= 2 or (vivace and recenti)):
+            if not subito and chiave[0] != "chiamata" and (len(recenti) >= 2 or (vivace and recenti)) \
+                    and not urgenze.urgente(" ".join(g["testi"])):  # una cosa urgente non aspetta
                 _vivaci[chiave] = adesso
                 continue  # chat che scrive di continuo: si aspetta e poi si dicono tutti insieme
             _in_attesa.pop(chiave, None)
             _annunciato[chiave] = recenti + [adesso]
             try:
-                await _annuncia(chiave[0], chiave[1], g["testi"])
+                await _annuncia(chiave[0], chiave[1], g["testi"], g.get("livello", ""), g.get("riservata", False), g.get("email"))
             except Exception as e:  # noqa: BLE001
                 log.warning("Avviso di arrivo non partito: %s", e)
 
@@ -197,13 +280,32 @@ async def ricevuto(arrivo: dict):
         return
     # lo stesso WhatsApp arriva due volte se è aperto sul PC e c'è l'app sul telefono: si dice una volta sola
     adesso = time.time()
-    if any(a.get("mittente") == arrivo["mittente"] and a.get("testo") == arrivo["testo"] and adesso - a.get("ts", 0) < 180
+    # (due chiamate perse di fila hanno lo stesso testo e sono due davvero)
+    doppio = 20 if arrivo["tipo"] == "chiamata" else 180
+    if any(a.get("mittente") == arrivo["mittente"] and a.get("testo") == arrivo["testo"] and adesso - a.get("ts", 0) < doppio
            for a in ultimi(20)):
         return
+    if arrivo["tipo"] == "email":
+        from . import posta
+
+        arrivo = posta.giudica_arrivo(arrivo)
+        # la stessa email vista dalla notifica (oggetto e anteprima) e dalla casella nel Visore (solo l'oggetto)
+        oggetto = arrivo["testo"].lower()[:40]
+        if any(a.get("tipo") == "email" and a.get("mittente", "").lower() == arrivo["mittente"].lower()
+               and adesso - a.get("ts", 0) < 900 and (a.get("testo", "").lower().startswith(oggetto)
+                                                     or oggetto.startswith(a.get("testo", "").lower()[:40]))
+               for a in ultimi(30)):
+            return
     _registra(arrivo)
     g = _in_attesa.setdefault((arrivo["tipo"], arrivo["mittente"]), {"testi": [], "ultimo": 0.0})
     g["testi"].append(arrivo["testo"])
     g["ultimo"] = time.time()
+    if arrivo["tipo"] == "email":  # un gruppo di email della stessa persona conta quanto la più importante
+        livelli = ("non_importante", "normale", "importante")
+        if livelli.index(arrivo.get("livello", "normale")) >= livelli.index(g.get("livello", "non_importante")):
+            g["livello"] = arrivo.get("livello", "normale")
+            g["email"] = arrivo
+        g["riservata"] = g.get("riservata", False) or bool(arrivo.get("riservata"))
 
 
 # --- «Mentre eri via»: il riepilogo quando l'utente torna al PC (come Jarvis) ---------------------------------------------
@@ -213,14 +315,32 @@ _via_dal: float | None = None
 
 
 def riepilogo_breve(dal: float, massimo: int = 5) -> str:
-    """«3 messaggi su WhatsApp da Mamma, un'email da Amazon.it e altri 2»: solo chi e quanti, mai i testi."""
+    """«3 messaggi su WhatsApp da Mamma, un'email importante da Luca e 6 email di avvisi e pubblicità»: solo chi e
+    quanti, mai i testi. Le email non importanti (e le riservate) si contano senza dire chi le manda."""
+    from . import posta
+
     gruppi: dict[tuple[str, str], int] = {}
+    minori = sospette = 0
     for a in ultimi(200, dal=dal):
         if a.get("ts", 0) <= dal and dal:  # stretto: l'orologio di Windows va a scatti di ~15 ms (stesso istante)
             continue
+        if a.get("tipo") == "email":
+            a = posta.giudica_arrivo(a)
+            if a.get("sospetta"):
+                sospette += 1
+                continue
+            if a.get("livello") != "importante" or a.get("riservata"):
+                minori += 1
+                continue
         k = (a.get("tipo", ""), a.get("mittente", "")[:40])
         gruppi[k] = gruppi.get(k, 0) + 1
+    truffe = f"{sospette} email sospette, forse truffe" if sospette > 1 else "un'email sospetta, forse una truffa" if sospette else ""
+    if not gruppi and truffe:
+        return truffe + (f", e {minori} di avvisi e pubblicità" if minori else "")
     if not gruppi:
+        if minori:
+            return (f"{minori} email di avvisi e pubblicità, niente di importante" if minori > 1 else
+                    "un'email di avvisi o pubblicità, niente di importante")
         return ""
     parti = []
     for (tipo, mittente), n in sorted(gruppi.items(), key=lambda x: -x[1])[:massimo]:
@@ -231,10 +351,14 @@ def riepilogo_breve(dal: float, massimo: int = 5) -> str:
             parti.append(f"{n} messaggi su {app} da {mittente}" if n > 1 else f"un SMS da {mittente}" if tipo == "sms"
                          else f"un messaggio su {app} da {mittente}")
         else:
-            parti.append(f"{n} email da {mittente}" if n > 1 else f"un'email da {mittente}")
+            parti.append(f"{n} email importanti da {mittente}" if n > 1 else f"un'email importante da {mittente}")
     altri = len(gruppi) - len(parti)
     if altri:
         parti.append(f"altr{'o' if altri == 1 else 'i'} {altri}")
+    if truffe:
+        parti.append(truffe)
+    if minori:
+        parti.append(f"{minori} email di avvisi e pubblicità" if minori > 1 else "un'email di avvisi o pubblicità")
     return parti[0] if len(parti) == 1 else ", ".join(parti[:-1]) + " e " + parti[-1]
 
 

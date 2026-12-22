@@ -23,6 +23,7 @@
     #sfondo { position: fixed; inset: 0; background: radial-gradient(ellipse at 50% 70%, #2e0a57 0%, #0b0216 60%, #020006 100%); }
     #video { position: fixed; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: .92; }
     #video.specchio { transform: scaleX(-1); }
+    #video.intero { object-fit: contain; }  /* un video in piedi su uno schermo largo: si vede tutto, non una striscia */
     #video[hidden] { display: none; }
     #scena, #mani { position: fixed; inset: 0; width: 100%; height: 100%; }
     #mani { pointer-events: none; }
@@ -255,8 +256,8 @@
       <div class="griglia">
         <button class="tessera" id="b-camera" title="Fotocamera di sfondo">📷 Fotocamera</button>
         <button class="tessera" id="b-cambia" title="Cambia fotocamera" hidden>🔄 Cambia</button>
-        <button class="tessera" id="b-telefono" title="Usa la fotocamera del telefono, come una webcam: al telefono arriva l'avviso" hidden>📱 Fotocamera del telefono</button>
-        <button class="tessera" id="b-presta" title="Presta questa fotocamera al PC: le tue mani comandano l'ologramma sul PC" hidden>📡 Presta al PC</button>
+        <button class="tessera" id="b-telefono" title="Usa il telefono come webcam: qui si vede quello che vede lui, e le mani davanti al telefono comandano il modello" hidden>📱 Telefono come webcam</button>
+        <button class="tessera" id="b-presta" title="Questo telefono fa da webcam al PC: sul PC si vede quello che vede lui e le tue mani comandano il modello" hidden>📡 Webcam per il PC</button>
         <button class="tessera" id="b-stile" title="Scansione a righe di luce, olografico, laboratorio verde a linee, progetto azzurro">🔷 Scansione</button>
         <button class="tessera" id="b-esplodi" title="Esplodi in particelle / ricomponi">💥 Esplodi</button>
         <button class="tessera" id="b-sciame" title="Le particelle volano in uno sciame">✨ Sciame</button>

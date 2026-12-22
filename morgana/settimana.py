@@ -23,7 +23,7 @@ def _ore(minuti: float) -> str:
 
 def dati(adesso: datetime | None = None) -> dict:
     """I numeri degli ultimi 7 giorni (oggi compreso) e gli impegni dei prossimi 7."""
-    from . import cellulare, diario, spese
+    from . import cellulare, diario, scadenze, spese
 
     adesso = adesso or datetime.now()
     giorni = [(adesso - timedelta(days=i)).date() for i in range(6, -1, -1)]
@@ -47,6 +47,7 @@ def dati(adesso: datetime | None = None) -> dict:
         "pc_giorno_max": (GIORNI[piu.weekday()], pc[piu]) if piu else None,
         "concentrazione": sum(s.get("minuti", 0) for s in sessioni), "sessioni": len(sessioni),
         "spese": soldi, "diario": racconto,
+        "scadenze": [scadenze.frase(s) for s in scadenze.aperte(7)[:6]],
         "prossimi": [(datetime.fromtimestamp(i["quando"]), i["testo"]) for i in prossimi[:10]],
     }
 
@@ -64,6 +65,8 @@ def a_parole(d: dict) -> str:
             f"{GIORNI[q.weekday()]} {q:%d/%m %H:%M} {t}" for q, t in d["prossimi"]) + ".")
     else:
         righe.append("Settimana che viene: nessun impegno in agenda.")
+    if d.get("scadenze"):
+        righe.append("Scadenze: " + "; ".join(d["scadenze"]) + ".")
     return "\n".join(righe)
 
 

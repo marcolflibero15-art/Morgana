@@ -182,7 +182,9 @@ def manda_push(dati: dict) -> int:
         vapid = vapid or _vapid()
         try:
             webpush(d["push"], json.dumps(dati, ensure_ascii=False), vapid_private_key=vapid,
-                    vapid_claims={"sub": "mailto:morgana@morgana.invalid"}, ttl=120, timeout=10)
+                    vapid_claims={"sub": "mailto:morgana@morgana.invalid"}, timeout=10,
+                    # «high» sveglia il telefono che dorme; una chiamata vale due minuti, un avviso anche più tardi
+                    headers={"Urgency": "high"}, ttl=120 if dati.get("tipo") == "chiamata" else 2400)
             arrivate += 1
         except WebPushException as e:
             stato = getattr(e.response, "status_code", 0)

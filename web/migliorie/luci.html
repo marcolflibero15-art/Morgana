@@ -1,0 +1,37 @@
+<style>canvas{position:fixed;inset:0;width:100%;height:100%}</style>
+<canvas id="c"></canvas>
+<script>
+const tela=document.getElementById('c'),c=tela.getContext('2d');
+const COLORI=morgana.opzioni.colore?[morgana.opzioni.colore]:['#ff3b4e','#ffc83d','#3ddc84','#3fa9ff','#d46bff','#ff8a3d'];
+let luci=[],fili=[],W=0,H=0;
+const alone=COLORI.map((k)=>{const t=document.createElement('canvas');t.width=t.height=64;const x=t.getContext('2d');
+ const g=x.createRadialGradient(32,32,2,32,32,32);g.addColorStop(0,k);g.addColorStop(.25,k+'aa');g.addColorStop(1,k+'00');
+ x.fillStyle=g;x.fillRect(0,0,64,64);return t});
+function filo(x0,y0,x1,y1,campate,dx,dy){
+ const punti=[];
+ for(let i=0;i<campate;i++){for(let j=0;j<=16;j++){const t=(i+j/16)/campate,p=j/16,cade=4*p*(1-p);
+  punti.push([x0+(x1-x0)*t+dx*cade,y0+(y1-y0)*t+dy*cade])}}
+ fili.push(punti);
+ let da=0,resto=20;
+ for(let i=1;i<punti.length;i++){const[a,b]=punti[i-1],[d,e]=punti[i],l=Math.hypot(d-a,e-b);
+  while(resto<=l&&l>0){const t=resto/l;luci.push({x:a+(d-a)*t,y:b+(e-b)*t+5,k:luci.length%COLORI.length,f:Math.random()*6.28,v:.7+Math.random()*1.1});resto+=34}
+  resto-=l}
+}
+function prepara(){
+ const s=Math.min(devicePixelRatio||1,1.5);W=innerWidth;H=innerHeight;tela.width=W*s;tela.height=H*s;c.setTransform(s,0,0,s,0,0);
+ luci=[];fili=[];const n=Math.max(2,Math.round(W/210)),m=Math.max(2,Math.round(H/210));
+ filo(0,6,W,6,n,0,26);filo(7,8,7,H-8,m,13,0);filo(W-7,8,W-7,H-8,m,-13,0);
+}
+let ultimo=0;
+function disegna(t){
+ requestAnimationFrame(disegna);if(t-ultimo<33)return;ultimo=t;
+ c.clearRect(0,0,W,H);c.strokeStyle='rgba(60,120,80,.75)';c.lineWidth=1.6;
+ for(const p of fili){c.beginPath();p.forEach(([x,y],i)=>i?c.lineTo(x,y):c.moveTo(x,y));c.stroke()}
+ c.globalCompositeOperation='lighter';
+ for(const l of luci){const a=.42+.58*Math.pow(.5+.5*Math.sin(t/1000*l.v*2+l.f),2),r=15+7*a;c.globalAlpha=a;
+  c.drawImage(alone[l.k],l.x-r,l.y-r,r*2,r*2)}
+ c.globalAlpha=1;c.globalCompositeOperation='source-over';
+ for(const l of luci){c.fillStyle=COLORI[l.k];c.beginPath();c.ellipse(l.x,l.y,2.8,4,0,0,7);c.fill()}
+}
+addEventListener('resize',prepara);prepara();requestAnimationFrame(disegna);
+</script>

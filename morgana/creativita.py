@@ -486,6 +486,7 @@ argomenti = sys.argv[sys.argv.index("--") + 1:]
 ingresso, uscita = argomenti[:2]
 altezza = float(argomenti[2]) if len(argomenti) > 2 else 100.0
 con_base = len(argomenti) > 3 and argomenti[3] == "1"
+massimo = int(argomenti[4]) if len(argomenti) > 4 else 170000  # quante facce tenere
 bpy.ops.wm.read_factory_settings(use_empty=True)
 bpy.ops.wm.stl_import(filepath=ingresso)
 oggetto = bpy.context.selected_objects[0]
@@ -514,7 +515,7 @@ pulisci()
 if con_base:  # un piedistallo rotondo che entra un po' nei piedi: rifuso insieme diventa un pezzo solo
     lo, hi = limiti(oggetto)
     raggio = max(hi[0] - lo[0], hi[1] - lo[1]) / 2 * 0.85 + 3
-    spessore = max(3.0, altezza * 0.04)
+    spessore = max(3.0, (hi[2] - lo[2]) * 0.04)  # sull'altezza vera: quella chiesta può non stare sul piatto
     bpy.ops.mesh.primitive_cylinder_add(vertices=128, radius=raggio, depth=spessore,
                                         location=((lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2, lo[2] - spessore / 2 + 0.8))
     base = bpy.context.active_object
@@ -534,9 +535,9 @@ if con_base or not stagno(oggetto):
     rifusione.adaptivity = 0.0
     bpy.ops.object.modifier_apply(modifier=rifusione.name)
     facce = len(oggetto.data.polygons)
-    if facce > 170000:  # più leggero per lo slicer (e per separare i pezzi qui sotto), la forma resta
+    if facce > massimo:  # più leggero per lo slicer (e per separare i pezzi qui sotto), la forma resta
         alleggerisci = oggetto.modifiers.new("alleggerisci", "DECIMATE")
-        alleggerisci.ratio = 170000 / facce
+        alleggerisci.ratio = massimo / facce
         bpy.ops.object.modifier_apply(modifier=alleggerisci.name)
     # i frammenti volanti (polvere dell'IA): restano solo i pezzi grandi
     bpy.ops.object.mode_set(mode="EDIT")
@@ -579,9 +580,10 @@ def trova_blender() -> str | None:
 ultimo_stagno = None  # l'ultima rifinitura: il modello è chiuso (stampabile)? None = non si sa
 
 
-def rifinisci_con_blender(stl: Path, altezza_mm: float = 100, base: bool = False) -> bool:
+def rifinisci_con_blender(stl: Path, altezza_mm: float = 100, base: bool = False, facce: int = 170000) -> bool:
     """Blender in sottofondo (senza finestre): toglie i difetti che rovinano una stampa, lo chiude se serve e
-    (base=True) gli mette il piedistallo. False se Blender non c'è o non ce l'ha fatta."""
+    (base=True) gli mette il piedistallo. facce: quante tenerne al massimo. False se Blender non c'è o non ce l'ha
+    fatta."""
     global ultimo_stagno
     ultimo_stagno = None
     blender = trova_blender()
@@ -593,7 +595,7 @@ def rifinisci_con_blender(stl: Path, altezza_mm: float = 100, base: bool = False
     try:
         # priorità bassa: se intanto l'utente usa il PC (o gioca), Blender gli lascia il passo
         r = subprocess.run([blender, "--background", "--factory-startup", "--python", str(script), "--", str(stl),
-                            str(rifinito), f"{float(altezza_mm):.1f}", "1" if base else "0"],
+                            str(rifinito), f"{float(altezza_mm):.1f}", "1" if base else "0", str(int(facce))],
                            capture_output=True, text=True, timeout=600,
                            creationflags=SENZA_FINESTRA | subprocess.BELOW_NORMAL_PRIORITY_CLASS)
         if r.returncode == 0 and rifinito.exists() and rifinito.stat().st_size > 1000:
@@ -627,9 +629,11 @@ def apri_in_blender(percorso: str | Path) -> bool:
 
 
 async def modello_3d_ia(descrizione: str, richiesta: str = "", altezza_mm: float = 100,
-                        immagine: str | Path | None = None, base: bool = False) -> dict:
+                        immagine: str | Path | None = None, base: bool = False, foto_vera: bool = False,
+                        dritta: bool = False) -> dict:
     """{"stl", "glb", "immagine", "misure_mm", "blender", "stagno", "base"}: il modello 3D dalla descrizione (o da
-    un'immagine). base=True: con il piedistallo."""
+    un'immagine). base=True: con il piedistallo. foto_vera: è una foto dell'utente (si raddrizza e si ritaglia prima);
+    dritta: il telefono l'ha già raddrizzata."""
     if not voce.locale_installata():
         raise RuntimeError("serve il programma della scheda video di Morgana (installalo dal pannello Voci)")
     await asyncio.to_thread(voce.avvia_locale)
@@ -642,16 +646,19 @@ async def modello_3d_ia(descrizione: str, richiesta: str = "", altezza_mm: float
             f"{richiesta} (è l'immagine da cui fare un modello 3D: un solo oggetto intero su sfondo bianco)"
             if richiesta else ""), suffisso=PER_IL_3D)
     # il nome dei file (a parte da «base», che dice solo se mettere il piedistallo)
-    file_base =_nome_file(_slug(descrizione.split(",")[0]), "3d").with_suffix("")
+    file_base = _nome_file(_slug(descrizione.split(",")[0]), "3d").with_suffix("")
     # la voce resta sulla scheda video: il 3D lavora a pezzi e le sta accanto
     async with giochi_attivi.Lavoro(), httpx.AsyncClient(timeout=1800) as c:  # di solito 1-3 minuti; la prima volta carica il modello
         r = await c.post(f"http://127.0.0.1:{config.VOCE_LOCALE_PORTA}/modello3d",
-                         json={"immagine": str(immagine), "uscita": str(file_base), "altezza_mm": altezza_mm})
+                         json={"immagine": str(immagine), "uscita": str(file_base), "altezza_mm": altezza_mm,
+                               "foto_vera": foto_vera, "dritta": dritta})
     if r.status_code != 200:
         raise RuntimeError(f"il modello 3D non è riuscito: {r.text[:300]}")
     esito = r.json()
-    stl = Path(esito["stl"])
-    blender = await asyncio.to_thread(rifinisci_con_blender, stl, altezza_mm, base)
+    stl, foto = Path(esito["stl"]), esito.get("foto") or {}
+    base = base and not foto.get("busto")  # un busto ha già il suo piedistallo
+    blender = await asyncio.to_thread(rifinisci_con_blender, stl, altezza_mm, base,
+                                      220000 if foto.get("persona") else 170000)  # un viso merita più dettaglio
     stagno = ultimo_stagno if blender else esito.get("stagno")
     misure = esito["misure_mm"]
     if blender:
@@ -660,13 +667,31 @@ async def modello_3d_ia(descrizione: str, richiesta: str = "", altezza_mm: float
     try:  # i colori veri, ripresi dall'immagine da cui è nato (vedi colori_3d): li mostra il visore 3D
         from . import colori_3d
 
-        colori = await asyncio.to_thread(colori_3d.colora, stl, Path(immagine), bool(base and blender))
+        colori = await asyncio.to_thread(colori_3d.colora, stl, Path(foto.get("file") or immagine),
+                                         foto.get("piedistallo") or bool(base and blender), foto.get("vista"))
     except Exception as e:  # noqa: BLE001
         log.info("Colori del modello 3D non riusciti: %s", e)
+    if foto.get("file"):  # il ritaglio serviva solo a questo
+        Path(foto["file"]).unlink(missing_ok=True)
     log.info("Modello 3D (IA%s): %s, %s mm, stagno=%s, colori=%s", " + Blender" if blender else "", stl.name, misure,
              stagno, "sì" if colori else "no")
     return {"stl": stl, "glb": Path(esito["glb"]), "immagine": Path(immagine), "misure_mm": misure,
-            "blender": blender, "stagno": stagno, "base": bool(base and blender), "colori": colori}
+            "blender": blender, "stagno": stagno, "base": bool(base and blender), "colori": colori, "foto": foto}
+
+
+def dai_nome(fatto: dict, nome: str) -> dict:
+    """Il nome dei file di un modello appena fatto, quando cosa sia si scopre dopo (una foto del telefono)."""
+    vecchio, nuovo = fatto["stl"].stem, _nome_file(_slug(nome), "3d").stem
+    fatto = dict(fatto)
+    for chiave in ("stl", "glb", "colori"):
+        file = fatto.get(chiave)
+        if not file or not Path(file).name.startswith(vecchio + "."):
+            continue
+        try:
+            fatto[chiave] = Path(file).replace(Path(file).with_name(nuovo + Path(file).name[len(vecchio):]))
+        except OSError as e:
+            log.info("Nome del modello non cambiato: %s", e)
+    return fatto
 
 
 def stima_stampa(stl: Path) -> dict | None:

@@ -52,8 +52,15 @@
   }
 
   // --- ntfy: presentarsi e la riserva --------------------------------------------------------------------------------
+  let rifiuti = 0;  // ntfy può rifiutare i messaggi mandati da una pagina: la rete c'è, ma la risposta non si può leggere
   async function pubblica(dati) {
-    const r = await fetch(`${cfg.ntfy}/${cfg.pc}`, { method: 'POST', body: await cifra(dati, cfg.pc) });
+    const corpo = await cifra(dati, cfg.pc);
+    let r;
+    try { r = await fetch(`${cfg.ntfy}/${cfg.pc}`, { method: 'POST', body: corpo }); } catch (e) {
+      if (navigator.onLine !== false && ++rifiuti >= 3) { rifiuti = 0; throw Object.assign(new Error('ntfy rifiuta i messaggi'), { limite: true }); }
+      throw e;
+    }
+    rifiuti = 0;
     if (r.status === 429) throw Object.assign(new Error('ntfy: finiti i messaggi di oggi'), { limite: true });
     if (!r.ok) throw new Error('ntfy ' + r.status);
   }
@@ -109,6 +116,8 @@
       attese.set(String(id), (d) => { clearTimeout(timer); ok(d); });
     });
   }
+  // una promessa che può fallire quando non la aspetta più nessuno (il messaggio non è partito): non è un errore della pagina
+  const tranquilla = (p) => { p.catch(() => {}); return p; };
 
   // --- il collegamento diretto -----------------------------------------------------------------------------------------
   function mandaCanale(dati) {
@@ -126,10 +135,10 @@
     chiudiDiretto();
     pc = new RTCPeerConnection({ iceServers: (cfg.stun || []).map((urls) => ({ urls })) });
     canale = pc.createDataChannel('morgana', { ordered: true });
-    const aperto = new Promise((ok, ko) => {
+    const aperto = tranquilla(new Promise((ok, ko) => {
       canale.onopen = ok;
       setTimeout(() => ko(new Error('il collegamento diretto non si apre')), 15000);
-    });
+    }));
     canale.onmessage = (e) => { try { arrivato(JSON.parse(e.data)); } catch { /* messaggio rotto */ } };
     canale.onclose = () => { if (stato === 'diretto') { cambiaStato('cerco'); prossimoTentativo = Date.now() + 1500; } };
     pc.onconnectionstatechange = () => { if (['failed', 'disconnected'].includes(pc?.connectionState) && stato === 'diretto') canale?.close(); };
@@ -143,7 +152,7 @@
     });
     await pc.setLocalDescription(await pc.createOffer());
     await raccolti; segna('indirizzi');
-    const id = 'o' + caso(4), risposta = aspetta(id, 20000);
+    const id = 'o' + caso(4), risposta = tranquilla(aspetta(id, 20000));
     await pubblica({ t: 'offerta', id, sdp: pc.localDescription.sdp }); segna('offerta');
     const r = await risposta; segna('risposta');
     if (!r.sdp) throw new Error(r.errore || 'il PC non vuole il diretto');
@@ -200,7 +209,7 @@
     // sulla riserva costa due dei 250 messaggi ntfy del giorno
     for (let i = 0; i < 40 && !diretto() && apertura; i++) await new Promise((ok) => setTimeout(ok, 200));
     const id = ++seq, pacchetto = { t: 'req', id, g: cfg.gettone, ua: navigator.userAgent, ...req };
-    const risposta = aspetta(id, ms);
+    const risposta = tranquilla(aspetta(id, ms));
     if (diretto()) mandaCanale(pacchetto);
     else await pubblica(pacchetto);
     return risposta;

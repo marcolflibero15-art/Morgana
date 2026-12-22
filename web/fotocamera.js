@@ -1,11 +1,18 @@
-// Il telefono presta la sua fotocamera al PC: il video va dritto alla finestra di Morgana sul PC (WebRTC, come una
-// videochiamata, nella rete di casa o con Tailscale), dove le mani comandano l'ologramma e «Modella con le mani».
-// 📸 «Fanne un 3D»: la foto dell'oggetto va al PC, che ne fa un modello 3D e lo apre nell'ologramma.
+// Il telefono fa da webcam al PC: finché questa pagina è aperta, le finestre di Morgana sul PC che vogliono una
+// telecamera (l'ologramma, «Modella con le mani», le finestre con le mani) usano questa, senza toccare altro.
+// Il video va dritto alla finestra del PC (WebRTC, come una videochiamata); se le due reti non si raggiungono così,
+// passa da Morgana sul PC un'immagine alla volta (JPEG), più leggera o più nitida secondo quanto regge il collegamento.
+// 📸 «Fanne un 3D»: la foto (di un oggetto o di una persona) va al PC, che ne fa un modello 3D e lo apre nell'ologramma.
+// Se il telefono è coricato ma il suo schermo resta in piedi (rotazione bloccata), le immagini escono girate: il verso
+// giusto lo dice la gravità, e il PC (o la foto) si raddrizza da solo.
 (() => {
   const $ = (s) => document.querySelector(s);
   const video = $('#video'), PARAMETRI = new URLSearchParams(location.search);
-  let flusso = null, pc = null, canale = null, mittente = null, giro = 0, lato = PARAMETRI.get('lato') === 'environment' ? 'environment' : 'user';
-  let blocco = null, tempoNota = null, chiusa = false;
+  const PER = { ologramma: '🛸 l\'ologramma', modella: '🖐️ «Modella con le mani»', finestre: '🪟 le finestre con le mani' };
+  let flusso = null, pc = null, canale = null, mittente = null, ws = null, giro = 0;
+  let lato = PARAMETRI.get('lato') === 'environment' ? 'environment' : 'user';
+  let per = PER[PARAMETRI.get('per')] ? PARAMETRI.get('per') : 'ologramma';
+  let blocco = null, tempoNota = null, chiusa = false, dalVivo = false;
 
   function stato(testo, tipo = '') {
     $('#stato span').textContent = testo;
@@ -21,108 +28,335 @@
     return r.json();
   }
   const manda = (url, dati) => json(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(dati || {}) });
+  const aspetta = (ms) => new Promise((r) => setTimeout(r, ms));
+  const allaFinestra = (d) => {  // un messaggio alla pagina del PC, dal filo che c'è
+    const testo = JSON.stringify(d);
+    try { if (canale?.readyState === 'open') { canale.send(testo); return; } } catch { /* l'altro */ }
+    if (ws?.readyState === 1) ws.send(testo);
+  };
 
   async function accendi() {
     const nuovo = await navigator.mediaDevices.getUserMedia({
       video: { facingMode: lato, width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 } }, audio: false });
     const traccia = nuovo.getVideoTracks()[0];
     traccia.contentHint = 'motion';  // conta il movimento delle mani, più dei dettagli fermi
-    if (mittente) await mittente.replaceTrack(traccia);
+    if (mittente) await mittente.replaceTrack(traccia).catch(() => {});
     if (flusso) flusso.getTracks().forEach((t) => t.stop());
     flusso = nuovo;
     video.srcObject = flusso;
     video.classList.toggle('specchio', lato === 'user');
     await video.play().catch(() => {});
-    if (canale?.readyState === 'open') canale.send(JSON.stringify({ lato }));
+    gira = daGirare(); allaFinestra({ lato, gira });
+    girato();
+  }
+  function girato() {  // in piedi il PC (che è largo) vedrebbe una striscia: meglio appoggiarlo di lato
+    const inPiedi = gira % 180 ? video.videoWidth > video.videoHeight : video.videoHeight > video.videoWidth;
+    if (video.videoWidth && inPiedi) nota('↻ Gira il telefono in orizzontale: il PC vede più largo e le mani stanno sempre dentro.', 9);
   }
 
-  function indirizziPronti(ms = 3000) {
+  // --- Com'è tenuto il telefono -----------------------------------------------------------------------------------------
+  // `gira`: di quanti gradi, in senso orario, va girata l'immagine della fotocamera per averla dritta (di solito 0)
+  let gravita = null, gira = 0, giraDa = 0;
+  const VERSO = /iPhone|iPad|iPod/.test(navigator.userAgent) ? -1 : 1;  // lì la gravità ha il segno opposto
+  function daGirare() {
+    if (!gravita || Math.hypot(gravita.x, gravita.y) < 5) return gira;  // sdraiato sul tavolo: vale il verso di prima
+    const vero = Math.atan2(gravita.x, gravita.y) * 180 / Math.PI;
+    const d = (((vero - (screen.orientation?.angle ?? window.orientation ?? 0)) % 360) + 360) % 360;
+    const quarto = Math.round(d / 90) * 90;
+    if (Math.abs(d - quarto) > 32) return gira;  // a metà strada: non si cambia idea
+    return (lato === 'user' ? quarto : 360 - quarto) % 360;
+  }
+  addEventListener('devicemotion', ({ accelerationIncludingGravity: g }) => {
+    if (!g || g.x == null || g.y == null) return;
+    const x = g.x * VERSO, y = g.y * VERSO;
+    gravita = gravita ? { x: gravita.x * 0.85 + x * 0.15, y: gravita.y * 0.85 + y * 0.15 } : { x, y };
+    const nuovo = daGirare(), ora = performance.now();
+    if (nuovo === gira) { giraDa = 0; return; }
+    if (!giraDa) giraDa = ora;
+    if (ora - giraDa > 500) { gira = nuovo; giraDa = 0; allaFinestra({ gira }); }
+  });
+
+  // --- La strada che passa dal PC: un'immagine alla volta ---------------------------------------------------------------
+  // Quante ne sono in viaggio e quanto ci mettono dice quanto regge il collegamento: se rallenta le immagini si fanno più
+  // piccole, se va bene più nitide. Se una conferma si perde, dopo un secondo si riparte lo stesso.
+  const MISURE = [[416, 0.45], [544, 0.5], [640, 0.55], [800, 0.6], [960, 0.66]];
+  const riserva = { attiva: false, livello: 2, viaggio: [], ritardo: 0, cambiato: 0, occupato: false, tela: null, ultima: -1 };
+  function ancora(si) {
+    if (si === riserva.attiva) return;
+    riserva.attiva = si; riserva.viaggio = []; riserva.occupato = false;
+    if (si) prossima();
+  }
+  function prossima() {
+    if (!riserva.attiva || chiusa) return;
+    let fatto = false;  // a ogni fotogramma nuovo; se il telefono non li segnala (schermo occupato), comunque ogni tanto
+    const vai = () => { if (fatto) return; fatto = true; clearTimeout(t); fotogramma(); prossima(); };
+    const t = setTimeout(vai, video.requestVideoFrameCallback ? 120 : 33);
+    video.requestVideoFrameCallback?.(vai);
+  }
+  async function fotogramma() {
+    const ora = performance.now(), r = riserva;
+    if (r.viaggio.length && ora - r.viaggio[0] > 1000) { r.viaggio = []; r.livello = Math.max(0, r.livello - 1); }
+    if (r.occupato || r.viaggio.length >= 2 || ws?.readyState !== 1 || !video.videoWidth || video.currentTime === r.ultima) return;
+    r.occupato = true; r.ultima = video.currentTime;
+    try {
+      const [largo, qualita] = MISURE[r.livello], s = Math.min(1, largo / Math.max(video.videoWidth, video.videoHeight));
+      const W = Math.round(video.videoWidth * s / 2) * 2, H = Math.round(video.videoHeight * s / 2) * 2;
+      if (!r.tela) r.tela = window.OffscreenCanvas ? new OffscreenCanvas(W, H) : document.createElement('canvas');
+      if (r.tela.width !== W || r.tela.height !== H) { r.tela.width = W; r.tela.height = H; }
+      r.tela.getContext('2d', { alpha: false }).drawImage(video, 0, 0, W, H);
+      const b = r.tela.convertToBlob ? await r.tela.convertToBlob({ type: 'image/jpeg', quality: qualita })
+        : await new Promise((ok) => r.tela.toBlob(ok, 'image/jpeg', qualita));
+      const dati = await b.arrayBuffer();
+      if (r.attiva && ws?.readyState === 1) { ws.send(dati); r.viaggio.push(ora); }
+    } catch { /* un'immagine persa */ } finally { r.occupato = false; }
+  }
+  function confermata() {
+    const r = riserva, da = r.viaggio.shift(), ora = performance.now();
+    if (!da) return;
+    r.ritardo = r.ritardo ? r.ritardo * 0.8 + (ora - da) * 0.2 : ora - da;
+    if (ora - r.cambiato < 1500) return;
+    if (r.ritardo > 190 && r.livello > 0) { r.livello--; r.cambiato = ora; r.ritardo = 0; }
+    else if (r.ritardo < 85 && r.livello < MISURE.length - 1) { r.livello++; r.cambiato = ora; r.ritardo = 0; }
+  }
+
+  function apriFilo(id, mio) {
+    try { ws?.close(); } catch { /* già chiuso */ }
+    const w = ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws/fotocamera?parte=telefono&id=${id}`);
+    w.onmessage = ({ data }) => {
+      if (w !== ws || typeof data !== 'string') return;
+      if (data === 'k') { confermata(); return; }
+      let d;
+      try { d = JSON.parse(data); } catch { return; }
+      if (d.insieme) w.send(JSON.stringify({ lato, gira }));
+      if (d.vai) { ancora(true); vivo(mio); }
+      if (d.basta) ancora(false);
+      if (d.solo) { ancora(false); if (dalVivo && mio === giro) finita(); }  // la finestra del PC si è chiusa
+    };
+    w.onclose = () => { if (w === ws) { ancora(false); ws = null; } };
+  }
+  function vivo(mio) {
+    if (mio !== giro || chiusa) return;
+    dalVivo = true;
+    $('#riprova').hidden = true;
+    stato('Il PC vede la fotocamera: muovi le mani davanti al telefono.', 'dal-vivo');
+  }
+  // La finestra sul PC si è chiusa: la fotocamera resta pronta per la prossima, come una webcam collegata
+  function finita() {
+    if (chiusa || !dalVivo) return;
+    dalVivo = false;
+    attendi('Il PC ha chiuso la finestra. La fotocamera resta pronta: riaprila quando vuoi, sul PC o da qui sotto.');
+  }
+
+  function indirizziPronti(ms = 1200) {
     if (pc.iceGatheringState === 'complete') return Promise.resolve();
     return new Promise((fatto) => {
-      const fine = () => { pc.removeEventListener('icegatheringstatechange', controlla); clearTimeout(t); fatto(); };
-      const controlla = () => { if (pc.iceGatheringState === 'complete') fine(); };
+      const fine = () => { pc?.removeEventListener('icegatheringstatechange', controlla); clearTimeout(t); fatto(); };
+      const controlla = () => { if (pc?.iceGatheringState === 'complete') fine(); };
       const t = setTimeout(fine, ms);
       pc.addEventListener('icegatheringstatechange', controlla);
     });
   }
 
-  async function collega() {
+  // aspetta che una finestra del PC chieda la fotocamera, e gliela dà
+  async function attendi(testo) {
     const mio = ++giro;
+    chiudiCollegamento();
+    stato(testo, 'pronta');
+    while (mio === giro && !chiusa) {
+      let r = null;
+      try { r = await json('/api/fotocamera/richiesta'); } catch { await aspetta(3000); continue; }
+      if (mio !== giro || chiusa) return;
+      if (!r.ok) continue;
+      collega({ apri: false });
+      return;
+    }
+  }
+  function chiudiCollegamento() {
+    ancora(false);
+    const w = ws; ws = null;
+    try { w?.close(); } catch { /* già chiuso */ }
+    try { pc?.close(); } catch { /* già chiusa */ }
+    pc = null; canale = null; mittente = null;
+  }
+
+  // apri: sul PC si apre la finestra scelta (se nessuna sta già aspettando); subito: anche se ce n'è una aperta
+  async function collega({ apri = true, subito = false } = {}) {
+    const mio = ++giro;
+    dalVivo = false;
     $('#riprova').hidden = true;
-    if (pc) { try { pc.close(); } catch { /* già chiusa */ } }
+    chiudiCollegamento();
     stato('Mi presento al PC…');
     let stun = [];
-    try { stun = (await json('/api/fotocamera/stato')).stun || []; } catch {
+    try {
+      stun = (await json('/api/fotocamera/stato')).stun || [];
+    } catch {
       stato('Il PC non risponde: apri Morgana sul PC (e qui l\'app collegata al PC).', 'errore'); $('#riprova').hidden = false; return;
     }
+    if (mio !== giro || chiusa) return;
     pc = new RTCPeerConnection({ iceServers: stun.map((urls) => ({ urls })) });
+    const p = pc;
     canale = pc.createDataChannel('info');
-    canale.onopen = () => canale.send(JSON.stringify({ lato }));
+    canale.onopen = () => allaFinestra({ lato, gira });
     mittente = pc.addTransceiver(flusso.getVideoTracks()[0], { direction: 'sendonly', streams: [flusso] }).sender;
     pc.onconnectionstatechange = () => {
-      if (mio !== giro || chiusa) return;
-      const s = pc.connectionState;
+      if (mio !== giro || chiusa || p !== pc) return;
+      const s = p.connectionState;
       if (s === 'connected') {
-        stato('Il PC vede la fotocamera: muovi le mani davanti al telefono.', 'dal-vivo');
-        const p = mittente.getParameters();  // fluido prima che nitido: le mani si seguono meglio
-        p.encodings = p.encodings?.length ? p.encodings : [{}];
-        p.encodings[0].maxBitrate = 2_500_000; p.encodings[0].maxFramerate = 30;
-        p.degradationPreference = 'maintain-framerate';
-        mittente.setParameters(p).catch(() => {});
+        vivo(mio);
+        const m = mittente.getParameters();  // fluido prima che nitido: le mani si seguono meglio
+        m.encodings = m.encodings?.length ? m.encodings : [{}];
+        m.encodings[0].maxBitrate = 2_500_000; m.encodings[0].maxFramerate = 30;
+        m.degradationPreference = 'maintain-framerate';
+        mittente.setParameters(m).catch(() => {});
       } else if (s === 'failed' || s === 'disconnected') {
-        stato('Il collegamento con il PC si è interrotto.', 'errore'); $('#riprova').hidden = false;
+        setTimeout(() => { if (mio === giro && p.connectionState !== 'connected' && !riserva.attiva && dalVivo) finita(); }, 6000);
       }
     };
     await pc.setLocalDescription(await pc.createOffer());
     await indirizziPronti();
+    if (mio !== giro || chiusa) return;
     let id;
-    try { id = (await manda('/api/fotocamera/offerta', { sdp: pc.localDescription.sdp, lato })).id; } catch {
+    try {
+      const r = await manda('/api/fotocamera/offerta', { sdp: pc.localDescription.sdp, lato, per: apri ? per : '', subito });
+      id = r.id;
+    } catch {
       stato('Il PC non ha ricevuto la fotocamera: riprova.', 'errore'); $('#riprova').hidden = false; return;
     }
-    stato('Aspetto il PC… (si apre da solo l\'ologramma con questa fotocamera)');
+    apriFilo(id, mio);
+    stato(apri ? `Apro ${PER[per]} sul PC…` : 'Mi collego al PC…');
     for (let i = 0; i < 4 && mio === giro && !chiusa; i++) {  // fino a circa 100 secondi
       let r = null;
-      try { r = await json(`/api/fotocamera/risposta?id=${id}`); } catch { await new Promise((ok) => setTimeout(ok, 2000)); }
+      try { r = await json(`/api/fotocamera/risposta?id=${id}`); } catch { await aspetta(2000); }
       if (mio !== giro || chiusa) return;
       if (r?.ok) {
-        await pc.setRemoteDescription({ type: 'answer', sdp: r.sdp });
-        stato('Mi collego al PC…');
+        await p.setRemoteDescription({ type: 'answer', sdp: r.sdp }).catch(() => {});
+        if (!dalVivo) stato('Mi collego al PC…');
         setTimeout(() => {
-          if (mio === giro && !chiusa && pc.connectionState !== 'connected') {
-            stato('Il video non arriva al PC: telefono e PC devono stare nella stessa rete Wi-Fi, oppure tutti e due con Tailscale.', 'errore');
+          if (mio === giro && !chiusa && !dalVivo) {
+            stato('Il video non arriva al PC: controlla che Morgana sul PC sia aperta e riprova.', 'errore');
             $('#riprova').hidden = false;
           }
-        }, 20000);
+        }, 15000);
         return;
       }
+      if (dalVivo) return;
+      if (!apri) { attendi('La fotocamera è pronta: aprila sul PC o da qui sotto.'); return; }  // chi la voleva non c'è più
     }
     if (mio === giro && !chiusa) { stato('Il PC non ha risposto: Morgana è aperta sul PC?', 'errore'); $('#riprova').hidden = false; }
   }
 
+  // --- 📸 La foto per il 3D -----------------------------------------------------------------------------------------------
+  // Il modello nasce tutto da questa foto: si scatta con la fotocamera vera (molto più nitida del video), dritta, e prima
+  // di mandarla la si vede, con un consiglio se è scura, mossa o tagliata.
+  const FOTO_LATO = 2400;
+  const tela = (w, h) => { const c = document.createElement('canvas'); c.width = w; c.height = h; return c; };
+  function grigi(sorgente, w, h) {
+    const c = tela(w, h), x = c.getContext('2d', { willReadFrequently: true });
+    x.drawImage(sorgente, 0, 0, w, h);
+    const d = x.getImageData(0, 0, w, h).data, g = new Float32Array(w * h);
+    for (let i = 0; i < g.length; i++) g[i] = d[i * 4] * 0.3 + d[i * 4 + 1] * 0.59 + d[i * 4 + 2] * 0.11;
+    return g;
+  }
+  function nitidezza(sorgente) {  // quanto sono netti i bordi (una foto mossa ne ha pochi), qualunque sia la luce
+    const w = 240, h = Math.max(2, Math.round(240 * (sorgente.height || sorgente.videoHeight) / (sorgente.width || sorgente.videoWidth)));
+    const g = grigi(sorgente, w, h);
+    let somma = 0, luce = 0, n = 0;
+    for (let y = 1; y < h - 1; y++) {
+      for (let x = 1; x < w - 1; x++) {
+        const i = y * w + x, l = 4 * g[i] - g[i - 1] - g[i + 1] - g[i - w] - g[i + w];
+        somma += l * l; luce += g[i]; n++;
+      }
+    }
+    luce /= n;
+    return { netta: Math.sqrt(somma / n) / Math.max(20, luce), luce };
+  }
+  function girata(sorgente, gradi, latoMassimo = FOTO_LATO) {
+    const w = sorgente.width || sorgente.videoWidth, h = sorgente.height || sorgente.videoHeight;
+    const s = Math.min(1, latoMassimo / Math.max(w, h)), W = Math.round(w * s), H = Math.round(h * s);
+    const c = gradi % 180 ? tela(H, W) : tela(W, H), x = c.getContext('2d', { alpha: false });
+    x.imageSmoothingQuality = 'high';
+    x.translate(c.width / 2, c.height / 2); x.rotate(gradi * Math.PI / 180);
+    x.drawImage(sorgente, -W / 2, -H / 2, W, H);
+    return c;
+  }
+  function comeIlVideo(foto, fermo) {  // certi telefoni salvano la foto girata rispetto al video: si mette nello stesso verso
+    const N = 24, base = grigi(fermo, N, N);
+    const centra = (v) => { let m = 0; for (const n of v) m += n; m /= v.length; return v.map((n) => n - m); };
+    const b = centra(base);
+    let migliore = { voto: -Infinity, gradi: 0 };
+    for (const gradi of [0, 90, 180, 270]) {
+      const g = girata(foto, gradi, 400);
+      if ((g.width > g.height) !== (fermo.width > fermo.height)) continue;
+      const a = centra(grigi(g, N, N));
+      let ab = 0, aa = 0, bb = 0;
+      for (let i = 0; i < a.length; i++) { ab += a[i] * b[i]; aa += a[i] * a[i]; bb += b[i] * b[i]; }
+      const voto = ab / Math.sqrt(aa * bb || 1);
+      if (voto > migliore.voto) migliore = { voto, gradi };
+    }
+    return migliore.gradi;
+  }
+  async function scatta() {  // → la foto migliore che si riesce a fare, nel verso del video
+    let fermo = null, meglio = -1;
+    for (let i = 0; i < 5; i++) {  // tra cinque fotogrammi il più nitido: serve comunque, se la foto vera non riesce
+      const f = girata(video, 0), n = nitidezza(f).netta;
+      if (n > meglio) { meglio = n; fermo = f; }
+      await aspetta(45);
+    }
+    try {
+      const traccia = flusso.getVideoTracks()[0];
+      if (!window.ImageCapture || !traccia) return fermo;
+      const foto = await Promise.race([new ImageCapture(traccia).takePhoto(), aspetta(5000).then(() => null)]);
+      if (!foto) return fermo;
+      const img = await createImageBitmap(foto);
+      if (Math.max(img.width, img.height) <= Math.max(fermo.width, fermo.height)) return fermo;
+      return girata(img, comeIlVideo(img, fermo));
+    } catch { return fermo; }
+  }
+  async function contoAllaRovescia() {
+    const n = $('#conto');
+    for (const k of [3, 2, 1]) { n.textContent = k; n.hidden = false; await aspetta(800); if (chiusa) break; }
+    n.hidden = true;
+  }
+  function rivedi(foto) {  // → true: va bene; false: la rifà
+    const { netta, luce } = nitidezza(foto), consigli = [];
+    if (luce < 62) consigli.push('🔦 È scura: metti una luce davanti (non dietro).');
+    if (netta < 0.045) consigli.push('🤚 Sembra mossa: tieni fermo il telefono.');
+    $('#rivedi img').src = foto.toDataURL('image/jpeg', 0.8);
+    $('#rivedi p').textContent = consigli.length ? consigli.join(' ')
+      : 'Il soggetto è tutto dentro e si vede bene? Se è una persona ne faccio un busto.';
+    $('#rivedi').hidden = false;
+    return new Promise((ok) => {
+      $('#rifai').onclick = () => { $('#rivedi').hidden = true; ok(false); };
+      $('#vabene').onclick = () => { $('#rivedi').hidden = true; ok(true); };
+    });
+  }
   async function fanneUn3D() {
     if (!video.videoWidth) return;
     const b = $('#foto3d'); b.disabled = true;
     $('#mirino').classList.add('acceso');
-    const c = document.createElement('canvas');
-    c.width = video.videoWidth; c.height = video.videoHeight;
-    c.getContext('2d').drawImage(video, 0, 0);  // com'è davvero (non specchiato come nell'anteprima): scritte e lati giusti
-    $('#lampo').style.opacity = 0.8; setTimeout(() => { $('#lampo').style.opacity = 0; }, 120);
-    try { navigator.vibrate?.(30); } catch { /* niente vibrazione */ }
     try {
-      const r = await manda('/api/fotocamera/foto3d', { immagine: c.toDataURL('image/jpeg', 0.92) });
+      if (lato === 'user') await contoAllaRovescia();  // il tempo di mettersi in posa
+      if (chiusa) return;
+      const foto = girata(await scatta(), gira);  // com'è davvero (non specchiata come nell'anteprima) e dritta
+      $('#lampo').style.opacity = 0.8; setTimeout(() => { $('#lampo').style.opacity = 0; }, 120);
+      try { navigator.vibrate?.(30); } catch { /* niente vibrazione */ }
+      if (!await rivedi(foto)) return;
+      // dritta: il telefono sapeva com'era tenuto, quindi l'ha già raddrizzata lui
+      const r = await manda('/api/fotocamera/foto3d', { immagine: foto.toDataURL('image/jpeg', 0.93), dritta: !!gravita });
       nota(r.ok ? '📸 Mandata! Il PC fa il modello 3D (qualche minuto) e te lo apre nell\'ologramma: ti avviso quando è pronto.'
                 : `📸 ${r.errore || 'Non è riuscita.'}`, 9);
-    } catch { nota('📸 La foto non è arrivata al PC: riprova.', 6); }
-    setTimeout(() => { $('#mirino').classList.remove('acceso'); b.disabled = false; }, 1500);
+    } catch { nota('📸 La foto non è arrivata al PC: riprova.', 6); } finally {
+      $('#mirino').classList.remove('acceso'); b.disabled = false;
+    }
   }
 
   async function tieniAcceso() {
     try { blocco = await navigator.wakeLock?.request('screen'); } catch { /* lo schermo si spegnerà da solo */ }
   }
   function smetti() {
+    allaFinestra({ fine: true });
     chiusa = true; giro++;
-    try { canale?.readyState === 'open' && canale.send(JSON.stringify({ fine: true })); } catch { /* niente */ }
-    try { pc?.close(); } catch { /* già chiusa */ }
+    chiudiCollegamento();
     flusso?.getTracks().forEach((t) => t.stop());
     blocco?.release?.().catch(() => {});
     manda('/api/fotocamera/fine', {}).catch(() => {});
@@ -130,6 +364,14 @@
     location.href = /^\/(?![/\\])/.test(torna) ? torna : '/telefono';
   }
 
+  function scegli(quale) {
+    per = quale;
+    document.querySelectorAll('#per button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.per === per)));
+  }
+  document.querySelectorAll('#per button').forEach((b) => {
+    b.onclick = () => { scegli(b.dataset.per); if (flusso) collega({ apri: true, subito: true }); };
+  });
+  scegli(per);
   $('#cambia').onclick = async () => {
     lato = lato === 'user' ? 'environment' : 'user';
     try { await accendi(); } catch { nota('Non riesco ad accendere l\'altra fotocamera.'); }
@@ -138,7 +380,8 @@
   $('#riprova').onclick = () => (flusso ? collega() : avvia());
   $('#smetti').onclick = () => smetti();
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && !chiusa) tieniAcceso(); });
-  addEventListener('pagehide', () => { if (!chiusa) { chiusa = true; try { pc?.close(); } catch { /* niente */ } } });
+  addEventListener('pagehide', () => { if (!chiusa) { allaFinestra({ fine: true }); chiusa = true; chiudiCollegamento(); } });
+  addEventListener('orientationchange', () => setTimeout(girato, 800));
 
   async function avvia() {
     if (!navigator.mediaDevices?.getUserMedia || !window.RTCPeerConnection) {
@@ -149,8 +392,9 @@
       stato('Non riesco ad accendere la fotocamera (permesso negato?).', 'errore'); $('#riprova').hidden = false; return;
     }
     tieniAcceso();
-    nota('Appoggia il telefono davanti a te: le tue mani comandano l\'ologramma e «Modella con le mani» sul PC. 📸 fa un modello 3D di un oggetto.', 9);
+    if (video.videoWidth >= video.videoHeight) nota('Appoggia il telefono davanti a te: sul PC vedi quello che vede lui e le tue mani comandano il modello.', 9);
     collega();
   }
+  window.__fotocamera = { riserva, MISURE, scatta, girata, comeIlVideo, get gira() { return gira; }, get dalVivo() { return dalVivo; }, get ws() { return ws; }, get pc() { return pc; } };  // per le prove
   avvia();
 })();

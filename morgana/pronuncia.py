@@ -171,6 +171,20 @@ def elenco() -> str:
 
 
 # --- Usare ----------------------------------------------------------------------------------
+# parole che le voci sbagliano da sole: l'accento scritto lo mette al posto giusto (quelle insegnate valgono di più)
+DI_BASE = {"medico": "mèdico", "medici": "mèdici", "tailscale": "tèilschèil"}
+
+
+def applica_voce(testo: str) -> str:
+    """Le parole come si devono dire, per qualunque voce."""
+    voci = {**DI_BASE, **leggi()["voce"]}
+    if _cache.get("voci") != voci:
+        chiavi = sorted(voci, key=len, reverse=True)
+        _cache.update(voci=voci, regola_voce=re.compile(
+            r"(?<!\w)(" + "|".join(re.escape(k).replace(r"\ ", r"\s+") for k in chiavi) + r")(?!\w)", re.I))
+    return _cache["regola_voce"].sub(lambda m: voci.get(_chiave(m.group(0)), m.group(0)), testo)
+
+
 def correggi_ascolto(testo: str) -> str:
     """Le parole che la trascrizione sbaglia sempre allo stesso modo, sostituite con quelle giuste."""
     if not testo:

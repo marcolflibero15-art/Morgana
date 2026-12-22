@@ -318,8 +318,42 @@ def _liscia(forma, passi: int = 12) -> None:
         print(f"3D: lisciatura non riuscita ({e})", flush=True)
 
 
-def genera_modello3d(immagine: str, uscita: str, altezza_mm: float = 100, facce: int = 150000, seme: int = 0) -> dict:
-    """Immagine -> modello 3D: un file .glb (per vederlo) e uno .stl alto `altezza_mm` (per stamparlo)."""
+def _alleggerisci(forma, facce: int):
+    """Più leggero per lo slicer e per l'anteprima, senza perdere la forma."""
+    import pymeshlab
+    import trimesh
+
+    if len(forma.faces) <= facce:
+        return forma
+    insieme = pymeshlab.MeshSet()
+    insieme.add_mesh(pymeshlab.Mesh(vertex_matrix=forma.vertices, face_matrix=forma.faces))
+    if not forma.is_watertight:  # se è già chiusa non si tocca: unire i punti vicini aprirebbe le parti sottili
+        insieme.meshing_merge_close_vertices()
+    # triangoli ben fatti (niente aghi), nessuno girato al contrario, la forma resta chiusa com'era
+    # e le parti piatte restano piatte
+    insieme.meshing_decimation_quadric_edge_collapse(targetfacenum=facce, qualitythr=0.5, preservenormal=True,
+                                                     preservetopology=True, optimalplacement=True,
+                                                     planarquadric=True, autoclean=True)
+    m = insieme.current_mesh()
+    return trimesh.Trimesh(m.vertex_matrix(), m.face_matrix())
+
+
+class _Volume:
+    """Sta al posto di chi, nel generatore, trasforma il volume in superficie: tiene il volume, che poi si rifinisce qui
+    (vedi rifinisci_3d.py)."""
+    griglia = None
+
+    def marching_cubes(self, griglia, *_, **__):
+        self.griglia = griglia
+        vuoto = np.zeros((1, 3), np.float32)
+        return vuoto, np.zeros((1, 3), np.int64), vuoto, vuoto[:, 0]
+
+
+def genera_modello3d(immagine: str, uscita: str, altezza_mm: float = 100, facce: int = 150000, seme: int = 0,
+                     foto_vera: bool = False, dritta: bool = False) -> dict:
+    """Immagine -> modello 3D: un file .glb (per vederlo) e uno .stl alto `altezza_mm` (per stamparlo).
+    foto_vera: una foto fatta con il telefono, da mettere a posto prima (vedi prepara_foto.py); dritta: il telefono
+    l'ha già raddrizzata."""
     import trimesh
 
     niente_gioco()
@@ -330,10 +364,19 @@ def genera_modello3d(immagine: str, uscita: str, altezza_mm: float = 100, facce:
         print("3D: carico TripoSG...", flush=True)
         _carica_triposg()
         from image_process import prepare_image
+        from triposg import inference_utils
 
+        volume = inference_utils.measure = _Volume()
         try:
             print(f"3D: tolgo lo sfondo ({time.time() - inizio:.0f}s)", flush=True)
             _rmbg.to("cuda")
+            preparata = None
+            if foto_vera:
+                import prepara_foto
+
+                preparata = prepara_foto.prepara(immagine, uscita + ".foto.png", _rmbg, dritta=dritta)
+                immagine = uscita + ".foto.png"
+                print(f"3D: foto preparata {preparata}", flush=True)
             foto = prepare_image(immagine, bg_color=np.array([1.0, 1.0, 1.0]), rmbg_net=_rmbg)
             _rmbg.to("cpu")
             torch.cuda.empty_cache()
@@ -344,30 +387,30 @@ def genera_modello3d(immagine: str, uscita: str, altezza_mm: float = 100, facce:
             print(f"3D: costruisco la forma, 50 passi, {punti} punti (libera {libera:.1f} GB, "
                   f"{time.time() - inizio:.0f}s)", flush=True)
             with torch.no_grad():
-                uscita_modello = _triposg(image=foto, generator=torch.Generator(device="cuda").manual_seed(seme),
+                _triposg(image=foto, generator=torch.Generator(device="cuda").manual_seed(seme),
                                           num_inference_steps=50, guidance_scale=7.0, num_tokens=punti,
                                           callback_on_step_end=_ferma_se_gioca,
                                           use_flash_decoder=False).samples[0]  # senza «diso»: va anche su Windows
-            print(f"3D: superficie pronta ({time.time() - inizio:.0f}s)", flush=True)
-            forma = trimesh.Trimesh(uscita_modello[0].astype(np.float32), np.ascontiguousarray(uscita_modello[1]))
+            print(f"3D: volume pronto ({time.time() - inizio:.0f}s)", flush=True)
         finally:
             _triposg_nella_ram()  # la scheda video resta libera per la voce e per giocare
-        _liscia(forma)
-        if len(forma.faces) > facce:  # più leggero per lo slicer e per l'anteprima, senza perdere la forma
-            import pymeshlab
+        if volume.griglia is None:
+            raise RuntimeError("il modello è uscito vuoto: riprova con un'immagine più chiara, con un oggetto solo")
+        import rifinisci_3d
 
-            insieme = pymeshlab.MeshSet()
-            insieme.add_mesh(pymeshlab.Mesh(vertex_matrix=forma.vertices, face_matrix=forma.faces))
-            insieme.meshing_merge_close_vertices()
-            # triangoli ben fatti (niente aghi), nessuno girato al contrario, la forma resta chiusa com'era
-            # e le parti piatte restano piatte
-            insieme.meshing_decimation_quadric_edge_collapse(targetfacenum=facce, qualitythr=0.5, preservenormal=True,
-                                                             preservetopology=True, optimalplacement=True,
-                                                             planarquadric=True, autoclean=True)
-            m = insieme.current_mesh()
-            forma = trimesh.Trimesh(m.vertex_matrix(), m.face_matrix())
-        # in piedi (TripoSG ha l'asse Y in alto, le stampanti Z), appoggiato sul piano e alto quanto chiesto
-        forma.apply_transform(trimesh.transformations.rotation_matrix(np.pi / 2, [1, 0, 0]))
+        try:
+            forma = rifinisci_3d.rifinisci(volume.griglia, preparata, immagine)
+        except Exception as e:  # noqa: BLE001 - meglio il modello semplice che niente
+            print(f"3D: rifinitura non riuscita ({e})", flush=True)
+            if preparata:
+                preparata["busto"], preparata["piedistallo"] = False, 0.0
+            forma = rifinisci_3d.superficie(rifinisci_3d.chiudi(volume.griglia))
+        volume.griglia = None  # mezzo GB di RAM
+        if preparata and preparata["persona"]:
+            facce = max(facce, 220000)  # un viso merita più dettaglio
+        _liscia(forma)
+        forma = _alleggerisci(forma, facce)
+        # appoggiato sul piano e alto quanto chiesto
         minimo, massimo = forma.bounds
         forma.apply_translation([-(minimo[0] + massimo[0]) / 2, -(minimo[1] + massimo[1]) / 2, -minimo[2]])
         forma.apply_scale(float(altezza_mm) / max(forma.extents[2], 1e-6))
@@ -380,7 +423,8 @@ def genera_modello3d(immagine: str, uscita: str, altezza_mm: float = 100, facce:
         print(f"modello 3D: {len(forma.faces)} facce, {forma.extents.round(1)} mm, stagno={forma.is_watertight}, "
               f"in {time.time() - inizio:.1f}s", flush=True)
         return {"stl": uscita + ".stl", "glb": uscita + ".glb", "facce": int(len(forma.faces)),
-                "misure_mm": [round(float(x), 1) for x in forma.extents], "stagno": bool(forma.is_watertight)}
+                "misure_mm": [round(float(x), 1) for x in forma.extents], "stagno": bool(forma.is_watertight),
+                "foto": {**preparata, "file": immagine} if preparata else None}
 
 
 # --- Video veri (LTX-Video 2B 0.9.8 distillato, Lightricks, licenza LTX Open Weights) ------------------------------
@@ -680,7 +724,8 @@ class Gestore(BaseHTTPRequestHandler):
                 self._rispondi(200, json.dumps(esito).encode(), "application/json")
             elif self.path == "/modello3d":
                 esito = genera_modello3d(richiesta["immagine"], richiesta["uscita"], float(richiesta.get("altezza_mm", 100)),
-                                         int(richiesta.get("facce", 150000)), int(richiesta.get("seme", 0)))
+                                         int(richiesta.get("facce", 150000)), int(richiesta.get("seme", 0)),
+                                         bool(richiesta.get("foto_vera")), bool(richiesta.get("dritta")))
                 self._rispondi(200, json.dumps(esito).encode(), "application/json")
             elif self.path == "/libera-immagini":  # subito, senza aspettare 5 minuti: torna la voce Qwen
                 immagini_nella_ram()

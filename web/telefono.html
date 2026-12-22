@@ -176,11 +176,17 @@
     .msg .scrive i:nth-child(2) { animation-delay: .15s; } .msg .scrive i:nth-child(3) { animation-delay: .3s; }
     @keyframes salta { 0%, 80%, 100% { transform: translateY(0); opacity: .4; } 40% { transform: translateY(-4px); opacity: 1; } }
     .msg .fase { font-size: 14px; color: var(--scritta-tenue); }
-    .msg .suggeriti { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; white-space: normal; }
+    .msg .risposte .si { background: var(--viola); color: #fff; border-color: transparent; } .msg .risposte button:disabled { opacity: .5; }
+.msg .suggeriti { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; white-space: normal; }
     .msg .suggeriti button { margin: 0; font-size: 14px; padding: 8px 14px; border-radius: 14px; color: var(--scritta);
              border: 1px solid var(--linea); background: var(--carta); }
     .msg details.scheda { margin-top: 10px; padding: 10px 12px; border-radius: 14px; background: var(--carta); border: 1px solid var(--linea); font-size: 15px; }
-    .msg details.scheda summary { font-weight: 500; margin-bottom: 4px; }
+  .posta-riga { padding: 6px 0; border-top: 1px solid var(--linea); font-size: 14.5px; }
+.posta-riga.imp { font-weight: 600; }
+.posta-riga small { display: block; font-weight: 400; color: var(--scritta-tenue); }
+.msg details.scheda.attento { border-color: #d9822b; }
+.persona input[type=text] { flex: 1; min-width: 0; padding: 9px 12px; border-radius: 10px; border: 1px solid var(--linea); background: var(--carta); color: var(--scritta); font: inherit; }
+.msg details.scheda summary { font-weight: 500; margin-bottom: 4px; }
     .msg a.fonte { display: block; margin-top: 6px; font-size: 13px; color: var(--scritta-tenue); white-space: normal; }
     .msg a.azione { display: block; margin-top: 10px; padding: 13px 16px; border-radius: 16px; text-align: center; font-weight: 500;
                     color: var(--sfondo); background: var(--scritta); text-decoration: none; }
@@ -575,8 +581,10 @@
       <button class="voce solo-no" type="button" data-diario><span class="e">📓</span>Il diario delle due Morgane</button>
       <h4 class="solo-no">Casa e PC</h4>
       <button class="voce solo-no" type="button" data-foglio="casa"><span class="e">🏠</span>Casa</button>
+      <button class="voce solo-no" type="button" data-foglio="urgenze"><span class="e">📞</span>Quando ti chiamo</button>
       <button class="voce solo-no" type="button" data-foglio="permessi"><span class="e">🛡️</span>Permessi delle voci</button>
       <button class="voce solo-no" type="button" data-pc="1"><span class="e">🖥️</span>Apriti sul PC</button>
+      <button class="voce solo-no" type="button" id="menu-webcam"><span class="e">📡</span>Webcam per il PC</button>
       <h4>Laboratorio</h4>
       <button class="voce" type="button" id="ologramma"><span class="e">🛸</span>Ologramma e laboratorio 3D</button>
       <h4 class="solo-app" hidden>Telefono</h4>
@@ -651,6 +659,7 @@
   </section>
   <audio id="audio"></audio>
 <script src="/static/ponte.js"></script>
+<script src="/static/parlato.js"></script>
 <script src="/static/telefono.js"></script>
 <script src="/static/plancia.js"></script>
 </body>

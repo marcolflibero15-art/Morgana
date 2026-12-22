@@ -1,0 +1,13 @@
+"""Le novità del programma, una riga ciascuna: alla prima accensione con una versione nuova Morgana dice quelle che l'utente non ha
+ancora visto (vedi crescita.novita_versione). Si aggiungono in fondo, con il numero dopo: quelli vecchi non si cambiano."""
+
+NOVITA = (
+    (1, "📞", "Ti chiamo per le cose importanti", "le urgenze vere arrivano come una chiamata sul telefono, il resto scritto; scegli tu cosa in Impostazioni, «Quando ti chiamo»"),
+    (2, "📬", "Posta divisa per bene", "importanti, private, lavoro, da pagare e inutili, con l'avviso se una email sembra una truffa"),
+    (3, "⏳", "Scadenze", "bollette, documenti e rate: dimmele, o le trovo nella posta, e te le ricordo in tempo"),
+    (4, "🧬", "Imparo funzioni su misura per te", "dimmi di cosa ti occupi o «impara a…»: le scrivo, le provo e tengo solo quelle che funzionano"),
+    (5, "🖥", "Mi adatto a questo computer", "guardo che componenti e programmi hai e faccio ogni funzione al meglio per quelli"),
+    (6, "📱", "Le domande arrivano sul telefono", "quando mi serve il tuo sì te lo chiedo anche lì, con i pulsanti Sì e No"),
+    (7, "🔔", "Domande e avvisi non si perdono più", "se il telefono dorme o è senza rete, arrivano appena si ricollega"),
+    (8, "🔎", "Ricerca sul web più solida", "se un motore non risponde provo gli altri, e uso solo pagine che si aprono davvero"),
+)

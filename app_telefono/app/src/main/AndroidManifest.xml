@@ -229,6 +229,11 @@
             android:name=".Sveglia"
             android:exported="false" />
 
+        <!-- la sveglia che ricollega l'app al PC quando il telefono dorme -->
+        <receiver
+            android:name=".Ritorno"
+            android:exported="false" />
+
         <!-- «Passa Morgana a un amico»: il file dell'app, prestato solo all'app scelta per mandarlo -->
         <provider
             android:name=".CondividiApk"

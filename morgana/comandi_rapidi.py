@@ -186,6 +186,22 @@ ARRIVI_CHI = re.compile(r"(chi mi ha (scritto|cercato|mandato (dei |un |delle )?
 ARRIVI_LEGGI = re.compile(r"(leggimi|leggi|dimmi|fammi sentire)( pure)?( l| lo| il| gli| le| i)? ?(ultim[oaie] )?"
                           r"(messaggio|messaggi|email|mail|whatsapp)( nuov[oie])?( che mi (e|è|sono) arrivat[oaie])?"
                           r"( (di|da) (?P<chi>[a-zà-ù ]{2,25}))?")
+# quando può farlo squillare da sola (urgenze.py): «chiamami se mi scrive mamma», «non chiamarmi mai»
+_CHIAMAMI = r"(chiamami|telefonami|(fammi|fai) squillare il telefono)"
+CHIAMA_SE = re.compile(rf"{_CHIAMAMI}(?P<n1> anche (di|la) notte)? (se|quando|appena|ogni volta che) (mi )?(scriv|cerc|chiam|telefon|mand)\w*"
+                       r"( o (mi )?(scriv|cerc|chiam|telefon)\w*)?( un messaggio| su whatsapp)? (?P<chi>[a-zà-ù ]{2,30}?)(?P<n2> anche (di|la) notte)?")
+NON_CHIAMARE_SE = re.compile(r"non (chiamarmi|telefonarmi|mi chiamare)( più| piu)? (se|quando) mi (scriv|cerc|chiam|telefon)\w* (?P<chi>[a-zà-ù ]{2,30}?)( più| piu)?")
+NON_CHIAMARE_MAI = re.compile(r"non (chiamarmi|telefonarmi|mi chiamare) (mai|più|piu|mai più|mai piu)( sul telefono)?|"
+                              r"(smetti|smettila|basta) (di )?(chiamarmi|telefonarmi)( sul telefono)?")
+CHIAMA_URGENZE = re.compile(rf"{_CHIAMAMI}( sul telefono)?( solo)? (per|se ci sono|quando ci sono) (le |delle )?(urgenze|emergenze|cose (urgenti|importanti))|"
+                            r"torna a (chiamarmi|telefonarmi)( per (le urgenze|le cose importanti))?")
+QUANDO_CHIAMI = re.compile(r"(quando|per cosa|in che casi|per chi|in quali casi) (mi )?(chiami|telefoni|chiameresti)( al telefono| sul telefono)?")
+NON_UNA_PERSONA = re.compile(r"(qualcuno|nessuno|tutti|chiunque|uno|una persona|qualcosa|un numero).*")
+# le scadenze (scadenze.py): elenco e «pagata», anche senza cervelli online
+_PERIODO = r"(oggi|domani|(in |entro )?questa settimana|(in |entro )?questo mese|(nei|in questi) prossimi giorni|a breve)"
+SCADENZE_CHIEDI = re.compile(rf"((che|quali)( sono)? |elenca |leggi |leggimi |dimmi |mostra |mostrami )?(le )?(mie |prossime )?scadenze( ho| ci sono)?( {_PERIODO})?|"
+                             rf"(che )?(cosa|bollette) (mi )?(scade|scadono|devo pagare|c (è|e) da pagare|ho da pagare)( {_PERIODO})?")
+SCADENZA_FATTA = re.compile(r"segna(la|mi)?( come)? (fatta|pagata) la scadenza (?P<cosa>.{3,90})|(ho|abbiamo) (già |gia |appena )?(pagato|rinnovato|saldato) (?P<cosa2>[a-zà-ù ]{3,50})")
 # chi l'ha creata: la risposta è sempre la stessa, e subito (config.CREATORE)
 CREATORE = re.compile(r"(ma )?(chi|chi e che|chi è che) (ti )?(ha|hanno|t ha) (creat[ao]|fatt[ao]|programmat[ao]|progettat[ao]|"
                       r"costruit[ao]|inventat[ao]|ideat[ao]|sviluppat[ao]|scritt[ao]|messo al mondo)( te)?|chi (e|è) (il tuo|la tua) "
@@ -345,6 +361,8 @@ PANNELLI = (
     ("chiavi", r"chiavi|cervelli", False),
     ("app_necessarie", r"app (necessarie|da installare)|programmi da installare", False),
     ("tutorial", r"tutorial|guida( interattiva)?", False),
+    ("migliorie", r"migliorie", False),
+    ("capacita", r"(tue |nuove )?capacit[aà]( su misura| nuove| imparate)?|(cose|funzioni) (che hai imparato|imparate|nuove|su misura)", False),
     ("impostazioni", r"impostazioni|aspetto|temi|tema|personalizzazione", True),
 )
 _CONTENITORE = r"(zona|pannello|sezione|schermata|scheda|finestra|parte|pagina|menu)"
@@ -500,14 +518,19 @@ QUIZ = [("salta", r"salta|passo|non lo so|non (me lo |la )?ricordo|boh|la prossi
         ("punteggio", r"come (sto andando|vado)|(quanti|che) punt\w*|punteggio")]
 _MODI = {nome: [(azione, re.compile(espr)) for azione, espr in elenco]
          for nome, elenco in (("lettura", LETTURA), ("cucina", CUCINA), ("quiz", QUIZ))}
+# «le richieste mandamele sul telefono», «le domande falle solo sul PC», «non mandarmi le domande sul telefono»
+DOMANDE_DOVE = re.compile(r"(?P<non>non )?(?:(?:manda|mandami|fammi|chiedimi|mandarmi|farmi) )?(?:tutte )?(?:le |tutte le )?(?:richieste|domande|approvazioni|conferme|richieste e le approvazioni)"
+                          r"(?: (?:mandamele|fammele|mandale|falle|chiedimele|le voglio))? (?:anche )?(?P<solo>solo )?(?:sul|al|dal) (?:telefono|cellulare|(?P<pc>pc|computer))")
 # questi agiscono sui dati: solo con la trascrizione precisa e sapendo chi parla (non dal primo ascolto)
-CON_CHI_PARLA = {"ricorda_luogo", "guida_si", "guida_no", "settimana", "mese","telefono_appunti", "novita", "scena", "apri_sito", "spesa", "diario_scrivi", "concentrazione_avvia", "concentrazione_ferma",
+CON_CHI_PARLA = {"crescita", "domande", "domande_si", "domande_no", "ricorda_luogo", "guida_si", "guida_no", "settimana", "mese","telefono_appunti", "novita", "scena", "apri_sito", "spesa", "diario_scrivi", "concentrazione_avvia", "concentrazione_ferma",
                  "concentrazione_stato", "tel_chiama", "tel_naviga", "tel_scrivi", "apri_app", "apri_e_cammina", "scheda_leggi",
                  "approfondisci_ricerca", "approfondisci_confronta", "approfondisci_procedimento",
                  "approfondisci_spiega", "seguito_semplice", "seguito_esempio", "partita_avvia", "partita_annulla",
                  "partita_analizza", "partita_mostra", "finestra_riduci", "finestra_ingrandisci", "finestra_misura", "finestra_chiudi", "mani_finestre", "mani_modella", "mani_modello", "mani_ferma",
                  "finestra_desktop", "finestra_rimetti", "finestra_meta", "finestra_davanti", "finestra_angolo", "mani_indica",
                  "interprete", "discord_canale", "domotica", "arrivi_chi", "arrivi_leggi",
+                 "chiama_se", "non_chiamare_se", "chiamate_mai", "chiamate_urgenze", "chiamate_quando", "scadenze_elenco",
+                 "scadenza_fatta", "promemoria_fatto",
                  "rispondi_ultimo", "riattacca_telefono"}  # interprete: la lingua si capisce meglio dalla trascrizione precisa
 ARTICOLI = {"il", "lo", "la", "i", "gli", "le", "l", "un", "uno", "una", "del", "dello", "della", "dei", "degli", "delle",
             "dell", "po", "di", "anche"}
@@ -679,6 +702,20 @@ def pulisci(testo: str) -> str:
     return " ".join(p for p in parole if p not in {"morgana", "morgan"})
 
 
+def _comando_chiamate(frase: str) -> str:
+    """Le frasi su quando Morgana può chiamarlo: l'intento, o ""."""
+    if len(frase.split()) > 14:
+        return ""
+    for nome, espressione in (("chiama_se", CHIAMA_SE), ("non_chiamare_se", NON_CHIAMARE_SE)):
+        m = espressione.fullmatch(frase)
+        if m:
+            return "" if NON_UNA_PERSONA.fullmatch(m["chi"].strip()) else nome
+    for nome, espressione in (("chiamate_mai", NON_CHIAMARE_MAI), ("chiamate_urgenze", CHIAMA_URGENZE), ("chiamate_quando", QUANDO_CHIAMI)):
+        if espressione.fullmatch(frase):
+            return nome
+    return ""
+
+
 def riconosci(testo: str) -> tuple[str, str] | None:
     """(intento, frase pulita) se è un comando rapido; frasi lunghe o con richieste precise vanno al cervello."""
     from . import cucina, lettura, quiz, spese
@@ -691,8 +728,23 @@ def riconosci(testo: str) -> tuple[str, str] | None:
             for azione, espressione in _MODI[nome]:
                 if espressione.fullmatch(frase):
                     return f"{nome}_{azione}", frase
+    from . import insistenza
+
+    if "?" not in (testo or "") and insistenza.FATTO.fullmatch(frase) and insistenza.attive():
+        return "promemoria_fatto", frase  # risponde a un promemoria che insiste
     if DIARIO_SCRIVI.fullmatch(frase):
         return "diario_scrivi", (testo or "").strip()  # il testo originale, con maiuscole e punteggiatura
+    urgenza = _comando_chiamate(frase)
+    if urgenza:
+        return urgenza, frase
+    if len(frase.split()) <= 10 and SCADENZE_CHIEDI.fullmatch(frase):
+        return "scadenze_elenco", frase
+    m = SCADENZA_FATTA.fullmatch(frase)
+    if m and "?" not in testo:
+        from . import scadenze
+
+        if len(scadenze.trova(m["cosa"] or m["cosa2"])) == 1:
+            return "scadenza_fatta", m["cosa"] or m["cosa2"]
     if TEL_SCRIVI.match((testo or "").strip()):
         return "tel_scrivi", (testo or "").strip()
     if RISPONDI_ULTIMO.fullmatch(frase):  # «rispondigli che arrivo»: a chi ha scritto per ultimo su WhatsApp
@@ -713,6 +765,17 @@ def riconosci(testo: str) -> tuple[str, str] | None:
             return "hud_grandezza", frase
     if len(frase.split()) <= 6 and CHI_SEI.fullmatch(frase):
         return "chi_sei", frase
+    if len(frase.split()) <= 11:
+        from . import approvazioni, crescita, limiti
+
+        piana = limiti.semplice(frase).strip(" .,;:?!-")
+        if crescita.CHIEDE.fullmatch(piana):
+            return "crescita", frase
+        if approvazioni.CHIEDE.fullmatch(piana):
+            return "domande", frase
+        dove = DOMANDE_DOVE.fullmatch(piana)
+        if dove:
+            return "domande_no" if dove.group("solo") or dove.group("non") else "domande_si", frase
     if len(frase.split()) <= 8 and NOVITA.fullmatch(frase) and not ARRIVI_CHI.fullmatch(frase):
         return "novita", frase
     if len(frase.split()) <= 8 and TROVA_TELEFONO.fullmatch(frase):
@@ -909,6 +972,32 @@ async def esegui(intento: str, frase: str, ctx=None) -> str | dict | None:
     adesso = datetime.now()
     if intento in CON_CHI_PARLA and ctx is None:
         return None
+    if intento in ("chiama_se", "non_chiamare_se", "chiamate_mai", "chiamate_urgenze", "chiamate_quando", "scadenze_elenco",
+                   "scadenza_fatta", "promemoria_fatto"):
+        if ctx.livello == "ospite":
+            return None  # un ospite non cambia le abitudini di casa: ci pensa il cervello, che sa spiegarlo
+        from . import insistenza, scadenze, urgenze
+
+        if intento == "promemoria_fatto":
+            return insistenza.fatto() or None
+        if intento == "scadenza_fatta":
+            return scadenze.fatta(frase)
+        if intento == "scadenze_elenco":
+            giorni = next((n for parola, n in (("oggi", 0), ("domani", 1), ("settimana", 7), ("prossimi giorni", 7), ("a breve", 7), ("mese", 31))
+                           if parola in frase), None)
+            return scadenze.a_voce(giorni)
+        if intento == "chiama_se":
+            m = CHIAMA_SE.fullmatch(frase)
+            return urgenze.scegli(m["chi"], True if m["n1"] or m["n2"] else None)
+        if intento == "non_chiamare_se":
+            return urgenze.togli(NON_CHIAMARE_SE.fullmatch(frase)["chi"])
+        if intento == "chiamate_mai":
+            urgenze.imposta("mai")
+            return ("Va bene: non ti chiamo più da sola, le cose importanti te le scrivo. Restano le chiamate che chiedi tu, tipo "
+                    "«chiamami alle 7».")
+        if intento == "chiamate_urgenze":
+            urgenze.imposta("urgenze")
+        return urgenze.a_parole()
     if intento in ("iniziativa_no", "iniziativa_si"):
         from . import apprendimento
 
@@ -1138,6 +1227,11 @@ async def esegui(intento: str, frase: str, ctx=None) -> str | dict | None:
         if intento == "arrivi_leggi":
             chi = (ARRIVI_LEGGI.fullmatch(frase).group("chi") or "").strip()
         tipo = "email" if re.search(r"\b(email|mail|posta)\b", frase) else "whatsapp" if "whatsapp" in frase else ""
+        if tipo == "email":
+            from . import posta_gmail
+
+            if posta_gmail.collegata():
+                return None  # la casella vera, divisa tra importanti e no: ci pensa il cervello con posta controlla
         elenco = arrivi.ultimi(3 if intento == "arrivi_leggi" else 8, tipo, chi)
         if not elenco:
             # niente nel registro (Morgana appena accesa, o notifiche di Gmail spente): come prima, ci pensa il cervello,
@@ -1282,6 +1376,18 @@ async def esegui(intento: str, frase: str, ctx=None) -> str | dict | None:
             return None  # niente app collegata, o una voce che non può: decide il cervello
         r = await cellulare.comanda("riattacca", {}, attesa=8)
         return r["testo"]
+    if intento in ("crescita", "domande", "domande_si", "domande_no"):  # cosa ha cambiato di sé, e cosa aspetta da lui
+        from . import approvazioni, crescita
+
+        if ctx is None or ctx.livello != "proprietario":
+            return None
+        if intento == "crescita":
+            return crescita.a_voce()
+        if intento == "domande":
+            return approvazioni.a_voce()
+        approvazioni.imposta_telefono(intento == "domande_si")
+        return ("Va bene: quando mi serve il tuo sì te lo chiedo anche sul telefono, con i pulsanti." if intento == "domande_si"
+                else "Va bene: le domande te le faccio solo sul PC.")
     if intento == "novita":
         from . import conoscenze
 

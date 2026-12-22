@@ -153,7 +153,7 @@ PROVIDER = {
         "url": "https://api.groq.com/openai/v1",
         "chiave": "GROQ_API_KEY",
         "modello": env("GROQ_MODELLO_3", "qwen/qwen3.8-27b"),
-        "visione": "",
+        "visione": "qwen/qwen3.8-27b",  # sa anche guardare le immagini: una riserva in più quando quelli di Google sono finiti
     },
     # Google: con la stessa chiave gratuita ogni modello ha la sua quota (come i tre di Groq). I Flash 3.x
     # rispondono in 1-2 secondi e usano bene gli strumenti (il vecchio flash-lite ci metteva 20)
@@ -206,7 +206,8 @@ ORDINE_PROVIDER = env("ORDINE_PROVIDER", ORDINE_BASE)
 if "gemini2" not in ORDINE_PROVIDER.replace(" ", "") and set(ORDINE_PROVIDER.replace(" ", "").split(",")) <= set(
         ORDINE_BASE.split(",")):
     ORDINE_PROVIDER = ORDINE_BASE
-ORDINE_VISIONE = env("ORDINE_VISIONE", "gemini,gemini2,gemini3,openrouter,ollama")
-if ORDINE_VISIONE.replace(" ", "") == "gemini,openrouter,ollama":
-    ORDINE_VISIONE = "gemini,gemini2,gemini3,openrouter,ollama"
+VISIONE_BASE = "gemini,gemini2,gemini3,gemini4,groq3,openrouter,ollama"
+ORDINE_VISIONE = env("ORDINE_VISIONE", VISIONE_BASE)
+if ORDINE_VISIONE.replace(" ", "") in ("gemini,openrouter,ollama", "gemini,gemini2,gemini3,openrouter,ollama"):  # gli ordini di prima
+    ORDINE_VISIONE = VISIONE_BASE
 OLLAMA_ATTIVO = env_si("OLLAMA_ATTIVO", False)

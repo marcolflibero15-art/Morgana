@@ -288,8 +288,10 @@ def chiudi(nome_o_pid: str) -> str:
 
 
 # --- Sorveglianza continua --------------------------------------------------------------
-async def ciclo(notifica, richiedi_conferma):
+async def ciclo(notifica):
     """Ogni 5 secondi controlla il PC e avvisa in caso di sovraccarico o programmi bloccati."""
+    from . import approvazioni
+
     await asyncio.to_thread(campiona)
     cpu_alta_da = None
     ultimo_avviso: dict[str, float] = {}
@@ -324,21 +326,20 @@ async def ciclo(notifica, richiedi_conferma):
                 if colpevole and config.OTTIMIZZAZIONE_AUTOMATICA:
                     esito = await asyncio.to_thread(cambia_priorita, str(colpevole["pid"]), True)
                     await notifica(f"Il processore è al massimo da più di un minuto. {esito} "
-                                   "Così il resto del sistema resta reattivo.", "sistema", importante=True)
+                                   "Così il resto del sistema resta reattivo.", "sistema")
                 elif colpevole:
-                    await notifica(f"Il processore è al {s['cpu']:.0f}% da più di un minuto, soprattutto per "
-                                   f"{colpevole['nome']}. Vuoi che ne abbassi la priorità?", "sistema", importante=True)
+                    await approvazioni.chiedi("subito", f"Il processore è al {s['cpu']:.0f}% da più di un minuto, soprattutto per "
+                                              f"{colpevole['nome']}. Vuoi che ne abbassi la priorità?", f"rallentare {colpevole['nome']}",
+                                              esegui=lambda n=str(colpevole["pid"]): asyncio.to_thread(cambia_priorita, n, True), categoria="sistema")
             # RAM quasi piena
             if s["ram"] > 92 and puo_avvisare("ram", 15):
                 pesante = next((p for p in s["top_ram"] if p["nome"].lower() not in PROTETTI
                                 and p["pid"] not in _MIEI_PID), None)
                 if pesante:
-                    richiedi_conferma("pc", f"chiudere {pesante['nome']} per liberare memoria",
-                                      lambda n=pesante["nome"]: asyncio.to_thread(chiudi, n))
-                    await notifica(f"Attenzione: la memoria RAM è piena al {s['ram']:.0f}% e il sistema rischia "
-                                   f"di bloccarsi. Il programma più pesante è {pesante['nome']} "
-                                   f"({pesante['ram_mb']} MB). Vuoi che lo chiuda?", "sistema", importante=True,
-                                   conferma=True)
+                    await approvazioni.chiedi("subito", f"Attenzione: la memoria RAM è piena al {s['ram']:.0f}% e il sistema rischia "
+                                              f"di bloccarsi. Il programma più pesante è {pesante['nome']} "
+                                              f"({pesante['ram_mb']} MB). Vuoi che lo chiuda?", f"chiudere {pesante['nome']} per liberare memoria",
+                                              esegui=lambda n=pesante["nome"]: asyncio.to_thread(chiudi, n), categoria="sistema")
             # Disco quasi pieno
             # (ogni 3 giorni; ogni giorno se restano meno di 15 GB, quando Windows rischia davvero di bloccarsi)
             for d in s["dischi"]:
@@ -363,10 +364,9 @@ async def ciclo(notifica, richiedi_conferma):
                     # se l'utente non ha risposto, non gli interessa (era la stessa domanda a ogni accensione)
                     if bloccati_da[p["pid"]] >= 3 and puo_avvisare(f"blocco:{p['nome'].lower()}", 3 * 24 * 60,
                                                                    ricorda=True):
-                        richiedi_conferma("pc", f"chiudere {p['nome']} che non risponde",
-                                          lambda pid=p["pid"]: asyncio.to_thread(chiudi, str(pid)))
-                        await notifica(f"{p['nome']} non risponde da un po'. Vuoi che lo chiuda io? "
-                                       "Eventuali dati non salvati in quel programma andrebbero persi.", "sistema",
-                                       conferma=True)
+                        await approvazioni.chiedi("subito", f"{p['nome']} non risponde da un po'. Vuoi che lo chiuda io? "
+                                                  "Eventuali dati non salvati in quel programma andrebbero persi.",
+                                                  f"chiudere {p['nome']} che non risponde",
+                                                  esegui=lambda pid=p["pid"]: asyncio.to_thread(chiudi, str(pid)), categoria="sistema")
         except Exception:
             log.exception("Errore nel controllo del sistema")

@@ -72,7 +72,8 @@ def server_attivo() -> bool:
 def avvia_server() -> uvicorn.Server:
     # con l'app del telefono attiva, Morgana si fa trovare anche dagli altri dispositivi di casa (protetta dalla chiave)
     host = "0.0.0.0" if config.TELEFONO else "127.0.0.1"
-    server = uvicorn.Server(uvicorn.Config(app, host=host, port=config.PORTA, log_level="warning", log_config=None))
+    server = uvicorn.Server(uvicorn.Config(app, host=host, port=config.PORTA, log_level="warning", log_config=None,
+                                           ws_ping_interval=20, ws_ping_timeout=60))  # un telefono che dorme risponde tardi
     filo = threading.Thread(target=server.run, daemon=True)
     filo.start()
     # Con il PC appena acceso e carico (Steam, browser, giochi che partono insieme) il server ha messo più
@@ -1012,6 +1013,41 @@ def pagina_visore() -> dict:
             "pronta": visore.evaluate_js("document.readyState") == "complete"}
 
 
+CASELLA_GMAIL = """
+(() => {
+  const host = location.hostname;
+  if (host === 'accounts.google.com') return { gmail: true, accesso: true, righe: [] };
+  if (!/(^|\\.)mail\\.google\\.com$/.test(host)) return { gmail: false, righe: [] };
+  const tab = document.querySelector('[role=tab][aria-selected=true]');
+  const scheda = tab ? (tab.getAttribute('aria-label') || tab.innerText || '') : '';
+  const righe = [...document.querySelectorAll('tr.zA')].slice(0, 50).map((r) => {
+    const t = (sel) => ((r.querySelector(sel) || {}).innerText || '').trim();
+    const chi = r.querySelector('[email]');
+    const ora = r.querySelector('.xW span[title]') || r.querySelector('.xW span');
+    return {
+      mittente: ((chi && (chi.getAttribute('name') || chi.innerText)) || t('.yX') || '').trim().slice(0, 80),
+      indirizzo: ((chi && chi.getAttribute('email')) || '').trim().toLowerCase().slice(0, 120),
+      oggetto: (t('.bog') || t('.y6')).slice(0, 200),
+      anteprima: t('.y2').replace(/^[\\s\\-\\u2013\\u2014]+/, '').slice(0, 200),
+      ora: ora ? ora.innerText.trim() : '',
+      non_letta: r.classList.contains('zE'),
+      stella: !!r.querySelector('.T-KT-Jp'),
+    };
+  }).filter((x) => x.mittente || x.oggetto);
+  return { gmail: true, accesso: false, scheda: scheda.trim().split('\\n')[0].slice(0, 40), righe };
+})()
+"""
+
+
+def casella_visore() -> dict:
+    """La casella di Gmail aperta nel Visore, letta dalla pagina (posta.py): le righe dell'elenco (chi, indirizzo,
+    oggetto, anteprima, ora, da leggere, stella), la scheda (Principale, Promozioni…) e se chiede di accedere.
+    {} se il Visore è chiuso o mostra altro."""
+    if visore is None or not _visore_visibile or not _visore_esterno:
+        return {}
+    return visore.evaluate_js(CASELLA_GMAIL) or {}
+
+
 def _sorveglia_visore():
     """Con il mouse sopra il Visore è del tutto opaco (si legge e si clicca bene); altrimenti lascia intravedere
     ciò che c'è sotto."""
@@ -1326,6 +1362,7 @@ def principale():
                           "hud_stato": stato_hud, "visore": mostra_visore, "visore_web": visore_web,
                           "nascondi_visore": nascondi_visore, "visore_visibile": visore_visibile,
                           "pagina_visore": pagina_visore, "indirizzo_visore": indirizzo_visore,
+                          "casella_visore": casella_visore,
                           "video_numero": video_numero, "misura_visore": cambia_misura_visore,
                           "dopo_apertura": dopo_apertura, "hud_sposta": hud_sposta, "hud_grandezza": hud_grandezza,
                           "hud_figura": hud_figura_attiva, "finestra_misura": finestra_misura,

@@ -193,12 +193,17 @@ def prossima_volta(quando: float, ripeti: str, dopo: float | None = None) -> flo
 
 
 SEGNO_CHIAMATA = "📞 "  # un promemoria con questo davanti arriva sul telefono come una chiamata
+SEGNO_SCADENZA = "⏳ "  # l'avviso di una scadenza (scadenze.py): non è un impegno a quell'ora, è un «ricordati»
 SEGNO_COMPITO = "🤖 "  # un «compito programmato»: a quell'ora Morgana FA la richiesta (meteo e notizie, un controllo…)
 
 
 def impegno_con_chiamata(testo: str) -> tuple[str, bool]:
     """(testo senza il segno, se va fatto come chiamata sul telefono)."""
     return (testo[len(SEGNO_CHIAMATA):], True) if testo.startswith(SEGNO_CHIAMATA) else (testo, False)
+
+
+def e_scadenza(testo: str) -> bool:
+    return impegno_con_chiamata(testo)[0].startswith(SEGNO_SCADENZA)
 
 
 def e_timer(testo: str) -> bool:
@@ -213,8 +218,8 @@ def impegni_tra(da: float, a: float, timer: bool = False) -> list[dict]:
 
 
 def impegni_suoi(da: float, a: float) -> list[dict]:
-    """Come impegni_tra, senza i compiti programmati: quelli li fa Morgana, non sono impegni dell'utente."""
-    return [i for i in impegni_tra(da, a) if not i["testo"].startswith(SEGNO_COMPITO)]
+    """Come impegni_tra, senza i compiti programmati (li fa Morgana) e senza gli avvisi delle scadenze (scadenze.py)."""
+    return [i for i in impegni_tra(da, a) if not i["testo"].startswith(SEGNO_COMPITO) and not e_scadenza(i["testo"])]
 
 
 def _parole_impegno(testo: str) -> set[str]:
@@ -253,14 +258,15 @@ def impegni_da_chiamare(adesso: float, anticipo: float = 7200, ritardo: float = 
     # niente timer, niente «svegliami alle 7 / chiamami alle 8» (squillano già all'ora giusta) e niente compiti
     # programmati (non sono impegni dell'utente: li fa Morgana)
     return [dict(r) for r in righe if not e_timer(r["testo"])
-            and not r["testo"].startswith((SEGNO_CHIAMATA, SEGNO_COMPITO))]
+            and not r["testo"].startswith((SEGNO_CHIAMATA, SEGNO_COMPITO, SEGNO_SCADENZA))]
 
 
 def impegni_da_preavvisare(adesso: float, anticipo: float = 900) -> list[dict]:
     """Impegni fissati con almeno un'ora di anticipo: un quarto d'ora prima arriva un preavviso."""
     righe = _esegui("SELECT id, testo, quando FROM impegni WHERE avvisato = 0 AND quando > ? AND quando <= ? "
                     "AND creato < quando - 3600 ORDER BY quando", (adesso, adesso + anticipo), tutti=True)
-    return [dict(r) for r in righe if not r["testo"].startswith(SEGNO_COMPITO)]  # un compito non si preannuncia
+    # un compito e l'avviso di una scadenza non si preannunciano
+    return [dict(r) for r in righe if not r["testo"].startswith(SEGNO_COMPITO) and not e_scadenza(r["testo"])]
 
 
 def stato_impegno(ident: int) -> int | None:
@@ -309,6 +315,7 @@ def cancella_impegni(testo: str) -> int:
     with _lock:
         righe = _conn.execute("SELECT id, testo, quando FROM impegni WHERE avvisato = 0 AND testo LIKE ?",
                               (f"%{testo.strip()}%",)).fetchall()
+        righe = [r for r in righe if not e_scadenza(r["testo"])]  # quelli li toglie scadenze.py, con la loro scadenza
         _conn.executemany("DELETE FROM impegni WHERE id = ?", [(r["id"],) for r in righe])
         _conn.commit()
     _segna_impegni_cancellati(righe)

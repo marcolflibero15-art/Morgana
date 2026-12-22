@@ -19,7 +19,24 @@ import sys
 
 LAVORO = os.path.realpath(sys.argv[1])
 PROGRAMMA = sys.argv[2]
-RAM_MASSIMA = 4 * 1024 ** 3  # 4 GB: bastano per tabelle e grafici, non per bloccare il PC
+
+
+def _ram_massima() -> int:
+    """Un terzo della memoria di questo computer, tra 1,5 e 8 GB: basta per tabelle e grafici e non blocca il PC."""
+    gb, totale = 1024 ** 3, 0
+    if sys.platform == "win32":
+        import ctypes
+
+        class Memoria(ctypes.Structure):
+            _fields_ = [("lunga", ctypes.c_ulong), ("carico", ctypes.c_ulong)] + [(n, ctypes.c_ulonglong) for n in "abcdefg"]
+
+        m = Memoria(lunga=ctypes.sizeof(Memoria))
+        if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(m)):
+            totale = m.a
+    return int(min(8 * gb, max(1.5 * gb, totale / 3))) if totale else 4 * gb
+
+
+RAM_MASSIMA = _ram_massima()
 
 
 def _recinto():

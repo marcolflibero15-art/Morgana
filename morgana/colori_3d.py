@@ -38,20 +38,25 @@ def _vicini(a: np.ndarray, quale) -> np.ndarray:
 
 
 def _immagine(percorso: Path, lato: int = 768) -> tuple[np.ndarray, np.ndarray]:
-    """L'immagine (0..1) e la maschera dell'oggetto: tutto quello che non è lo sfondo bianco."""
-    img = Image.open(percorso).convert("RGB")
+    """L'immagine (0..1) e la maschera dell'oggetto: quella già ritagliata, se c'è; se no quello che non è bianco."""
+    img = Image.open(percorso)
+    img = img.convert("RGBA" if "A" in img.getbands() else "RGB")
     s = lato / max(img.size)
     if s < 1:
         img = img.resize((round(img.width * s), round(img.height * s)), Image.LANCZOS)
     a = np.asarray(img).astype(np.float32) / 255
+    if a.shape[2] == 4 and (a[..., 3] < 0.5).mean() > 0.02:
+        oggetto = _vicini(a[..., 3] > 0.6, np.min)  # un pixel più dentro: il bordo ha ancora un po' di sfondo
+        return a[..., :3] * a[..., 3:] + (1 - a[..., 3:]), oggetto
+    a = a[..., :3]
     oggetto = (a.min(axis=2) < 0.9) | (a.max(axis=2) - a.min(axis=2) > 0.1)
     oggetto = _vicini(_vicini(oggetto, np.min), np.max)  # via i puntini sparsi
     return a, oggetto
 
 
-def _riempi_sfondo(a: np.ndarray, oggetto: np.ndarray, passi: int = 14) -> np.ndarray:
+def _riempi_sfondo(a: np.ndarray, oggetto: np.ndarray, passi: int = 14) -> tuple[np.ndarray, np.ndarray]:
     """Lo sfondo prende il colore dell'oggetto più vicino: un punto del modello che cade appena fuori dalla sagoma
-    (capita sui bordi) prende il colore del bordo, non il bianco dello sfondo."""
+    (capita sui bordi) prende il colore del bordo, non il bianco dello sfondo. Restituisce anche fin dove il colore si sa."""
     col, noto = a.copy(), oggetto.copy()
     h, w = noto.shape
     for _ in range(passi):
@@ -67,7 +72,7 @@ def _riempi_sfondo(a: np.ndarray, oggetto: np.ndarray, passi: int = 14) -> np.nd
         nuovi = ~noto & (quanti > 0)
         col[nuovi] = somma[nuovi] / quanti[nuovi, None]
         noto |= nuovi
-    return col
+    return col, noto
 
 
 # --- La vista -------------------------------------------------------------------------------------------------------
@@ -148,9 +153,10 @@ def _simmetria(punti: np.ndarray) -> int | None:
     return migliore if voti[migliore] > 0.85 else None
 
 
-def colora(stl: Path, immagine: Path, base: bool = False) -> Path | None:
+def colora(stl: Path, immagine: Path, base: bool | float = False, vista: dict | None = None) -> Path | None:
     """Scrive «nome.colori.png» accanto allo STL. None se la vista non si trova con sicurezza (i colori sarebbero
-    sbagliati: il modello resta del suo colore unico)."""
+    sbagliati: il modello resta del suo colore unico). base: ha il piedistallo (o che parte dell'altezza è, da 0 a 1).
+    vista: {"giro", "inclina", "riquadro", "sagoma"} se si sa già da che parte la foto guarda il modello (rifinisci_3d)."""
     stl, immagine = Path(stl), Path(immagine)
     if not stl.exists() or not immagine.exists():
         return None
@@ -164,12 +170,19 @@ def colora(stl: Path, immagine: Path, base: bool = False) -> Path | None:
     angoli = tri.reshape(-1, 3)
     # il piedistallo (se c'è) non è nell'immagine: non conta per la sagoma e diventa grigio scuro
     zmin, zmax = angoli[:, 2].min(), angoli[:, 2].max()
-    soglia_base = zmin + max(3.0, (zmax - zmin) * 0.045) + 0.9 if base else -np.inf
+    if isinstance(base, float) and 0 < base < 1:
+        soglia_base = zmin + (zmax - zmin) * base + 0.2
+    else:
+        soglia_base = zmin + max(3.0, (zmax - zmin) * 0.045) + 0.9 if base else -np.inf
     campioni = _campioni(tri, 40000, caso)
     figura = campioni[campioni[:, 2] > soglia_base]
     if len(figura) < 500:
         return None
-    giro, alto, somiglianza = trova_vista(figura, oggetto)
+    if vista:
+        giro, alto, somiglianza = vista["giro"], vista["inclina"], vista["sagoma"]
+        figura = angoli[angoli[:, 2] > soglia_base]  # tutti i punti: gli estremi devono essere quelli veri
+    else:
+        giro, alto, somiglianza = trova_vista(figura, oggetto)
     if somiglianza < MINIMO_SAGOMA:
         log.info("Colori 3D: la sagoma non combacia abbastanza (%.2f): niente colori", somiglianza)
         return None
@@ -177,6 +190,8 @@ def colora(stl: Path, immagine: Path, base: bool = False) -> Path | None:
     h, w = oggetto.shape
     ys, xs = np.nonzero(oggetto)
     x0, x1, y0, y1 = xs.min(), xs.max(), ys.min(), ys.max()
+    if vista:  # che pezzo della foto occupa il modello (che può essere stato tagliato)
+        x0, x1, y0, y1 = (q * m for q, m in zip(vista["riquadro"], (w, w, h, h)))
     fx, fy, _ = _vista(figura, giro, alto)
     sx0, sxd, sy0, syd = fx.min(), np.ptp(fx) or 1, fy.min(), np.ptp(fy) or 1
 
@@ -200,7 +215,7 @@ def colora(stl: Path, immagine: Path, base: bool = False) -> Path | None:
     normali /= np.maximum(np.linalg.norm(normali, axis=1, keepdims=True), 1e-12)
     normali = np.repeat(normali, 3, axis=0)
     verso_occhio = np.array([0.0, -np.cos(alto), np.sin(alto)])
-    sfondo_pieno = _riempi_sfondo(a, oggetto)
+    sfondo_pieno, noto = _riempi_sfondo(a, oggetto)
 
     def visibili(p, n):
         u, v, d = sullo_schermo(p)
@@ -208,6 +223,7 @@ def colora(stl: Path, immagine: Path, base: bool = False) -> Path | None:
         nr = np.stack([n[:, 0] * c - n[:, 1] * s, n[:, 0] * s + n[:, 1] * c, n[:, 2]], 1)
         cu, cv = np.clip((u / gz).astype(int), 0, zw - 1), np.clip((v / gz).astype(int), 0, zh - 1)
         si = (d >= davanti[cv, cu] - margine) & (nr @ verso_occhio > 0.08) & (u >= 0) & (u < w) & (v >= 0) & (v < h)
+        si &= noto[np.clip(v.astype(int), 0, h - 1), np.clip(u.astype(int), 0, w - 1)]  # lì la foto l'oggetto non ce l'ha
         return si, u, v
 
     def colore(u, v):  # il colore della foto in quel punto, sfumato tra i quattro pixel vicini

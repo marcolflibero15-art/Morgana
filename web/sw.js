@@ -8,8 +8,8 @@
 // Il modello 3D (web/volto/*.vrm, quasi 7 MB) e le librerie 3D (web/lib) non si riscaricano a ogni apertura: il modello
 // ha la versione nell'indirizzo (?v=…), quindi resta nella copia finché il PC non ne ha uno nuovo (quello vecchio si
 // toglie); le librerie si usano dalla copia e si aggiornano in sottofondo.
-const COPIA = 'morgana-telefono-4';
-const GUSCIO = ['/telefono', '/static/telefono.js', '/static/plancia.js', '/static/ponte.js', '/static/temi.js', '/static/avatar2d.js', '/static/avatar_vrm.js',
+const COPIA = 'morgana-telefono-5';
+const GUSCIO = ['/telefono', '/static/telefono.js', '/static/plancia.js', '/static/ponte.js', '/static/parlato.js', '/static/temi.js', '/static/avatar2d.js', '/static/avatar_vrm.js',
                 '/static/icona.png', '/static/squillo.wav', '/manifest.webmanifest'];
 self.addEventListener('install', (e) => e.waitUntil(caches.open(COPIA)
   .then((c) => Promise.all(GUSCIO.map((u) => c.add(u).catch(() => {})))).then(() => self.skipWaiting())));
@@ -79,22 +79,25 @@ self.addEventListener('fetch', (e) => {
 
 const SQUILLI = 8, OGNI_MS = 4500;
 const aspetta = (ms) => new Promise((r) => setTimeout(r, ms));
+const DOMANDA = /^(approva|rifiuta) ([0-9a-f]{8})$/;  // il «sì» o il «no» a una domanda di Morgana, direttamente dalla notifica
 
 self.addEventListener('push', (evento) => {
   let d = {};
   try { d = evento.data ? evento.data.json() : {}; } catch { d = { testo: evento.data ? evento.data.text() : '' }; }
   const chiamata = d.tipo === 'chiamata';
+  const risposte = chiamata ? [] : (d.azioni || []).filter((a) => DOMANDA.test(a.comando || '')).slice(0, 2);
   const mostra = () => self.registration.showNotification(chiamata ? '📞 Morgana ti sta chiamando' : (d.titolo || 'Morgana'), {
     body: d.testo || '',
     icon: '/static/icona.png',
     badge: '/static/icona.png',
-    tag: chiamata ? 'chiamata' : 'avviso',
+    tag: chiamata ? 'chiamata' : risposte.length ? `domanda-${DOMANDA.exec(risposte[0].comando)[2]}` : 'avviso',
     renotify: true,
     silent: false,
-    requireInteraction: chiamata,
+    requireInteraction: chiamata || risposte.length > 0,
     vibrate: chiamata ? [700, 300, 700, 300, 700, 300, 700] : [200, 100, 200],
     data: { url: d.url || '/telefono' },
-    actions: chiamata ? [{ action: 'rispondi', title: '✅ Rispondi' }, { action: 'rifiuta', title: '❌ Rifiuta' }] : [],
+    actions: chiamata ? [{ action: 'rispondi', title: '✅ Rispondi' }, { action: 'rifiuta', title: '❌ Rifiuta' }]
+      : risposte.map((a) => ({ action: a.comando, title: a.etichetta })),
   });
   evento.waitUntil((async () => {
     if (chiamata) {
@@ -124,6 +127,19 @@ self.addEventListener('push', (evento) => {
 self.addEventListener('notificationclick', (evento) => {
   evento.notification.close();
   if (evento.action === 'rifiuta') return;
+  const risposta = DOMANDA.exec(evento.action || '');
+  if (risposta) {  // si risponde senza aprire l'app: arriva al PC, e la notifica dice com'è andata
+    evento.waitUntil((async () => {
+      let testo = 'Non riesco a raggiungere il PC: apri Morgana e riprova.';
+      try {
+        const r = await fetch('/api/approvazioni', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ codice: risposta[2], si: risposta[1] === 'approva' }) });
+        testo = (await r.json()).testo || testo;
+      } catch { /* PC spento */ }
+      await self.registration.showNotification('Morgana', { body: testo, icon: '/static/icona.png', badge: '/static/icona.png', tag: `domanda-${risposta[2]}`, data: { url: `/telefono?domanda=${risposta[2]}` } });
+    })());
+    return;
+  }
   const url = evento.notification.data?.url || '/telefono';
   evento.waitUntil((async () => {
     const finestre = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });

@@ -86,7 +86,7 @@ async def vista(b64: str, domanda: str, max_token: int = 500) -> str:
 
     msg, _ = await llm.chat([{"role": "user", "content": [
         {"type": "text", "text": domanda}, {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{b64}"}}]}],
-        visione=True, max_token=max_token, temperatura=0)
+        visione=True, max_token=max_token, temperatura=0, solo=llm.PRECISI)
     return re.sub(r"<think>.*?</think>", "", msg.content or "", flags=re.S).strip()
 
 

@@ -1,6 +1,6 @@
 """Ricerche, spiegazioni e analisi, come un buon insegnante: Morgana cerca su più motori, legge le pagine migliori
 (solo i paragrafi che c'entrano) e scrive una scheda ordinata, mostrata nel pannello con le fonti, di cui dice a
-voce il succo. Tutto con servizi gratuiti: la ricerca è DuckDuckGo/Bing (libreria ddgs), la scrittura il cervello.
+voce il succo. Tutto con servizi gratuiti: la ricerca è DuckDuckGo, Yahoo e altri (libreria ddgs), la scrittura il cervello.
 """
 import asyncio
 import json
@@ -13,9 +13,11 @@ from urllib.parse import urlparse
 from . import lettura, llm, memoria
 
 log = logging.getLogger("morgana.ricerca")
-# se uno non risponde (capita) si passa al successivo. DuckDuckGo e Brave a volte rispondono «No results found» a
-# tutto (anche per giorni): Bing, tornato nella libreria ddgs, subito dopo il primo
-MOTORI = ("duckduckgo", "bing", "brave", "auto")
+# motore e zona: se uno non risponde (capita, anche per giorni) si passa al successivo. Yahoo senza la zona italiana trova lo stesso
+# le pagine italiane, e una ricerca andata a vuoto con una zona spesso riesce con l'altra; Brave a volte dà indirizzi interni che
+# non si aprono (vedi _apribili)
+MOTORI = (("yahoo", "us-en"), ("yahoo", "wt-wt"), ("duckduckgo", "it-it"), ("brave", "it-it"), ("mojeek", "it-it"), ("startpage", "it-it"))
+_ultimo_buono = 0  # il motore che ha risposto l'ultima volta: si comincia da lui
 # siti che non si lasciano leggere da un programma (Wikipedia chiede un indirizzo di contatto) o fatti solo di video
 NON_LEGGIBILI = re.compile(r"wikipedia\.org|youtube\.com|youtu\.be|facebook\.com|instagram\.com|tiktok\.com|"
                            r"(^|\.)x\.com|twitter\.com|reddit\.com|amazon\.", re.I)
@@ -58,15 +60,27 @@ def _parole(testo: str) -> set[str]:
     return {p[:5] for p in re.findall(r"[a-zà-ù0-9]{3,}", (testo or "").lower()) if p not in VUOTE}
 
 
+def _apribili(risultati: list[dict] | None) -> list[dict]:
+    """Solo i risultati con un indirizzo vero di un sito."""
+    return [r for r in risultati or [] if re.match(r"https?://[^/\s]+\.[^/\s]+", str(r.get("href") or r.get("url") or ""))]
+
+
 def _cerca_sync(domanda: str, quanti: int) -> list[dict]:
+    global _ultimo_buono
     from ddgs import DDGS
 
     errore = None
-    for motore in MOTORI:
+    giro = sorted(range(len(MOTORI)), key=lambda n: (n != _ultimo_buono, n))
+    for volta, n in enumerate(giro + giro[:2]):  # se nessuno risponde, i primi due ci riprovano: spesso era un momento
+        if volta == len(giro):
+            time.sleep(1.5)
+        motore, zona = MOTORI[n]
         try:
-            risultati = DDGS(timeout=8).text(domanda, region="it-it", max_results=quanti, backend=motore)
+            risultati = _apribili(DDGS(timeout=8).text(domanda, region=zona, max_results=quanti, backend=motore))
             if risultati:
+                _ultimo_buono = n
                 return risultati
+            log.info("Ricerca con %s: nessun indirizzo apribile", motore)
         except Exception as e:  # «No results found», limite di richieste, motore che non risponde
             errore = e
             log.info("Ricerca con %s non riuscita: %s", motore, e)

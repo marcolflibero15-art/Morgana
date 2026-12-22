@@ -68,6 +68,20 @@ class Servizio : Service() {
             }
         }
 
+        /** Suona la sveglia del collegamento (Ritorno): se il PC non c'è si riprova subito, se c'è si controlla che sia vivo. */
+        fun controlla(c: Context) {
+            val s = istanza
+            if (s != null) {
+                s.h.post { s.controllaCollegamento() }
+                return
+            }
+            try {
+                avvia(c)
+            } catch (e: Exception) {
+                // Android non lo lascia partire da chiuso: riparte aprendo l'app
+            }
+        }
+
         fun canali(c: Context) {
             val nm = c.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
             nm.createNotificationChannel(NotificationChannel(CANALE_SERVIZIO, "Collegamento al PC", NotificationManager.IMPORTANCE_MIN))
@@ -102,6 +116,7 @@ class Servizio : Service() {
     private val doppio = DoppioTocco(DOPPIO_TOCCO_MS)
     private val schermo = object : BroadcastReceiver() {
         override fun onReceive(c: Context, i: Intent) {
+            if (i.action == Intent.ACTION_SCREEN_ON && ws == null) controllaCollegamento()
             val am = getSystemService(Context.AUDIO_SERVICE) as AudioManager
             val inChiamata = am.mode == AudioManager.MODE_IN_CALL || am.mode == AudioManager.MODE_IN_COMMUNICATION ||
                 am.mode == AudioManager.MODE_RINGTONE
@@ -157,6 +172,7 @@ class Servizio : Service() {
         else registerReceiver(auto, filtroAuto)
         Luoghi.registra(this)
         osservaCalendario()
+        Ritorno.metti(this)
         collega()
     }
 
@@ -263,6 +279,7 @@ class Servizio : Service() {
             }
         }
         h.removeCallbacks(riprova)
+        Ritorno.togli(this)
         ws?.close(1000, "fine")
         ascoltoNtfy?.cancel()
         if (istanza === this) istanza = null
@@ -287,6 +304,18 @@ class Servizio : Service() {
 
     private fun stato(testo: String) {
         (getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).notify(ID_FISSA, notificaFissa(testo))
+    }
+
+    /** Il telefono dormiva e i tentativi erano fermi: si ricomincia da capo, senza aspettare. */
+    private fun controllaCollegamento() {
+        if (fermo) return
+        Ritorno.metti(this)
+        val c = ws
+        if (c == null) {
+            h.removeCallbacks(riprova)
+            attesa = 2_000L
+            collega()
+        } else if (connesso) c.send("{}")  // se il collegamento è morto senza dirlo, così viene fuori
     }
 
     private fun collega() {

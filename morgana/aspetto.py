@@ -32,7 +32,7 @@ TASTI = {
     "btn-casa": "🏠 Casa",
     "btn-trading": "📈 Trading", "btn-spese": "💶 Spese", "btn-focus": "🎯 Focus", "btn-diario": "📔 Diario",
     "btn-giochi": "🎮 Giochi", "btn-sistema": "🖥️ PC", "btn-occhio": "👁️ Occhio", "btn-telefono": "📲 Telefono",
-    "btn-ologramma": "🛸 Ologramma",
+    "btn-ologramma": "🛸 Ologramma", "btn-migliorie": "🧩 Migliorie",
 }  # (la voce e il tutorial stanno in cima alle Impostazioni)
 # chat: la colonna della conversazione a sinistra. Nascosta, resta la riga per scrivere e le risposte si leggono nei
 # sottotitoli sotto di lei

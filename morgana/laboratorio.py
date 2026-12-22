@@ -19,7 +19,7 @@ import tempfile
 import time
 from pathlib import Path
 
-from . import config, llm
+from . import config, dispositivo, llm
 
 log = logging.getLogger("morgana.laboratorio")
 DOCUMENTI = config.PROGETTI / "Documenti"
@@ -128,15 +128,15 @@ def _python() -> str:
 def _esegui(lavoro: Path, programma: str) -> tuple[int, str, str]:
     (lavoro / "programma.py").write_text(programma, encoding="utf-8")
     GRAFICI_CACHE.mkdir(parents=True, exist_ok=True)
-    guardia = Path(__file__).with_name("laboratorio_guardia.py")
+    guardia, tempo = Path(__file__).with_name("laboratorio_guardia.py"), dispositivo.attesa(TEMPO_MASSIMO)  # un PC lento ci mette di più
     try:
         r = subprocess.run([_python(), "-I", str(guardia), str(lavoro), str(lavoro / "programma.py"),
                             str(GRAFICI_CACHE)], cwd=str(lavoro), capture_output=True, text=True, encoding="utf-8",
-                           errors="replace", timeout=TEMPO_MASSIMO, env=_ambiente(lavoro), creationflags=SENZA_FINESTRA)
+                           errors="replace", timeout=tempo, env=_ambiente(lavoro), creationflags=SENZA_FINESTRA)
         return r.returncode, r.stdout, r.stderr
     except subprocess.TimeoutExpired as e:
         uscita = e.stdout.decode("utf-8", "replace") if isinstance(e.stdout, bytes) else (e.stdout or "")
-        return -1, uscita, f"Il programma ci ha messo più di {TEMPO_MASSIMO} secondi ed è stato fermato."
+        return -1, uscita, f"Il programma ci ha messo più di {tempo:.0f} secondi ed è stato fermato."
 
 
 def _prodotti(lavoro: Path, prima: set) -> list[Path]:

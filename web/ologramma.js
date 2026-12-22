@@ -9,9 +9,9 @@ import * as THREE from 'three';
 import { STLLoader } from 'three/addons/loaders/STLLoader.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { OBJLoader } from 'three/addons/loaders/OBJLoader.js';
-import { MeshSurfaceSampler } from 'three/addons/math/MeshSurfaceSampler.js';
-import { mergeGeometries, mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
-import { lisciatoreMani, previsore, ritmo, VIDEO_MANI } from './mani_lisce.js';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { saldaVertici, spigoliVivi, leggiLeggero } from './maglia.js';
+import { lisciatoreMani, previsore, ritmo, VIDEO_MANI, VIDEO_TELEFONO } from './mani_lisce.js';
 
 const $ = (s) => document.querySelector(s);
 const TELEFONO = matchMedia('(pointer: coarse)').matches;
@@ -71,6 +71,7 @@ const SU = new THREE.Vector3(0, 1, 0);
 const tela = $('#scena');
 const renderer = new THREE.WebGLRenderer({ canvas: tela, alpha: true, antialias: true });
 renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+const DPR_MANI = Math.min(devicePixelRatio, TELEFONO ? 1.5 : 2);  // la tela delle mani: linee e dita, più di così non si vede
 renderer.xr.enabled = true;
 const scena = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(42, 1, 0.01, 100);
@@ -96,7 +97,7 @@ function ridimensiona() {
   renderer.setSize(w, h, false);
   camera.aspect = w / h;
   inquadra();
-  const m = $('#mani'); m.width = w * devicePixelRatio; m.height = h * devicePixelRatio;
+  const m = $('#mani'); m.width = Math.round(w * DPR_MANI); m.height = Math.round(h * DPR_MANI);
   if (vista === 'parete' && modello) costruisciParete();  // girato il telefono: righe e colonne nuove
 }
 // l'inquadratura di base (zoom 1): da lì la telecamera si avvicina verso un punto e si sposta di lato o in alto
@@ -319,12 +320,12 @@ mondo.add(piattaforma);
     materialiAnelli.push(m);
     const a = new THREE.Mesh(g, m); a.rotation.x = -Math.PI / 2;
     if (trattini) {  // anello a segmenti, come i mirini dell'HUD di Morgana
-      const pezzi = new THREE.Group();
-      for (let i = 0; i < trattini; i++) {
-        const s = new THREE.Mesh(new THREE.RingGeometry(r - spessore, r, 8, 1, (i / trattini) * Math.PI * 2, (Math.PI * 2 / trattini) * 0.6), m);
-        s.rotation.x = -Math.PI / 2; pezzi.add(s);
-      }
-      return pezzi;
+      // tutti i trattini in una forma sola: uno per uno erano cento oggetti da disegnare due volte a ogni fotogramma
+      const archi = Array.from({ length: trattini }, (_, i) => new THREE.RingGeometry(r - spessore, r, 8, 1, (i / trattini) * Math.PI * 2, (Math.PI * 2 / trattini) * 0.6));
+      const s = new THREE.Mesh(mergeGeometries(archi), m), gruppo = new THREE.Group();
+      archi.forEach((x) => x.dispose()); g.dispose();
+      s.rotation.x = -Math.PI / 2; gruppo.add(s);
+      return gruppo;
     }
     return a;
   };
@@ -438,8 +439,7 @@ function nomeDi(o, i) {  // il nome del pezzo nel file (se c'è), leggibile
 function dividiInPezzi(geo) {
   const n = triangoli(geo);
   if (n > 200000 || n < 4) return [{ nome: 'Pezzo unico', geometria: geo.clone() }];
-  const unita = mergeVertices(geo);
-  const idx = unita.index.array, padre = new Int32Array(unita.getAttribute('position').count);
+  const { numero: idx, quanti } = saldaVertici(geo.getAttribute('position').array), padre = new Int32Array(quanti);
   for (let i = 0; i < padre.length; i++) padre[i] = i;
   const radice = (a) => { while (padre[a] !== a) { padre[a] = padre[padre[a]]; a = padre[a]; } return a; };
   for (let t = 0; t < idx.length; t += 3) {
@@ -452,7 +452,6 @@ function dividiInPezzi(geo) {
     let g = gruppi.get(r); if (!g) gruppi.set(r, g = []);
     g.push(t);
   }
-  unita.dispose();
   if (gruppi.size < 2) return [{ nome: 'Pezzo unico', geometria: geo.clone() }];
   const sorgente = geo.getAttribute('position').array, soglia = n * 0.005, minuterie = [], grandi = [];
   const fai = (tri) => {
@@ -482,7 +481,37 @@ function riordinaPezzi(pezzi) {
   return pezzi;
 }
 
-async function leggiModello(url, tipo) {
+// Quanti triangoli bastano qui: il telefono (e il PC che va a scatti) chiede al PC di Morgana una versione leggera del
+// modello, con gli stessi pezzi: si apre in un attimo e si muove fluida. Chi è più forte ne chiede di più, e un PC con una
+// buona scheda video legge sempre il modello intero (0)
+function facceLeggere() {
+  const lento = (Number(leggiL('ologramma_nitidezza')) || 0) >= 2, memoria = navigator.deviceMemory || 4;
+  if (!TELEFONO) return lento ? 120000 : 0;
+  return lento || memoria < 4 ? 35000 : memoria < 8 ? 60000 : 90000;
+}
+async function leggiLeggera(url) {  // null: qui non serve, o il PC dice di leggere l'originale
+  const facce = facceLeggere();
+  if (!facce || !pcRaggiunto || !url.startsWith('/media/')) return null;
+  try {
+    const data = Math.round(modelli.find((m) => m.url === url)?.data || 0);
+    const r = await fetch(`/api/modelli3d/leggero?${new URLSearchParams({ url, facce, data })}`);
+    if (r.status !== 200) return null;
+    const l = leggiLeggero(await r.arrayBuffer());
+    const pezzi = l.pezzi.map((p) => {
+      const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(p.pos, 3));
+      g.userData.gradi = l.pezzi.reduce((s, x) => s + x.n, 0) < l.facce ? 28 : 20;  // con meno facce le curve fanno angoli più larghi
+      return { nome: p.nome, geometria: g, lati: p.lati };
+    });
+    const geometria = pezzi.length === 1 ? pezzi[0].geometria.clone() : mergeGeometries(pezzi.map((p) => p.geometria));
+    geometria.userData.gradi = pezzi[0].geometria.userData.gradi;
+    // le misure sono quelle del modello vero (non cambiano di un pelo con i triangoli): tagli e composizioni combaciano
+    return { geometria, pezzi, facceVere: l.facce, scatola: new THREE.Box3(new THREE.Vector3(...l.min), new THREE.Vector3(...l.max)) };
+  } catch (e) { console.warn('versione leggera', e); return null; }
+}
+
+async function leggiModello(url, tipo, intero = false) {
+  const leggera = intero ? null : await leggiLeggera(url);
+  if (leggera) return leggera;
   if (tipo === 'stl') {
     const g = await new STLLoader().loadAsync(url);
     g.rotateX(-Math.PI / 2);  // gli STL da stampare hanno l'alto lungo Z
@@ -492,12 +521,18 @@ async function leggiModello(url, tipo) {
   const radice = tipo === 'obj' ? await new OBJLoader().loadAsync(url) : (await new GLTFLoader().loadAsync(url)).scene;
   radice.updateMatrixWorld(true);
   const pezzi = [];
+  let suoi = true;  // un ologramma fatto da Morgana: i pezzi hanno già il nome, a cosa servono e il loro colore
   radice.traverse((o) => {
-    if (o.isMesh && o.geometry?.getAttribute('position')) pezzi.push({ nome: nomeDi(o, pezzi.length), geometria: soloPosizioni(o.geometry, o.matrixWorld) });
+    if (!o.isMesh || !o.geometry?.getAttribute('position')) return;
+    const d = o.userData?.morgana ? o.userData : null, geometria = soloPosizioni(o.geometry, o.matrixWorld);
+    suoi = suoi && !!d;
+    pezzi.push(d ? { nome: String(d.nome || `Pezzo ${pezzi.length + 1}`).slice(0, 40), funzione: String(d.funzione || '').slice(0, 200),
+                     colore: /^#[0-9a-f]{6}$/i.test(d.colore) ? d.colore : '', geometria } : { nome: nomeDi(o, pezzi.length), geometria });
   });
   if (!pezzi.length) throw new Error('nel file non ci sono forme');
   const geometria = pezzi.length === 1 ? pezzi[0].geometria.clone() : mergeGeometries(pezzi.map((p) => p.geometria));
   if (!geometria) throw new Error('i pezzi del file non si uniscono');
+  if (suoi) return { geometria, pezzi, suoi };
   geometria.computeBoundingBox();
   const s = geometria.boundingBox.getSize(new THREE.Vector3());
   if (s.z > s.y * 1.25) {  // un GLB salvato «in piedi» lungo Z (come quelli da stampare)
@@ -553,9 +588,9 @@ function forma() {  // una forma astratta, per provare
   return { geometria, pezzi: [{ nome: 'Forma', geometria: geometria.clone() }] };
 }
 
-function trasformaPer(geo) {  // centrata, appoggiata a terra, alta ALTEZZA
+function trasformaPer(geo, vera = null) {  // centrata, appoggiata a terra, alta ALTEZZA (vera: la scatola del modello intero)
   geo.computeBoundingBox();
-  const b = geo.boundingBox, s = b.getSize(new THREE.Vector3()), c = b.getCenter(new THREE.Vector3());
+  const b = vera || geo.boundingBox, s = b.getSize(new THREE.Vector3()), c = b.getCenter(new THREE.Vector3());
   const f = ALTEZZA / Math.max(s.y, s.x * 0.8, s.z * 0.8, 1e-6);
   return new THREE.Matrix4().makeScale(f, f, f).multiply(new THREE.Matrix4().makeTranslation(-c.x, -b.min.y, -c.z));
 }
@@ -567,10 +602,10 @@ function liberaModello() {
 }
 function prepara(nome, letto) {
   liberaModello();
-  const m = trasformaPer(letto.geometria);
+  const m = trasformaPer(letto.geometria, letto.scatola);
   letto.geometria.applyMatrix4(m);
   letto.pezzi.forEach((p) => p.geometria.applyMatrix4(m));  // i pezzi restano al loro posto nel modello intero
-  modello = { nome, geometria: letto.geometria, pezzi: letto.pezzi, fattore: m.elements[0] };
+  modello = { nome, geometria: letto.geometria, pezzi: letto.pezzi, fattore: m.elements[0], facceVere: letto.facceVere || 0, suoi: !!letto.suoi };
 }
 
 // la figura: particelle sulla superficie (olografico) oppure spigoli e particelle sugli spigoli (laboratorio, progetto)
@@ -582,14 +617,29 @@ function geometriaParticelle(pos, fuga, seme) {
   return g;
 }
 function campionaSuperficie(geo, n) {
-  const sampler = new MeshSurfaceSampler(new THREE.Mesh(geo)).build();
-  const pos = new Float32Array(n * 3), fuga = new Float32Array(n * 3), seme = new Float32Array(n);
-  const v = new THREE.Vector3(), nr = new THREE.Vector3();
-  for (let i = 0; i < n; i++) {
-    sampler.sample(v, nr);
-    pos.set([v.x, v.y, v.z], i * 3);
-    const d = new THREE.Vector3(v.x, v.y - ALTEZZA / 2, v.z).normalize().add(nr.multiplyScalar(0.6)).normalize();
-    fuga.set([d.x, d.y, d.z], i * 3);
+  const p = geo.getAttribute('position').array, tri = p.length / 9 | 0, somma = new Float64Array(tri);
+  const pos = new Float32Array(n * 3), fuga = new Float32Array(n * 3), seme = new Float32Array(n), nr = [0, 0, 0];
+  const normale = (o) => {  // la normale del triangolo (lunga il doppio della sua area)
+    const ux = p[o + 3] - p[o], uy = p[o + 4] - p[o + 1], uz = p[o + 5] - p[o + 2], wx = p[o + 6] - p[o], wy = p[o + 7] - p[o + 1], wz = p[o + 8] - p[o + 2];
+    nr[0] = uy * wz - uz * wy; nr[1] = uz * wx - ux * wz; nr[2] = ux * wy - uy * wx;
+    return Math.sqrt(nr[0] * nr[0] + nr[1] * nr[1] + nr[2] * nr[2]);
+  };
+  let totale = 0;
+  for (let t = 0; t < tri; t++) { totale += normale(t * 9); somma[t] = totale; }
+  for (let i = 0; i < n; i++) {  // un punto a caso: i triangoli più grandi ne prendono di più
+    const r = Math.random() * totale;
+    let lo = 0, hi = tri - 1;
+    while (lo < hi) { const m = (lo + hi) >> 1; if (somma[m] < r) lo = m + 1; else hi = m; }
+    const o = lo * 9, l = normale(o) || 1;
+    let u = Math.random(), w = Math.random();
+    if (u + w > 1) { u = 1 - u; w = 1 - w; }
+    const x = p[o] + (p[o + 3] - p[o]) * u + (p[o + 6] - p[o]) * w, y = p[o + 1] + (p[o + 4] - p[o + 1]) * u + (p[o + 7] - p[o + 1]) * w;
+    const z = p[o + 2] + (p[o + 5] - p[o + 2]) * u + (p[o + 8] - p[o + 2]) * w;
+    const lv = Math.hypot(x, y - ALTEZZA / 2, z) || 1;
+    const dx = x / lv + nr[0] / l * 0.6, dy = (y - ALTEZZA / 2) / lv + nr[1] / l * 0.6, dz = z / lv + nr[2] / l * 0.6, ld = Math.hypot(dx, dy, dz) || 1;
+    const k = i * 3;
+    pos[k] = x; pos[k + 1] = y; pos[k + 2] = z;
+    fuga[k] = dx / ld; fuga[k + 1] = dy / ld; fuga[k + 2] = dz / ld;
     seme[i] = Math.random();
   }
   return geometriaParticelle(pos, fuga, seme);
@@ -597,9 +647,8 @@ function campionaSuperficie(geo, n) {
 function spigoli(geo, massimo = MAX_TRIANGOLI_SPIGOLI) {
   if (triangoli(geo) > massimo) return null;
   try {
-    const e = new THREE.EdgesGeometry(geo, 20);
-    if (e.getAttribute('position').count) return e;
-    e.dispose();
+    const { segmenti } = spigoliVivi(geo.getAttribute('position').array, geo.userData.gradi || 20);
+    if (segmenti.length) return new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(segmenti, 3));
   } catch { /* forma strana: restano le particelle */ }
   return null;
 }
@@ -677,9 +726,9 @@ function aggiornaRighe() {
 }
 
 // un modello letto, già portato all'altezza giusta (per aggiungerne i pezzi al banco: il modello aperto resta quello)
-async function leggiPronto(url, tipo) {
-  const letto = url === 'braccio' ? braccioRobotico() : url ? await leggiModello(url, tipo) : forma();
-  const m = trasformaPer(letto.geometria);
+async function leggiPronto(url, tipo, intero = false) {
+  const letto = url === 'braccio' ? braccioRobotico() : url ? await leggiModello(url, tipo, intero) : forma();
+  const m = trasformaPer(letto.geometria, letto.scatola);
   letto.geometria.applyMatrix4(m);
   letto.pezzi.forEach((p) => p.geometria.applyMatrix4(m));
   letto.fattore = m.elements[0];  // quanto è stato ingrandito (per salvarlo poi nelle misure di prima)
@@ -720,7 +769,7 @@ function opzioniModelli(conComposizioni = true) {
 }
 async function elencoModelli() {
   const sel = $('#scelta');
-  try { modelli = (await (await fetch('/api/modelli3d')).json()).modelli || []; pcRaggiunto = true; } catch { /* senza PC: i modelli di qui */ }
+  try { modelli = (await (await fetch(`/api/modelli3d?facce=${facceLeggere()}`)).json()).modelli || []; pcRaggiunto = true; } catch { /* senza PC: i modelli di qui */ }
   sel.innerHTML = opzioniModelli();
   sel.onchange = () => {
     const v = sel.value, m = modelli[Number(v)];
@@ -983,7 +1032,7 @@ function applicaStile() {
   tavolo.material.color.set(s.a); materialeSfondo.color.set(s.a);
   materialeMano.color.set(s.a); materialeLuci.color.set(s.b);
   for (const c of celle) { c.userData.cornice.material.color.set(s.anelli[0]); c.userData.nome.material.color.set(s.anelli[0]); }
-  for (const pz of pezziBanco) for (const m of Object.values(pz.mat)) { m.uniforms.colA.value.set(s.a); m.uniforms.colB.value.set(s.b); }
+  pezziBanco.forEach(coloraPezzo);
   const righe = s.righe ? 1 : 0;
   materialePelle.uniforms.righe.value = righe;
   for (const pz of pezziBanco) pz.mat.pelle.uniforms.righe.value = righe;
@@ -993,6 +1042,17 @@ function applicaStile() {
   $('#titolo').textContent = s.titolo;
   if (!renderer.xr.isPresenting) inquadra();
   aggiornaVisibilita(); aggiornaTasti();
+}
+const BIANCO = new THREE.Color('#ffffff'), tinta = {};
+function coloraPezzo(pz) {  // i colori dello stile, o quello suo (gli atomi, gli strati…): mai così scuro da sparire
+  const s = STILI[stile];
+  for (const m of Object.values(pz.mat)) {
+    const { colA, colB } = m.uniforms;
+    colA.value.set(pz.colore || s.a); colB.value.set(pz.colore || s.b);
+    if (!pz.colore) continue;
+    colA.value.getHSL(tinta); if (tinta.l < 0.5) colA.value.setHSL(tinta.h, tinta.s, 0.5);
+    colB.value.copy(colA.value).lerp(BIANCO, 0.45);
+  }
 }
 function cambiaStile(nuovo) {
   stile = STILI[nuovo] ? nuovo : ORDINE_STILI[(ORDINE_STILI.indexOf(stile) + 1) % ORDINE_STILI.length];
@@ -1176,7 +1236,7 @@ function areaDi(geo) {
   }
   return s;
 }
-function nuovoPezzoBanco(nome, geoModello, { fonte = 'base', indice = -1, aggiunto = false, punti = 2000 } = {}) {
+function nuovoPezzoBanco(nome, geoModello, { fonte = 'base', indice = -1, aggiunto = false, punti = 2000, colore = '' } = {}) {
   const geo = geoModello.clone();
   geo.computeBoundingBox();
   const c = geo.boundingBox.getCenter(new THREE.Vector3());
@@ -1204,7 +1264,8 @@ function nuovoPezzoBanco(nome, geoModello, { fonte = 'base', indice = -1, aggiun
   gruppo.position.copy(c);
   banco.add(gruppo);
   const pz = { nome, fonte, indice, aggiunto, geo, gruppo, parti, mat, raggio: geo.boundingSphere.radius, casa: c.clone(),
-               posto: c.clone(), rot: new THREE.Quaternion(), s: 1, nascosto: false, aPosto: true, luce: 0 };
+               posto: c.clone(), rot: new THREE.Quaternion(), s: 1, nascosto: false, aPosto: true, luce: 0, colore };
+  if (colore) coloraPezzo(pz);
   pezziBanco.push(pz);
   return pz;
 }
@@ -1237,13 +1298,15 @@ function apriBanco() {
   if (obiettivo.esplosione) esplodi(false);
   if (obiettivo.sciame) sciame(false);
   const totale = modello.pezzi.reduce((s, p) => s + areaDi(p.geometria), 0);
-  modello.pezzi.forEach((p, i) => nuovoPezzoBanco(p.nome, p.geometria, { indice: i, punti: puntiPer(p.geometria, totale) }));
+  modello.pezzi.forEach((p, i) => nuovoPezzoBanco(p.nome, p.geometria, { indice: i, punti: puntiPer(p.geometria, totale), colore: p.colore }));
   modello.geometria.computeBoundingBox(); modello.geometria.boundingBox.getCenter(centroBanco);
   stato.esploso = 0; obiettivo.esploso = 0;
-  if (modello.pezzi.length > 1) vistaEsplosa(true);  // si apre allontanando i pezzi
+  // si apre allontanando i pezzi; le cose costruite da Morgana (una molecola…) intere: la forma si guarda prima di smontarla
+  if (modello.pezzi.length > 1) vistaEsplosa(!modello.suoi);
   scegli(null);
   aggiornaVisibilita(); aggiornaTasti();
-  suggerisci(modello.pezzi.length > 1
+  suggerisci(modello.suoi && modello.pezzi.length > 1 ? 'Tocca un pezzo per sapere cos\'è, trascinalo per staccarlo. 💥 Esploso li separa tutti, 🔧 Smonta per rimontarlo come un puzzle.'
+    : modello.pezzi.length > 1
     ? (TELEFONO ? 'Trascina un pezzo per spostarlo; con due dita sul pezzo lo giri e lo ingrandisci. 🔧 Smonta per rimontarlo come un puzzle, ➕ per aggiungere pezzi, ↶ annulla.'
                 : 'Trascina un pezzo per spostarlo; nella sua scheda puoi anche ruotarlo o portarlo avanti e indietro. 🔧 Smonta per rimontarlo come un puzzle, ➕ per aggiungere pezzi, Ctrl+Z annulla.')
     : 'È un pezzo unico: ➕ aggiungi pezzi di altri modelli per comporre qualcosa di nuovo, poi 💾 salva.', 9);
@@ -1505,6 +1568,29 @@ function pezzoSotto(cx, cy) {
     if (d < pMin) { pMin = d; vicino = pz; }
   }
   return vicino;
+}
+// lo stesso con la mano, che guarda decine di volte al secondo: cercare tra tutti i triangoli del modello bloccava la
+// pagina. Bastano qualche centinaio di punti sparsi sulla superficie di ogni pezzo: quello più vicino all'occhio vince
+const raggioMano = new THREE.Ray(), inversa = new THREE.Matrix4(), puntoMano = new THREE.Vector3();
+function pezzoSottoMano(cx, cy) {
+  const r = versoSchermo(cx, cy).ray;
+  let migliore = null, dMin = Infinity;
+  banco.updateMatrixWorld(true);
+  for (const pz of pezziBanco) {
+    if (pz.nascosto) continue;
+    raggioMano.copy(r).applyMatrix4(inversa.copy(pz.gruppo.matrixWorld).invert());  // nel pezzo: le sue misure vere
+    if (raggioMano.distanceSqToPoint(puntoMano.set(0, 0, 0)) > pz.raggio * pz.raggio) continue;
+    const pos = pz.parti.sup.geometry.getAttribute('position').array, n = Math.min(pos.length / 3, 600);
+    const vicino = (pz.maglia ||= Math.max(1.5 * Math.sqrt(areaDi(pz.geo) / n), pz.raggio * 0.05)) ** 2;
+    const scala = pz.gruppo.scale.x * mondo.scale.x;
+    for (let i = 0; i < n; i++) {
+      puntoMano.fromArray(pos, i * 3);
+      if (raggioMano.distanceSqToPoint(puntoMano) > vicino) continue;
+      const d = puntoMano.sub(raggioMano.origin).dot(raggioMano.direction) * scala;
+      if (d > 0 && d < dMin) { dMin = d; migliore = pz; }
+    }
+  }
+  return migliore;
 }
 function iniziaTrascina(pz, cx, cy, mano = false) {
   const centro = pz.gruppo.getWorldPosition(new THREE.Vector3());
@@ -1861,7 +1947,7 @@ async function stampaPezzo(pz) {
   if (!modello?.fattore) return;
   suggerisci(`🖨 Preparo «${pz.nome}» per la stampa…`, 5);
   try {
-    const { buf } = stlBinario([pz], true), dati = new FormData();
+    const { buf } = stlBinario([pz], true, await formePiene([pz])), dati = new FormData();
     dati.append('nome', pz.nome); dati.append('file', new Blob([buf], { type: 'model/stl' }), 'pezzo.stl');
     const r = await fetch('/api/ologramma/stampa', { method: 'POST', body: dati });
     const d = await r.json().catch(() => ({}));
@@ -2046,22 +2132,24 @@ function tagliaPezzoModello(i, piano, nomi = null) {
     if (!nomi?.[k]) { let n = 2; const base = nome; while (esistenti.has(nome)) nome = `${base} ${n++}`; }
     esistenti.add(nome);
     const voce = { nome, geometria: pt.g, verso: pt.verso };
+    pt.g.userData.gradi = vecchio.geometria.userData.gradi;
     if (k === 0) { modello.pezzi[i] = voce; return i; }
     modello.pezzi.push(voce); return modello.pezzi.length - 1;
   });
   return { vecchio, indici, piano: metà.piano };
 }
+const facceDelModello = () => modello.facceVere || triangoli(modello.geometria);  // quelle del file, anche se qui è alleggerito
 function tagliSalvati() { try { return JSON.parse(leggiL(TAGLI_SALVATI) || '{}'); } catch { return {}; } }
 function tagliDelModello() {
   const url = modello?.sorgente?.url, t = url && tagliSalvati()[url];
-  return t && t.n === triangoli(modello.geometria) ? t.tagli : [];
+  return t && t.n === facceDelModello() ? t.tagli : [];
 }
 function salvaTagliDelModello(lista) {
   const url = modello?.sorgente?.url;
   if (!url || url === 'braccio') return;
   const tutti = tagliSalvati();
   delete tutti[url];
-  if (lista.length) tutti[url] = { n: triangoli(modello.geometria), tagli: lista };
+  if (lista.length) tutti[url] = { n: facceDelModello(), tagli: lista };
   const chiavi = Object.keys(tutti);  // i modelli tagliati più di recente (al massimo 30)
   for (const k of chiavi.slice(0, Math.max(0, chiavi.length - 30))) delete tutti[k];
   salvaL(TAGLI_SALVATI, JSON.stringify(tutti));
@@ -2072,8 +2160,8 @@ function firmaTagli() {  // per la chiave dei nomi: un modello tagliato in un al
   for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) | 0;
   return s === '[]' ? '' : `|t${(h >>> 0).toString(36)}`;
 }
-function applicaTagliSalvati() {  // aprendo il modello: i tagli fatti l'altra volta, uguali
-  for (const t of tagliDelModello()) {
+function applicaTagliSalvati(tagli = tagliDelModello()) {  // aprendo il modello: i tagli fatti l'altra volta, uguali
+  for (const t of tagli) {
     const piano = new THREE.Plane(new THREE.Vector3(t.p[0], t.p[1], t.p[2]), t.p[3]);
     const fatto = tagliaPezzoModello(t.i, piano, t.nomi);
     if (fatto) fatto.vecchio.geometria.dispose();
@@ -2296,12 +2384,37 @@ function statoComposizione(nome) {
 }
 // i pezzi (di solito quelli visibili), nelle misure del file di partenza (con l'alto lungo Z, come vogliono le
 // stampanti); «daSolo»: un pezzo per conto suo, girato e ingrandito come lo si è messo, ma senza il suo posto nel banco
-function stlBinario(lista = pezziBanco.filter((p) => !p.nascosto), daSolo = false) {
+// Dal telefono si vede la versione leggera, ma quello che si stampa o si salva è il modello vero: si rilegge intero, con gli
+// stessi tagli, e di ogni pezzo sul banco si prende la sua forma completa
+async function formePiene(lista) {
+  const piene = new Map(), letti = new Map();
+  const leggiTutto = async (url, tipo) => {
+    if (!letti.has(url)) letti.set(url, await leggiPronto(url, tipo, true).catch(() => null));
+    return letti.get(url);
+  };
+  for (const pz of lista) {
+    const fonte = pz.fonte === 'base' ? modello.sorgente : pz.fonte;
+    if (!fonte?.url || fonte.url === 'braccio' || (pz.fonte === 'base' && !modello.facceVere)) continue;
+    const letto = await leggiTutto(fonte.url, fonte.tipo || null);
+    if (!letto) continue;
+    if (pz.fonte === 'base' && !letto.tagliato) {  // gli stessi tagli del modello che si vede
+      const visto = modello, tagli = tagliDelModello();
+      letto.tagliato = true;
+      modello = { ...visto, geometria: letto.geometria, pezzi: letto.pezzi, fattore: letto.fattore };
+      try { applicaTagliSalvati(tagli); } finally { modello = visto; }
+    }
+    const intero = letto.pezzi[pz.indice]?.geometria;
+    if (intero) piene.set(pz, intero.clone().translate(-pz.casa.x, -pz.casa.y, -pz.casa.z));
+  }
+  for (const l of letti.values()) if (l) { l.geometria.dispose(); l.pezzi.forEach((p) => p.geometria.dispose()); }
+  return piene;
+}
+function stlBinario(lista = pezziBanco.filter((p) => !p.nascosto), daSolo = false, piene = null) {
   const geos = [], m = new THREE.Matrix4(), zero = new THREE.Vector3(), indietro = new THREE.Matrix4().makeRotationX(Math.PI / 2)
     .multiply(new THREE.Matrix4().makeScale(1 / modello.fattore, 1 / modello.fattore, 1 / modello.fattore));
   for (const pz of lista) {
     m.compose(daSolo ? zero : pz.posto, pz.rot, new THREE.Vector3(pz.s, pz.s, pz.s)).premultiply(indietro);
-    const g = new THREE.BufferGeometry().setAttribute('position', pz.geo.getAttribute('position').clone());
+    const g = new THREE.BufferGeometry().setAttribute('position', (piene?.get(pz) || pz.geo).getAttribute('position').clone());
     geos.push(g.applyMatrix4(m));
   }
   const n = geos.reduce((s, g) => s + g.getAttribute('position').count / 3, 0);
@@ -2331,7 +2444,8 @@ async function salvaComposizione() {
   let detto = `💾 «${nome}» salvata: la riapri dall'elenco in alto (🧩).`;
   if (pcRaggiunto && $('#v-file').checked) {
     try {
-      const { buf, n } = stlBinario(), dati = new FormData();
+      const visibili = pezziBanco.filter((p) => !p.nascosto);
+      const { buf, n } = stlBinario(visibili, false, await formePiene(visibili)), dati = new FormData();
       dati.append('nome', nome); dati.append('file', new Blob([buf], { type: 'model/stl' }), 'composizione.stl');
       const r = await fetch('/api/modelli3d/salva', { method: 'POST', body: dati });
       if (!r.ok) throw new Error(String(r.status));
@@ -2540,7 +2654,7 @@ async function fotocamera(accesa = !flusso) {
     suggerisci('La fotocamera qui non si può usare: sul telefono serve l\'indirizzo HTTPS (o l\'app di Morgana).'); return false;
   }
   try {
-    flusso = await navigator.mediaDevices.getUserMedia({ video: { ...VIDEO_MANI, facingMode: lato }, audio: false });
+    flusso = await navigator.mediaDevices.getUserMedia({ video: { ...(TELEFONO ? VIDEO_TELEFONO : VIDEO_MANI), facingMode: lato }, audio: false });
   } catch {
     // il PC senza webcam: si usa quella del telefono
     if (!TELEFONO && pcRaggiunto) { suggerisci('Sul PC non c\'è una webcam: chiedo la fotocamera del telefono…', 6); return fotocameraTelefono({ mani: false }); }
@@ -2580,7 +2694,9 @@ async function fotocameraTelefono({ mani = true } = {}) {
       segna('#b-camera', false); segna('#b-telefono', false); fermaMani();
       suggerisci('📱 Il telefono ha smesso di prestare la fotocamera.', 6);
     });
-    suggerisci('📱 Ecco la fotocamera del telefono: le tue mani comandano l\'ologramma (✋ Gesti).', 7);
+    const largo = () => { if (video.videoWidth) scalaVideo(innerWidth, innerHeight, video.videoWidth, video.videoHeight); };
+    video.onresize = largo; largo();  // il telefono si gira: in piedi intero, di lato a tutto schermo
+    suggerisci('📱 Vedi quello che vede il telefono: le mani davanti a lui comandano l\'ologramma (✋ Gesti).', 7);
     if (mani) accendiMani(true);
     return true;
   } catch (e) {
@@ -2591,7 +2707,7 @@ async function fotocameraTelefono({ mani = true } = {}) {
 }
 $('#b-telefono').onclick = () => { chiudiFogli(); fotocameraTelefono(); };
 // sul telefono: presta la fotocamera al PC (si apre la pagina che la manda)
-$('#b-presta').onclick = () => { fotocamera(false); location.href = '/static/fotocamera.html?' + new URLSearchParams({ torna: location.pathname + location.search }); };
+$('#b-presta').onclick = () => { fotocamera(false); location.href = '/static/fotocamera.html?' + new URLSearchParams({ per: 'ologramma', torna: location.pathname + location.search }); };
 
 let tempoAiuto;
 function suggerisci(testo, secondi = 6) {
@@ -2624,9 +2740,16 @@ async function preparaMani() {
   }
 }
 
+// quanto si ingrandisce il video per riempire lo schermo. Il telefono tenuto in piedi che fa da webcam a un PC largo si
+// mostra intero (se no se ne vedrebbe una striscia, e le mani finirebbero fuori)
+function scalaVideo(W, H, vw, vh) {
+  const intero = !TELEFONO && vh > vw && W > H;
+  if (video.classList.contains('intero') !== intero) video.classList.toggle('intero', intero);
+  return intero ? Math.min(W / vw, H / vh) : Math.max(W / vw, H / vh);
+}
 function puntoSulloSchermo(p) {  // da 0..1 della fotocamera a pixel dello schermo (video «a tutto riquadro», forse specchiato)
   const W = innerWidth, H = innerHeight, vw = video.videoWidth || 1280, vh = video.videoHeight || 720;
-  const s = Math.max(W / vw, H / vh), x = video.classList.contains('specchio') ? 1 - p.x : p.x;
+  const s = scalaVideo(W, H, vw, vh), x = video.classList.contains('specchio') ? 1 - p.x : p.x;
   return { x: (W - vw * s) / 2 + x * vw * s, y: (H - vh * s) / 2 + p.y * vh * s };
 }
 function nelMondo(px, py) {  // un punto dello schermo, alla profondità della figura
@@ -2642,15 +2765,23 @@ function nelMondo(px, py) {  // un punto dello schermo, alla profondità della f
 let maniDavanti = leggiL('ologramma_mani_davanti') !== 'no';
 const sagomaMano = document.createElement('canvas');
 function ritagliaMano(c, mani, W, H) {
-  const vw = video.videoWidth, vh = video.videoHeight, dpr = devicePixelRatio;
+  const vw = video.videoWidth, vh = video.videoHeight;
   if (!vw || !vh) return false;
-  const lw = Math.round(W * dpr), lh = Math.round(H * dpr);
+  // solo il riquadro dove stanno le mani, in una tela piccola: ingrandita, il suo bordo viene già sfumato (sfocare tutto
+  // lo schermo a ogni fotogramma sul telefono costava più dell'ologramma)
+  let x0 = W, y0 = H, x1 = 0, y1 = 0;
+  for (const m of mani) for (const p of m.p) {
+    const b = m.misura * 0.8;
+    x0 = Math.min(x0, p.x - b); y0 = Math.min(y0, p.y - b); x1 = Math.max(x1, p.x + b); y1 = Math.max(y1, p.y + b);
+  }
+  x0 = Math.max(0, Math.floor(x0)); y0 = Math.max(0, Math.floor(y0)); x1 = Math.min(W, Math.ceil(x1)); y1 = Math.min(H, Math.ceil(y1));
+  const largo = x1 - x0, alto = y1 - y0;
+  if (largo < 4 || alto < 4) return false;
+  const q = 0.3, lw = Math.ceil(W * q), lh = Math.ceil(H * q);
   if (sagomaMano.width !== lw || sagomaMano.height !== lh) { sagomaMano.width = lw; sagomaMano.height = lh; }
   const s = sagomaMano.getContext('2d');
-  s.setTransform(dpr, 0, 0, dpr, 0, 0);
-  s.globalCompositeOperation = 'source-over';
-  s.clearRect(0, 0, W, H);
-  s.filter = 'blur(2px)';
+  s.setTransform(q, 0, 0, q, -x0 * q, -y0 * q);
+  s.clearRect(x0, y0, largo + 4, alto + 4);
   s.fillStyle = s.strokeStyle = '#fff'; s.lineCap = s.lineJoin = 'round';
   for (const m of mani) {
     const p = m.p, g = m.misura;
@@ -2664,21 +2795,21 @@ function ritagliaMano(c, mani, W, H) {
     const dx = p[0].x - p[9].x, dy = p[0].y - p[9].y;  // il polso, un po' oltre il punto 0 (verso il braccio)
     s.lineWidth = g * 0.8; s.beginPath(); s.moveTo(p[0].x, p[0].y); s.lineTo(p[0].x + dx * 0.7, p[0].y + dy * 0.7); s.stroke();
   }
-  s.filter = 'none';
-  s.globalCompositeOperation = 'source-in';
-  const sc = Math.max(W / vw, H / vh), dw = vw * sc, dh = vh * sc;
-  s.save();
-  if (video.classList.contains('specchio')) { s.translate(W, 0); s.scale(-1, 1); }
-  s.drawImage(video, (W - dw) / 2, (H - dh) / 2, dw, dh);
-  s.restore();
-  s.globalCompositeOperation = 'source-over';
-  c.save(); c.setTransform(1, 0, 0, 1, 0, 0); c.globalAlpha = 0.92; c.drawImage(sagomaMano, 0, 0); c.restore();  // come il video (opacità .92)
+  const sc = scalaVideo(W, H, vw, vh), dw = vw * sc, dh = vh * sc;
+  c.save();
+  c.beginPath(); c.rect(x0, y0, largo, alto); c.clip();
+  c.imageSmoothingEnabled = true; c.globalAlpha = 0.92;  // come il video (opacità .92)
+  c.drawImage(sagomaMano, 0, 0, largo * q, alto * q, x0, y0, largo, alto);
+  c.globalAlpha = 1; c.globalCompositeOperation = 'source-in';  // dove c'è la sagoma, il video
+  if (video.classList.contains('specchio')) { c.translate(W, 0); c.scale(-1, 1); }
+  c.drawImage(video, (W - dw) / 2, (H - dh) / 2, dw, dh);
+  c.restore();
   return true;
 }
 
 function disegnaMani(mani) {
   const c = $('#mani').getContext('2d');
-  c.setTransform(devicePixelRatio, 0, 0, devicePixelRatio, 0, 0); c.clearRect(0, 0, innerWidth, innerHeight);
+  c.setTransform(DPR_MANI, 0, 0, DPR_MANI, 0, 0); c.clearRect(0, 0, innerWidth, innerHeight);
   const davanti = mani.length > 0 && maniDavanti && !video.hidden && !finestra && ritagliaMano(c, mani, innerWidth, innerHeight);
   // nella vetrina la fotocamera non si vede: le mani sono «fantasmi» di luce, così si sa dove si sta indicando
   c.shadowColor = '#22d3ee'; c.shadowBlur = finestra ? 14 : 0;
@@ -2725,7 +2856,7 @@ function maniPreviste(t) {
 }
 function disegnaManiOra(t) {
   if (!maniAccese) return;
-  if (ultimeMani.length && t - ultimaVista < 300) { disegnaMani(maniPreviste(t)); maniDisegnate = true; }
+  if (ultimeMani.length && t - ultimaVista < 350) { disegnaMani(maniPreviste(t)); maniDisegnate = true; }
   else if (maniDisegnate) { disegnaMani([]); maniDisegnate = false; }
 }
 
@@ -2762,8 +2893,9 @@ function premiTasto(m, adesso) {
   return true;
 }
 
-function suMani(risultato) {
+function suMani(risultato, quando = performance.now()) {  // quando: l'istante dell'immagine (il risultato arriva dopo)
   const adesso = performance.now();
+  risultatiMani++;
   const mani = (risultato.landmarks || []).map((lm, i) => {
     const g = risultato.gestures?.[i]?.[0];
     const p = lm.map(puntoSulloSchermo);
@@ -2780,7 +2912,7 @@ function suMani(risultato) {
     if (visti.has(m.lato)) m.lato += '+';
     visti.add(m.lato);
     if (!previsti.has(m.lato)) previsti.set(m.lato, previsore());
-    previsti.get(m.lato).aggiorna(m.p, adesso);
+    previsti.get(m.lato).aggiorna(m.p, quando, adesso);
   }
   for (const k of [...previsti.keys()]) if (!visti.has(k)) previsti.delete(k);
   ultimeMani = mani; if (mani.length) ultimaVista = adesso;
@@ -2882,13 +3014,13 @@ function maniBanco(m, adesso = performance.now()) {
   if (m?.pinza) {
     mira.pz = null; mira.progresso = 0;
     if (fila) {
-      if (!pinzaPrima) { const pz = pezzoSotto(m.puntoPinza.x, m.puntoPinza.y); if (pz) centraInFila(pz); }
+      if (!pinzaPrima) { const pz = pezzoSottoMano(m.puntoPinza.x, m.puntoPinza.y); if (pz) centraInFila(pz); }
       pinzaPrima = true; $('#gesto').textContent = '🤏';
       return true;
     }
     pinzaPrima = true;
     if (!trascinato) {
-      const pz = pezzoSotto(m.puntoPinza.x, m.puntoPinza.y);
+      const pz = pezzoSottoMano(m.puntoPinza.x, m.puntoPinza.y);
       if (pz && iniziaTrascina(pz, m.puntoPinza.x, m.puntoPinza.y, true)) scegli(pz);
     }
     if (trascinato?.mano) {
@@ -2907,7 +3039,7 @@ function maniBanco(m, adesso = performance.now()) {
   return false;
 }
 function puntaPezzo(m, adesso) {
-  const pz = pezzoSotto(m.indice.x, m.indice.y);
+  const pz = pezzoSottoMano(m.indice.x, m.indice.y);
   if (pz !== mira.pz) { mira.pz = pz; mira.da = adesso; mira.fatto = false; }
   if (!pz) { mira.progresso = 0; $('#gesto').textContent = '☝ PUNTA UN PEZZO'; return; }
   pz.luce = Math.max(pz.luce, 0.35);  // si accende appena il dito ci passa sopra
@@ -2926,20 +3058,46 @@ function scorriConLaMano(m, adesso) {
   if (Math.abs(dx) > innerWidth * 0.18 && adesso - ultimoScorri > 700) { scorriFila(dx < 0 ? 1 : -1); ultimoScorri = adesso; storiaPalmo = []; }
 }
 
+// Il riconoscimento lavora su un filo a parte (occhio_mani.js), così l'ologramma non si ferma mai ad aspettarlo; dove il
+// browser non lo sa fare, o se si rompe, si riconosce nella pagina come prima
+let occhio = null, occhioRotto = false, tempoOcchio = null, risultatiMani = 0;
+async function preparaOcchio() {
+  if (occhio) return true;
+  if (occhioRotto) return false;
+  try {
+    const { occhioMani } = await import('./occhio_mani.js');
+    occhio = await occhioMani({ base: MP, modello: MODELLO_MANI, prima: TELEFONO ? 'CPU' : 'GPU',
+      suRisultato: (ris, t) => { if (maniAccese) { try { suMani(lisciaMani.liscia(ris, t), t); } catch (e) { console.warn(e); } } },
+      suScelta: (s) => { if (s.mani === 1 && maniAccese) suggerisci('✋ Per andare fluida seguo una mano alla volta: per ingrandire usa due dita sullo schermo.', 7); } });
+    occhio.seSiRompe = () => {
+      occhio?.chiudi(); occhio = null; occhioRotto = true;
+      if (maniAccese) preparaMani().catch(() => {});
+    };
+    return true;
+  } catch (e) { console.warn('mani: riconosco nella pagina', e); occhio = null; occhioRotto = true; return false; }
+}
 async function accendiMani(soloAccendi = false) {
   if (maniAccese) { if (!soloAccendi) fermaMani(); return true; }
   if (window.__provaMani) { maniAccese = true; segna('#b-mani', true); return true; }  // per le prove: mani finte, senza fotocamera
   if (!flusso && !(await fotocamera(true))) return false;
   suggerisci('Carico il riconoscimento delle mani…', 4);
-  try { await preparaMani(); } catch { suggerisci('Non riesco a caricare il riconoscimento delle mani (internet?).'); return false; }
-  maniAccese = true; segna('#b-mani', true);
+  clearTimeout(tempoOcchio);
+  try { if (!(await preparaOcchio())) await preparaMani(); } catch { suggerisci('Non riesco a caricare il riconoscimento delle mani (internet?).'); return false; }
+  maniAccese = true; segna('#b-mani', true); nitidezza.mani(true);
   if (!indossa && !robot && vista !== 'parete') suggerisci(AIUTO_MANI, 9);
   // ogni immagine nuova della telecamera appena arriva (fino a 60 al secondo), con i punti lisciati; se il
   // riconoscimento costa troppo si salta qualche immagine (vedi mani_lisce.js)
   let ultimo = -1;
   timerMani = setInterval(() => {
     const adesso = performance.now();
-    if (!video.videoWidth || video.currentTime === ultimo || !passoMani.pronto(adesso)) return;
+    if (!video.videoWidth || video.currentTime === ultimo) return;
+    if (occhio) {  // sempre l'immagine più recente, appena il filo a parte ha finito quella di prima
+      if (!occhio.libero) return;
+      ultimo = video.currentTime;
+      try { occhio.guarda(video, adesso); } catch { /* il video non è ancora pronto */ }
+      return;
+    }
+    if (!riconoscitore || !passoMani.pronto(adesso)) return;
     ultimo = video.currentTime;
     try {
       const ris = lisciaMani.liscia(riconoscitore.recognizeForVideo(video, adesso), adesso);
@@ -2951,6 +3109,9 @@ async function accendiMani(soloAccendi = false) {
 }
 function fermaMani() {
   clearInterval(timerMani); maniAccese = false; segna('#b-mani', false); $('#gesto').textContent = '';
+  nitidezza.mani(false);
+  clearTimeout(tempoOcchio);  // spente da un po': si libera la memoria del riconoscimento (si ricarica se servono)
+  tempoOcchio = setTimeout(() => { if (!maniAccese && occhio) { occhio.chiudi(); occhio = null; } }, 60000);
   ultimeMani = []; previsti.clear(); lasciaTasto();
   const c = $('#mani').getContext('2d'); c.clearRect(0, 0, $('#mani').width, $('#mani').height);
   if (indossa) { indossa = ''; posaIndossa.pronta = false; }
@@ -3011,7 +3172,7 @@ function avviaVolto() {
     if (!finestra || !volto || !video.videoWidth || video.currentTime === ultimo) return;
     ultimo = video.currentTime;
     try { suVolto(volto.detectForVideo(video, performance.now())); } catch { /* un fotogramma perso */ }
-  }, 50);
+  }, TELEFONO ? 90 : 50);
 }
 async function impostaFinestra(si = !finestra) {
   if (si === finestra) return;
@@ -3184,7 +3345,7 @@ const luceStanza = (() => {
       if (!acceso()) { if (opacita !== 0) { alone.style.opacity = '0'; opacita = 0; } return; }
       if (t - aggiornata < 1 / 12) return;  // dodici volte al secondo bastano
       aggiornata = t;
-      if (t - misurata >= 0.5) { misurata = t; misura(); }
+      if (t - misurata >= (TELEFONO ? 2 : 0.5)) { misurata = t; misura(); }
       qui.set(0, 0.02, 0); mondo.localToWorld(qui); qui.project(camera);  // la base della figura sullo schermo
       const x = ((qui.x * 0.5 + 0.5) * 100).toFixed(0), y = ((-qui.y * 0.5 + 0.5) * 100).toFixed(0);
       const sfondo = `radial-gradient(ellipse 36% 24% at ${x}% ${y}%, ${STILI[stile].cono}, transparent 70%)`;
@@ -3199,6 +3360,45 @@ $('#b-realismo').onclick = () => {
   maniDavanti = !maniDavanti; salvaL('ologramma_mani_davanti', maniDavanti ? 'si' : 'no'); segna('#b-realismo', maniDavanti);
   suggerisci(maniDavanti ? '🌗 Realismo: la mano passa davanti all\'ologramma e la sua luce segue la stanza.' : '🌗 Realismo spento.', 4);
 };
+
+// La nitidezza si adatta all'apparecchio: chi è forte disegna l'ologramma al massimo, chi va sotto i 38 fotogrammi al
+// secondo lo disegna con qualche pixel in meno (la differenza quasi non si vede, gli scatti sì). Se poi va bene per un po'
+// si riprova a salire; il gradino giusto resta ricordato. Con le mani accese il telefono parte già un gradino più giù:
+// una parte della scheda video serve a riconoscerle
+const nitidezza = (() => {
+  const GRADI = [1, 0.8, 0.64, 0.5], piena = Math.min(devicePixelRatio, 2);
+  const minimo = GRADI.findLastIndex((g) => piena * g >= 0.6);
+  let grado = tra(Number(leggiL('ologramma_nitidezza')) || 0, 0, minimo), conMani = false, messo = -1;
+  let somma = 0, n = 0, bene = 0, soffitto = 0, provato = 0;
+  const applica = () => {
+    const g = Math.min(Math.max(grado, conMani && TELEFONO ? 1 : 0), minimo);
+    if (g === messo) return;
+    messo = g;
+    renderer.setPixelRatio(piena * GRADI[g]);
+    for (const m of [materiale, materialeCelle, polvere]) if (m.uniforms.riduci) m.uniforms.riduci.value = GRADI[g];
+  };
+  applica();
+  return {
+    get grado() { return messo; }, get alMinimo() { return messo >= minimo; },
+    mani(si) { conMani = si; applica(); this.ricomincia(); },
+    ricomincia() { somma = 0; n = 0; },  // dopo un caricamento: i fotogrammi persi lì non contano
+    controlla(dt) {
+      if (document.visibilityState !== 'visible' || renderer.xr.isPresenting) return;
+      if (dt > 0.25) { this.ricomincia(); return; }
+      somma += dt; n++;
+      if (n < 45) return;
+      const medio = somma / n, ora = performance.now();
+      this.ricomincia();
+      if (medio > 1 / 38) {
+        bene = 0;
+        if (messo < minimo) { if (provato && ora - provato < 12000) soffitto = messo + 1; grado = messo + 1; provato = 0; applica(); salvaL('ologramma_nitidezza', String(grado)); }
+      } else if (medio < 1 / 50 && grado > soffitto) {
+        bene += medio * 45;
+        if (bene > 8) { bene = 0; grado--; provato = ora; applica(); salvaL('ologramma_nitidezza', String(grado)); }
+      } else bene = 0;
+    },
+  };
+})();
 
 // 🔆 Il bagliore: la luce dell'ologramma si spande attorno, come quella vera. La scena si disegna una seconda volta
 // piccola (un terzo, sul telefono un quarto), si sfuma e si somma sopra: costa poco e la figura sembra fatta di luce.
@@ -3246,7 +3446,7 @@ const bagliore = (() => {
     get acceso() { return acceso; },
     imposta(si) { acceso = si; salvaL('ologramma_bagliore', si ? 'si' : 'no'); segna('#b-bagliore', si); },
     controlla(dt) {  // a scatti per un po' (meno di 22 fotogrammi al secondo): si spegne
-      if (!acceso || spentoDaSolo || document.visibilityState !== 'visible' || dt > 0.25) return;
+      if (!acceso || spentoDaSolo || !nitidezza.alMinimo || document.visibilityState !== 'visible' || dt > 0.25) return;
       contati++; if (dt > 1 / 22) lenti++;
       if (contati < 150) return;
       if (lenti > 110) {
@@ -3290,7 +3490,7 @@ segna('#b-bagliore', bagliore.acceso);
 $('#b-bagliore').onclick = () => bagliore.imposta(!bagliore.acceso);
 renderer.setAnimationLoop((_, fotogrammaXR) => {
   if (!renderer.xr.isPresenting) ridimensiona();  // costa niente se la misura non è cambiata
-  const dt = Math.min(orologio.getDelta(), 0.05), t = orologio.elapsedTime;
+  const passato = orologio.getDelta(), dt = Math.min(passato, 0.05), t = orologio.elapsedTime;
   if (giro && !indossa && !robot) obiettivo.ry += dt * 0.35;
   if (lancio.attivo) frenaLancio(dt);
   for (const k of Object.keys(stato)) stato[k] += (obiettivo[k] - stato[k]) * Math.min(1, dt * (VELOCITA[k] || 6));
@@ -3328,6 +3528,7 @@ renderer.setAnimationLoop((_, fotogrammaXR) => {
   }
   renderer.render(scena, camera);
   if (bagliore.acceso && !renderer.xr.isPresenting) { bagliore.disegna(t); bagliore.controlla(dt); }
+  nitidezza.controlla(passato);
   disegnaManiOra(performance.now());
   luceStanza.anima(t);
 });
@@ -3409,6 +3610,7 @@ const MAX_TRIANGOLI_FOGLIO = 3000000;  // oltre, le fotografie dei pezzi pesereb
 function formatoMm(v) { return `${v >= 100 ? Math.round(v) : v.toFixed(1).replace('.', ',').replace(/,0$/, '')} mm`; }
 function misureVere(p) {  // larghezza × profondità × altezza in millimetri: solo dagli STL, che sono in millimetri
   if (modello?.tipo !== 'stl' || !p?.geometria || !modello.fattore) return null;
+  if (p.lati) return [p.lati[0], p.lati[2], p.lati[1]];  // versione leggera: le misure vere le ha già prese il PC
   p.geometria.computeBoundingBox();
   const s = p.geometria.boundingBox.getSize(new THREE.Vector3()).divideScalar(modello.fattore);
   return s.x > 0 ? [s.x, s.z, s.y] : null;
@@ -3542,6 +3744,7 @@ async function riconosciPezzi(url) {
                    pezzi: modello.pezzi.map((p, i) => ({ n: i + 1, nome: p.nome, funzione: FUNZIONI_BRACCIO[p.nome] || '' })) });
     return;
   }
+  if (modello.suoi) { aggiornaInfo(); return; }  // fatto da Morgana: nomi e funzioni ci sono già
   if (!url || url.startsWith('blob:') || !pcRaggiunto || triangoli(modello.geometria) > MAX_TRIANGOLI_FOGLIO) return;
   const n = modello.pezzi.length, voce = modelli.find((m) => m.url === url);
   const chiave = `${url}|${n}|${Math.round(voce?.data || 0)}${firmaTagli()}`;
@@ -3581,6 +3784,8 @@ window.__ologramma = {  // per le prove
   get punti() { return disegno.sup; },
   premiTasto, lasciaTasto, tastoSotto, luceStanza, disegnaManiOra, get tasto() { return tasto; },
   get maniDavanti() { return maniDavanti; }, get ultimeMani() { return ultimeMani; },
+  accendiMani, fermaMani, nitidezza, pezzoSottoMano,
+  misuraMani: () => ({ n: risultatiMani, costo: Math.round(occhio ? occhio.costo : passoMani.costo), aParte: !!occhio, ...occhio?.info }),
 };
 window.__ologramma.maneggio = {  // per le prove: le mani sui pezzi del banco
   annulla, impostaModoDito, inSquadra, storia, lancio, assiNelBanco,
@@ -3600,7 +3805,7 @@ elencoModelli().then(() => {  // aperta con un comando: «mano robotica», «ind
   if (PARAMETRI.get('pezzo')) mostraPezzoDiNome(PARAMETRI.get('pezzo'));
   if (PARAMETRI.get('zoom')) setTimeout(() => comandoZoom(PARAMETRI.get('zoom')), 300);
   // la fotocamera del telefono: sul PC la si chiede, sul telefono (collegato al PC) la si presta
-  $('#b-telefono').hidden = TELEFONO || !pcRaggiunto || !window.RTCPeerConnection;
+  $('#b-telefono').hidden = TELEFONO || !pcRaggiunto;
   $('#b-presta').hidden = !TELEFONO || !pcRaggiunto || !window.RTCPeerConnection;
   if (PARAMETRI.get('fotocamera') === 'telefono' && !TELEFONO && pcRaggiunto) fotocameraTelefono();
   if (PARAMETRI.get('taglia')) impostaTaglio(true);

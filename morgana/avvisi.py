@@ -11,12 +11,14 @@ al_notificare = None     # la imposta main: mostra l'HUD (o la finestra) quando 
 
 async def notifica(testo: str, categoria: str = "avviso", parla: bool = True,
                    conferma: bool = False, azioni: list | None = None, mostra: bool = True, ui: list | None = None,
-                   telefono: str | None = None, detto: str | None = None, ricorda: str | None = None):
+                   telefono: str | None = None, detto: str | None = None, ricorda: str | None = None,
+                   azioni_telefono: list | None = None):
     """Gli avvisi arrivano alle finestre del PC (la chat del telefono è separata: lì arrivano con `telefono`).
     `mostra=False`: solo nella chat, senza aprire l'HUD (es. le operazioni del trading simulato).
     `telefono`: «importante» o «chiamata» = arriva anche sull'app di Morgana nel cellulare, anche ad app chiusa (vedi
     telefono_push: le chiamate sempre, gli importanti solo se l'utente non è al PC).
     `detto`: a voce una frase diversa da quella scritta (es. «Messaggio da Mamma.», con il testo solo nella chat).
+    `azioni_telefono`: i pulsanti della notifica sul telefono (al tocco la richiesta va a Morgana, es. «✅ Fatto»).
     `ricorda`: cosa resta nella conversazione che il cervello rilegge (i testi scritti da altri non ci vanno: vedi
     arrivi); "" = niente, c'è già."""
     if ricorda != "":
@@ -32,7 +34,7 @@ async def notifica(testo: str, categoria: str = "avviso", parla: bool = True,
         try:
             # «sempre»: arriva sul telefono anche se l'utente è al PC (es. la foto dello schermo che ha chiesto)
             await telefono_push.invia(testo, "importante" if telefono == "sempre" else telefono,
-                                      forza=telefono in ("chiamata", "sempre"), immagine=foto)
+                                      forza=telefono in ("chiamata", "sempre"), immagine=foto, azioni=azioni_telefono)
         except Exception as e:  # noqa: BLE001
             log.warning("Avviso al telefono non partito: %s", e)
     from . import concentrazione

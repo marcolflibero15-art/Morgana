@@ -75,6 +75,20 @@ def pulisci_per_voce(testo: str, lingua: str = "it") -> str:
     return testo
 
 
+def come_si_pronuncia(testo: str, lingua: str = "it") -> str:
+    """Il testo come lo riceve la voce, qualunque sia: numeri in parole, sigle lettera per lettera, le parole insegnate
+    dall'utente (parlato.pronuncia). Nei sottotitoli e nella chat resta scritto normale."""
+    if lingua and lingua != "it":
+        return testo
+    from . import parlato
+
+    try:
+        return parlato.pronuncia(testo) or testo
+    except Exception:  # noqa: BLE001  (mai senza voce per una regola sbagliata)
+        log.exception("Pronuncia non applicata")
+        return testo
+
+
 def url_audio(percorso: Path | None) -> str | None:
     return "/media/generati/" + Path(percorso).relative_to(config.GENERATI).as_posix() if percorso else None
 
@@ -418,7 +432,7 @@ async def copia_voce_google(nome: str) -> Path | None:
 def _richiesta_pc(testo: str, nome_voce: str, lingua: str = "it") -> dict:
     """Cosa si chiede al programma della voce del PC. La lingua solo se non è l'italiano (l'interprete): in italiano
     la richiesta resta quella di sempre."""
-    richiesta = {"testo": testo, "riferimento": voci_locali().get(nome_voce, ""), "calda": config.VOCE_CALDA}
+    richiesta = {"testo": come_si_pronuncia(testo, lingua), "riferimento": voci_locali().get(nome_voce, ""), "calda": config.VOCE_CALDA}
     if lingua and lingua != "it":
         richiesta["lingua"] = lingua
     return richiesta
@@ -460,6 +474,7 @@ async def _gemini(testo: str, voce: str, lingua: str = "it", tono: str = "") -> 
     chiave = config.env("GEMINI_API_KEY")
     if not chiave:
         return None
+    testo = come_si_pronuncia(testo, lingua)
     stile = config.VOCE_STILE  # «Leggi in italiano con voce...»: per l'interprete, nella lingua della traduzione
     if lingua and lingua != "it":
         stile = stile.replace("in italiano", "nella lingua del testo")
@@ -506,6 +521,7 @@ async def _gemini(testo: str, voce: str, lingua: str = "it", tono: str = "") -> 
 async def _edge(testo: str, voce: str) -> Path | None:
     import edge_tts
 
+    testo = come_si_pronuncia(testo)
     destinazione = CARTELLA_AUDIO / f"m_{uuid.uuid4().hex[:10]}.mp3"
     for tentativo in range(3):  # il servizio ogni tanto non risponde al primo colpo
         try:
@@ -935,6 +951,7 @@ def _avvisa_riserva(motivo: str):
 async def _eleven_grezzo(testo: str, lingua: str = "it", voce_id: str | None = None, modello: str | None = None):
     """Il suono di ElevenLabs (PCM 16 bit, 24 kHz) mentre viene generato. Solleva ElevenErrore se non parte.
     `voce_id`: una voce da provare; senza, quella scelta. `modello`: senza, quello scelto (di solito Flash)."""
+    testo = come_si_pronuncia(testo, lingua)
     rimasti = eleven_crediti_rimasti()
     if rimasti is not None and rimasti < _costo(testo, modello):
         raise ElevenErrore("quota_exceeded", "crediti rimasti non bastano per questa frase")
@@ -1142,7 +1159,7 @@ async def sintetizza(testo: str, motore: str | None = None, voce: str | None = N
         breve = len(testo) <= 120
         # con il prefisso della voce: le frasi pronte di ogni voce ElevenLabs si riconoscono (anche per l'impronta)
         chiave = _prefisso_eleven(voce) + hashlib.sha1(
-            f"{VERSIONE_VOCE}|eleven|{voce}|{eleven_modello()}|{testo}|{lingua}".encode()).hexdigest()[:12]
+            f"{VERSIONE_VOCE}|eleven|{voce}|{eleven_modello()}|{come_si_pronuncia(testo, lingua)}|{lingua}".encode()).hexdigest()[:12]
         pronta = next(CARTELLA_FRASI.glob(chiave + ".*"), None) if breve else None
         if pronta:
             ultimo_motore = "eleven"
@@ -1163,7 +1180,7 @@ async def sintetizza(testo: str, motore: str | None = None, voce: str | None = N
     variante = (config.VOCE_STILE if motore == "gemini"
                 else f"{motore_pc(voce)}|{config.VOCE_CALDA}" if motore == "locale" else "")
     straniera = f"|{lingua}" if lingua and lingua != "it" else ""  # le frasi italiane già pronte restano valide
-    chiave = hashlib.sha1(f"{VERSIONE_VOCE}|{motore}|{voce}|{variante}|{testo}{straniera}".encode()).hexdigest()[:16]
+    chiave = hashlib.sha1(f"{VERSIONE_VOCE}|{motore}|{voce}|{variante}|{come_si_pronuncia(testo, lingua)}{straniera}".encode()).hexdigest()[:16]
     if breve:
         pronta = next(CARTELLA_FRASI.glob(chiave + ".*"), None)
         if pronta:
@@ -1582,7 +1599,7 @@ async def diretta(ident: str, pcm: bool = False):
     import edge_tts
 
     try:
-        async for pezzo in edge_tts.Communicate(testo, nome_voce, rate=config.VOCE_VELOCITA,
+        async for pezzo in edge_tts.Communicate(come_si_pronuncia(testo, lingua), nome_voce, rate=config.VOCE_VELOCITA,
                                                 pitch=config.VOCE_TONO).stream():
             if pezzo["type"] == "audio":
                 yield pezzo["data"]

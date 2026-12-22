@@ -1,0 +1,23 @@
+<style>
+body{padding:12px 14px;display:flex;flex-direction:column;gap:8px}
+input{width:100%;height:30px;border:0;border-bottom:1px solid var(--riga);background:none;font-size:14px;font-weight:600;outline:none}
+.r{flex:1;display:flex;align-items:center;justify-content:space-between}
+.r b{font-size:52px;font-weight:300;line-height:1}
+.r button{width:52px;height:52px;border-radius:50%;border:1px solid var(--riga);background:none;font-size:24px}
+.r #piu{background:var(--accento);border-color:transparent;color:#fff}
+.s{display:flex;gap:5px;align-items:flex-end;height:46px}.s div{flex:1;display:flex;flex-direction:column;align-items:center;gap:3px;justify-content:flex-end;height:100%;font-size:10px;color:var(--tenue)}
+.s i{width:100%;border-radius:4px 4px 2px 2px;background:var(--riga);min-height:2px}.s .o i{background:var(--accento2)}
+</style>
+<input id="n" maxlength="28" aria-label="Cosa conti" placeholder="Cosa conti?">
+<div class="r"><button id="meno" aria-label="Togli uno">−</button><b id="v">0</b><button id="piu" aria-label="Aggiungi uno">+</button></div>
+<div class="s" id="s"></div>
+<script>
+const $=(i)=>document.getElementById(i),d=morgana.dati,giorni=Object.assign({},d.giorni);
+const k=(q=0)=>{const x=new Date();x.setDate(x.getDate()-q);return x.getFullYear()+'-'+String(x.getMonth()+1).padStart(2,'0')+'-'+String(x.getDate()).padStart(2,'0')};
+$('n').value=d.nome||"Bicchieri d'acqua";
+function salva(){for(const g of Object.keys(giorni).sort().slice(0,-60))delete giorni[g];morgana.salva({nome:$('n').value,giorni})}
+function disegna(){const oggi=giorni[k()]||0;$('v').textContent=oggi;const v=[6,5,4,3,2,1,0].map((q)=>giorni[k(q)]||0),m=Math.max(1,...v);
+ $('s').innerHTML=v.map((n,i)=>{const x=new Date();x.setDate(x.getDate()-6+i);return `<div class="${i===6?'o':''}"><i style="height:${Math.round(n/m*26)+2}px"></i>${'DLMMGVS'[x.getDay()]}</div>`}).join('')}
+const cambia=(n)=>{giorni[k()]=Math.max(0,(giorni[k()]||0)+n);salva();disegna()};
+$('piu').onclick=()=>cambia(1);$('meno').onclick=()=>cambia(-1);$('n').onchange=salva;disegna();setInterval(disegna,60000);
+</script>

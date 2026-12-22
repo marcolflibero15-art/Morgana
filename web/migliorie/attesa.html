@@ -1,0 +1,18 @@
+<style>
+body{padding:12px 14px;display:flex;flex-direction:column;gap:6px}
+input{height:30px;border:0;border-bottom:1px solid var(--riga);background:none;outline:none;color-scheme:dark}
+#n{font-size:14px;font-weight:600;width:100%}
+.c{flex:1;display:flex;align-items:center;gap:14px}.c b{font-size:58px;font-weight:300;line-height:1;color:var(--accento2)}
+.c div{font-size:14px}.c small{display:block;color:var(--tenue)}
+</style>
+<input id="n" maxlength="30" aria-label="Cosa aspetti" placeholder="Cosa aspetti?">
+<div class="c"><b id="g">0</b><div><span id="p">giorni</span><small id="o"></small></div></div>
+<input id="d" type="date" aria-label="Il giorno">
+<script>
+const $=(i)=>document.getElementById(i),d=morgana.dati,iso=(x)=>x.getFullYear()+'-'+String(x.getMonth()+1).padStart(2,'0')+'-'+String(x.getDate()).padStart(2,'0');
+const oggi=new Date();$('n').value=d.nome||'Capodanno';$('d').value=d.giorno||iso(new Date(oggi.getFullYear()+1,0,1));
+function disegna(){const v=$('d').value;if(!v)return;const t=new Date(v+'T00:00:00'),ora=new Date(),mezza=new Date(ora.getFullYear(),ora.getMonth(),ora.getDate());
+ const n=Math.round((t-mezza)/864e5);$('g').textContent=Math.abs(n);$('p').textContent=n===0?'è oggi!':(Math.abs(n)===1?'giorno':'giorni')+(n<0?' fa':'');
+ const h=Math.ceil((t-ora)/36e5);$('o').textContent=n>0&&h<=72?'circa '+h+' ore':t.toLocaleDateString('it-IT',{weekday:'long',day:'numeric',month:'long'})}
+const salva=()=>{morgana.salva({nome:$('n').value,giorno:$('d').value});disegna()};$('n').onchange=salva;$('d').onchange=salva;disegna();setInterval(disegna,60000);
+</script>

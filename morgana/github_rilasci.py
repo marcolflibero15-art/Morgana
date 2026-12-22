@@ -323,6 +323,10 @@ async def _pubblica(note: str) -> dict:
             "pagina": pagina()}
 
 
+async def pubblica_approvata(dati: dict) -> str:
+    return (await pubblica(""))["messaggio"]
+
+
 async def ciclo_suggerimento(notifica):
     """Una volta al giorno al massimo: se c'è una versione nuova non ancora pubblicata, lo ricorda (per scritto)."""
     await asyncio.sleep(600)
@@ -332,9 +336,10 @@ async def ciclo_suggerimento(notifica):
             ultimo = float(memoria.leggi("github_suggerito", "0") or 0)
             if s["chi_pubblica"] and s["chiave"] and s["da_pubblicare"] and time.time() - ultimo > 86400:
                 memoria.imposta("github_suggerito", str(time.time()))
-                await notifica(f"Ho pronta la versione {s['pc']} di Morgana per gli amici, non ancora pubblicata. "
-                               "Vuoi che la pubblichi? Dimmi «pubblica l'aggiornamento per gli amici» oppure premi "
-                               "«📦 Pubblica» in ⚙️ Impostazioni.", "suggerimento", parla=False)
+                from . import approvazioni
+
+                await approvazioni.chiedi("pubblica", f"Ho pronta la versione {s['pc']} di Morgana per gli amici, non ancora pubblicata. "
+                                          "Vuoi che la pubblichi su GitHub?", "pubblicare la versione per gli amici", parla=False, si="📦 Sì, pubblica")
         except Exception as e:  # noqa: BLE001
             log.info("Controllo della versione da pubblicare non riuscito: %s", e)
         await asyncio.sleep(3600)

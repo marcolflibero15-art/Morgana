@@ -1,4 +1,5 @@
-"""Le chiavi gratuite dei servizi (Groq, Google Gemini, OpenRouter, ElevenLabs, GitHub per chi pubblica): quali mancano, la schermata dell'app che le
+"""Le chiavi gratuite dei servizi (Groq, Google Gemini, OpenRouter, ElevenLabs, GitHub per chi pubblica) e il collegamento
+alla posta di Gmail (posta_gmail.py): quali mancano, la schermata dell'app che le
 chiede (con il link dove ottenerle) e il salvataggio in impostazioni.txt, senza dover riavviare Morgana.
 Le chiavi non escono dal PC se non verso il loro servizio, per provarle, e non si scrivono mai nei registri.
 """
@@ -37,6 +38,23 @@ CHIAVI = [
      "passi": "Accedi (anche con Google), premi «Create API Key», scrivi «Morgana», lascia acceso almeno il permesso "
               "«Text to Speech» (meglio anche «Voices» e «User» in sola lettura) e copia la chiave (inizia con sk_).",
      "prova": ("https://api.elevenlabs.io/v1/user", "xi")},
+    # la posta di Gmail (posta_gmail.py): non una chiave ma l'indirizzo di un piccolo script nell'account Google
+    # dell'utente; la schermata mostra i passi in fila e il pulsante «📋 Copia il codice»
+    {"nome": "GMAIL_SCRIPT", "servizio": "Gmail (leggere la posta)", "livello": "facoltativa", "codice": True,
+     "serve": "Per leggerti la posta e dividerla tra importanti e no, anche dall'app del telefono a PC spento. "
+              "Senza password: è un piccolo script tuo, nel tuo account Google, che legge e basta (non manda, non "
+              "cancella e non sposta email). Cinque minuti, una volta sola.",
+     "link": "https://script.new",
+     "passi": "Premi «📋 Copia il codice» qui sotto.|"
+              "Apri script.new (il link qui sotto) con il tuo account Google: si apre un progetto nuovo. Cancella le "
+              "righe che ci sono, incolla il codice (Ctrl+V) e salva (Ctrl+S).|"
+              "In alto a destra premi «Esegui il deployment» (Deploy) → «Nuovo deployment» → ⚙️ vicino a «Seleziona "
+              "tipo» → «App web». Lascia «Esegui come: Me» e a «Chi ha accesso» scegli «Chiunque» (lo protegge la "
+              "parola segreta che c'è nel codice). Premi «Esegui il deployment».|"
+              "«Autorizza accesso» → scegli il tuo account. Google avvisa «Google non ha verificato questa app»: è "
+              "normale, lo script è tuo. Premi «Avanzate» → «Vai a … (non sicuro)» → «Consenti».|"
+              "Copia l'URL dell'app web (finisce con /exec), incollalo qui sopra e premi «💾 Salva le chiavi».",
+     "prova": ("gmail", "gmail")},
     # solo dove si pubblica Morgana per gli amici (c'è la chiave di firma): gli altri non la vedono
     {"nome": "GITHUB_TOKEN", "servizio": "GitHub", "livello": "facoltativa", "solo_chi_pubblica": True,
      "serve": "Per pubblicare su GitHub gli aggiornamenti di Morgana per gli amici (PC e telefono). Solo per il progetto "
@@ -48,6 +66,7 @@ CHIAVI = [
      "prova": ("https://api.github.com/user", "bearer")},
 ]
 PER_NOME = {c["nome"]: c for c in CHIAVI}
+DETTAGLI: dict[str, str] = {}  # l'ultima prova, spiegata (per ora solo Gmail): la schermata la mostra sotto il campo
 
 
 def _visibile(c: dict) -> bool:
@@ -80,6 +99,11 @@ def sembra_una_chiave(valore: str) -> bool:
 async def prova(nome: str, valore: str) -> str:
     """«valida», «non valida» o «non verificata» (il servizio non risponde: manca internet?)."""
     indirizzo, modo = PER_NOME[nome]["prova"]
+    if modo == "gmail":
+        from . import posta_gmail
+
+        esito, DETTAGLI[nome] = await posta_gmail.prova(valore)
+        return esito
     intestazioni = ({"x-goog-api-key": valore} if modo == "google" else {"xi-api-key": valore} if modo == "xi"
                     else {"Authorization": f"Bearer {valore}"})
     try:

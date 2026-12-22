@@ -33,7 +33,8 @@ SEZIONI = {"chi_e": "Chi è", "gusti": "Gusti e preferenze", "persone": "Persone
 FASCE = (("la mattina", 5, 12), ("il pomeriggio", 12, 18), ("la sera", 18, 23), ("la notte", 23, 29))
 NOMI_AZIONI = {"computer": "fa usare il PC a Morgana (app, siti, finestre)", "cerca_web": "fa cercare su internet",
                "meteo": "chiede il meteo", "musica": "mette o cambia musica", "comando": "dà comandi rapidi",
-               "promemoria": "mette promemoria", "messaggio": "manda messaggi", "notizie": "chiede le notizie",
+               "promemoria": "mette promemoria", "scadenze": "segna bollette e scadenze",
+               "messaggio": "manda messaggi", "notizie": "chiede le notizie",
                "mappa": "guarda mappe e luoghi", "crea_immagine": "crea immagini", "crea_video": "crea video",
                "crea_modello_3d": "crea modelli 3D", "posta": "guarda la posta", "file": "lavora con i file",
                "approfondisci": "chiede spiegazioni e ricerche", "trading": "guarda il trading",

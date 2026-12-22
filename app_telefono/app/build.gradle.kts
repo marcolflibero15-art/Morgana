@@ -17,11 +17,11 @@ val pagine = layout.buildDirectory.dir("pagine")
 val copiaPagine by tasks.registering(Copy::class) {
     // (lo squillo no: è la suoneria «classica» dell'app, vedi PagineLocali)
     from("$rootDir/../web") {
-        include("telefono.html", "telefono.js", "plancia.js", "ponte.js", "temi.js", "icona.png", "ologramma.html", "ologramma.js",
-                "mani_lisce.js")
+        include("telefono.html", "telefono.js", "plancia.js", "ponte.js", "parlato.js", "temi.js", "icona.png", "ologramma.html",
+                "ologramma.js", "mani_lisce.js", "occhio_mani.js", "maglia.js")
         // le librerie 3D del laboratorio olografico (solo quelle che usa)
         include("lib/three/build/three.module.js", "lib/three/addons/loaders/STLLoader.js", "lib/three/addons/loaders/GLTFLoader.js",
-                "lib/three/addons/loaders/OBJLoader.js", "lib/three/addons/math/MeshSurfaceSampler.js",
+                "lib/three/addons/loaders/OBJLoader.js",
                 "lib/three/addons/utils/BufferGeometryUtils.js")
     }
     into(pagine.map { it.dir("web") })

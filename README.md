@@ -7,13 +7,20 @@ una sola memoria condivisa tra computer e telefono.
 
 - **Sul PC**: apre e chiude app, sistema le finestre (anche con i gesti delle mani davanti alla webcam), mette la
   musica con qualsiasi app, legge documenti e schermate, cerca sul web le informazioni aggiornate.
-- **Agenda**: promemoria, impegni, liste, spese, diario, avvisi all'ora giusta.
+- **Agenda**: promemoria, impegni, liste, spese, scadenze, diario, avvisi all'ora giusta. Le cose urgenti arrivano come
+  una chiamata, il resto scritto.
+- **Posta**: divide le email importanti, private, di lavoro, da pagare e inutili, e avvisa se una sembra una truffa.
+- **Funzioni su misura**: qui c'è la Morgana di base, più il motore con cui impara. Dalle esigenze di chi la usa (un
+  architetto, un programmatore, un chimico…) scrive le funzioni che servono, le prova e tiene solo quelle che
+  funzionano. Restano sul PC di chi le usa: ogni Morgana diventa diversa.
+- **Si adatta al computer**: guarda i componenti e i programmi che ci sono e fa ogni cosa al meglio per quelli, da un
+  portatile vecchio a un computer potente. Racconta ogni novità, e resta dentro la legge.
 - **Telefono**: un'app Android che continua la stessa conversazione, con chiamate e avvisi di Morgana; senza PC
   acceso funziona anche da sola.
 - **Ologramma e 3D**: il volto olografico, modelli 3D da smontare e guardare da vicino, immagini disegnate sulla
   scheda video.
-- **Sicurezza**: chiede conferma prima delle azioni delicate, riconosce la voce del proprietario e non manda niente
-  a nessuno senza il suo sì.
+- **Sicurezza**: chiede conferma prima delle azioni delicate, anche sul telefono con i pulsanti Sì e No, riconosce la
+  voce del proprietario e non manda niente a nessuno senza il suo sì.
 
 La guida completa, con tutte le frasi da dire, è in [GUIDA.html](GUIDA.html).
 

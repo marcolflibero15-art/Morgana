@@ -19,6 +19,9 @@ log = logging.getLogger("morgana.cellulare")
 
 collegati: dict = {}  # websocket -> {"da", "info"}
 _attese: dict[str, asyncio.Future] = {}
+_arretrati: list[dict] = []  # gli avvisi che l'app non ha ricevuto: {"quando", "pacchetto"}
+ARRETRATI_PER = 40 * 60  # secondi: più vecchi di così non servono più
+RICEVUTA_ENTRO = 90  # secondi: oltre, un collegamento ancora in piedi vale come consegnato
 NOMI_APP = {"whatsapp": "WhatsApp", "telegram": "Telegram", "sms": "SMS", "email": "email", "instagram": "Instagram",
             "messenger": "Messenger", "discord": "Discord", "chiamata": "chiamata persa"}
 RIASSUNTI = ("whatsapp", "telegram", "messaggi", "gmail", "whatsapp business")
@@ -40,7 +43,10 @@ async def comanda(azione: str, dati: dict | None = None, attesa: float = 15) -> 
     if not collegati:
         return {"ok": False, "testo": "L'app Morgana sul telefono non è collegata (va installata da /installa e aperta "
                                       "una volta, con il codice del PC)."}
-    ws = max(collegati, key=lambda w: collegati[w].get("da", 0))
+    return await _comanda(max(collegati, key=lambda w: collegati[w].get("da", 0)), azione, dati, attesa)
+
+
+async def _comanda(ws, azione: str, dati: dict | None, attesa: float) -> dict:
     ident = secrets.token_hex(4)
     futuro = asyncio.get_running_loop().create_future()
     _attese[ident] = futuro
@@ -57,15 +63,100 @@ async def comanda(azione: str, dati: dict | None = None, attesa: float = 15) -> 
 
 
 async def avvisa(pacchetto: dict) -> int:
-    """Gli avvisi «ad app chiusa» (telefono_push.invia): l'app li mostra come notifiche vere."""
-    mandati = 0
+    """Gli avvisi «ad app chiusa» (telefono_push.invia): l'app li mostra come notifiche vere. Il telefono in tasca dorme e il
+    collegamento cade anche per mezz'ora: quello che non riceve gli torna appena si ricollega (vedi _tornata)."""
+    mandati, diretti = 0, []
     for ws in list(collegati):
         try:
             await ws.send_json(pacchetto)
-            mandati += 1
         except Exception:  # noqa: BLE001
             collegati.pop(ws, None)
+            continue
+        mandati += 1
+        if hasattr(ws, "client_state"):
+            diretti.append(ws)
+    if not mandati:
+        _da_parte(pacchetto)
+    elif len(diretti) < mandati:  # via ntfy: il messaggio resta lì finché l'app non lo legge
+        _consegnato(pacchetto)
+    else:  # un collegamento diretto può essere già morto senza che si veda: serve la ricevuta
+        asyncio.create_task(_ricevute(diretti, pacchetto))
     return mandati
+
+
+async def _ricevute(diretti: list, pacchetto: dict):
+    """Dopo l'avviso si chiede all'app chi è: se risponde, ha ricevuto anche quello che c'era prima. Ne basta una."""
+    if any(await asyncio.gather(*(_ricevuta(ws) for ws in diretti))):
+        _consegnato(pacchetto)
+        return
+    _da_parte(pacchetto)
+    if collegati:  # si è già ricollegata nel frattempo
+        await _tornata()
+
+
+async def _ricevuta(ws) -> bool:
+    inizio = time.time()
+    domanda = asyncio.create_task(_comanda(ws, "info", None, RICEVUTA_ENTRO))
+    try:
+        while not domanda.done() and ws in collegati:
+            await asyncio.wait({domanda}, timeout=1)
+        if domanda.done() and domanda.result().get("ok"):
+            return True
+        return ws in collegati and time.time() - inizio > RICEVUTA_ENTRO - 2  # muta ma in piedi: ci arriverà
+    finally:
+        domanda.cancel()
+
+
+def _domanda_di(pacchetto: dict) -> str:
+    """Il codice della domanda (approvazioni.py), se l'avviso ne è una."""
+    from . import approvazioni
+
+    m = next((m for a in pacchetto.get("azioni") or [] if (m := approvazioni.COMANDO.fullmatch(a.get("comando") or ""))), None)
+    return m.group(2).lower() if m else ""
+
+
+def _consegnato(pacchetto: dict):
+    from . import approvazioni
+
+    if codice := _domanda_di(pacchetto):
+        approvazioni.arrivata(codice)
+
+
+def riserva_arrivata(pacchetto: dict):
+    """L'avviso è arrivato come notifica del browser: non serve ridarlo (le domande sì: lì i pulsanti possono non esserci)."""
+    pacchetto["riserva"] = True
+    _arretrati[:] = [a for a in _arretrati if a["pacchetto"] is not pacchetto]
+
+
+def _da_parte(pacchetto: dict):
+    """Le domande le ricorda approvazioni.py (restano finché non si risponde); gli altri avvisi qui, gli ultimi cinque."""
+    from . import approvazioni
+
+    if codice := _domanda_di(pacchetto):
+        approvazioni.persa(codice)
+        return
+    if pacchetto.get("riserva") or any(a["pacchetto"] is pacchetto for a in _arretrati):
+        return
+    _arretrati.append({"quando": time.time(), "pacchetto": pacchetto})
+    del _arretrati[:-5]
+    log.info("L'app del telefono è scollegata: l'avviso glielo ridò quando torna")
+
+
+async def _tornata():
+    """L'app si è ricollegata: gli avvisi che si era persa (con l'ora, se sono di prima) e le domande ancora aperte."""
+    from . import approvazioni
+
+    adesso, persi = time.time(), _arretrati[:]
+    _arretrati.clear()
+    for a in persi:
+        eta = adesso - a["quando"]
+        if eta > ARRETRATI_PER:
+            continue
+        p = a["pacchetto"]
+        if eta > 180 and "·" not in str(p.get("titolo") or ""):
+            p = {**p, "titolo": f"{p.get('titolo') or 'Morgana'} · delle {time.strftime('%H:%M', time.localtime(a['quando']))}"}
+        await avvisa(p)
+    await approvazioni.app_tornata()
 
 
 def classifica(genere: str, mittente: str, testo: str) -> dict | None:
@@ -121,6 +212,7 @@ async def ricevuto(ws, messaggio: dict):
                 await ws.send_json({"tipo": "avviso", "titolo": "Morgana", "url": "/installa",
                                     "testo": "C'è una versione nuova dell'app Morgana: tocca qui e premi «Scarica l'app»."})
         await manda_promemoria(forza=True)
+        await _tornata()
 
 
 # --- I promemoria sulla sveglia del telefono ------------------------------------------------------------------------
@@ -206,10 +298,11 @@ def salva_errori(testo: str):
 
 async def comando_da_notifica(testo: str):
     """Un pulsante di una notifica sul telefono («💡 Spegni tutto»): come se l'utente l'avesse scritto nell'app."""
-    from . import cervello, config, telefono_push
+    from . import approvazioni, cervello, config, telefono_push
 
     try:
-        r = await cervello.rispondi(testo, canale="telefono", parlante=config.NOME_UTENTE, livello="proprietario")
+        fatto = await approvazioni.da_comando(testo)  # «✅ Sì» o «❌ No» a una sua domanda
+        r = {"testo": fatto} if fatto else await cervello.rispondi(testo, canale="telefono", parlante=config.NOME_UTENTE, livello="proprietario")
         await telefono_push.invia(r.get("testo") or "Fatto.", "importante", forza=True)
     except Exception as e:  # noqa: BLE001
         log.warning("Comando dal pulsante del telefono non riuscito: %s", e)
@@ -428,8 +521,13 @@ def versione_pronta() -> int:
         return 0
 
 
-def aggiungi(ws):
-    collegati[ws] = {"da": time.time(), "info": {}}
+def aggiungi(ws, gettone: str = "") -> list:
+    """Un collegamento nuovo. Quelli di prima dello stesso telefono sono morti (è caduta la rete): si tolgono e si restituiscono."""
+    vecchi = [w for w, d in collegati.items() if gettone and d.get("gettone") == gettone]
+    for w in vecchi:
+        collegati.pop(w, None)
+    collegati[ws] = {"da": time.time(), "info": {}, "gettone": gettone}
+    return vecchi
 
 
 def togli(ws):

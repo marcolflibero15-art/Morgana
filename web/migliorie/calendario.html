@@ -1,0 +1,35 @@
+<style>
+body{padding:12px 14px;display:flex;flex-direction:column;gap:8px}
+header{display:flex;align-items:center;gap:6px}h1{flex:1;margin:0;font-size:15px;font-weight:600;text-transform:capitalize}
+header button{width:30px;height:30px;border-radius:9px;border:1px solid var(--riga);background:none}
+.g{flex:1;display:grid;grid-template-columns:repeat(7,1fr);gap:3px;grid-template-rows:18px;grid-auto-rows:1fr}
+.g b{font-size:11px;font-weight:500;color:var(--tenue);text-align:center}
+.g button{border:0;border-radius:9px;background:none;min-height:26px;min-width:26px;position:relative;font-size:13px}
+.g button:hover{background:var(--riga)}.g .fuori{opacity:.28}.g .festa{color:var(--accento2)}
+.g .oggi{background:var(--accento);color:#fff;font-weight:700}
+.g .segno::after{content:"";position:absolute;left:50%;bottom:3px;width:5px;height:5px;margin-left:-2.5px;border-radius:50%;background:var(--accento2)}
+.g .oggi.segno::after{background:#fff}
+</style>
+<header><h1 id="t"></h1><button id="p" aria-label="Mese prima">‹</button><button id="o" aria-label="Oggi">•</button><button id="d" aria-label="Mese dopo">›</button></header>
+<div class="g" id="g"></div>
+<script>
+const segni=Object.assign({},morgana.dati.segni);let v=new Date();v.setDate(1);const $=(i)=>document.getElementById(i);
+const chiave=(d)=>d.getFullYear()+'-'+(d.getMonth()+1)+'-'+d.getDate();
+function pasqua(a){const e=a%19,b=a/100|0,c=a%100,h=(19*e+b-(b/4|0)-((b-((b+8)/25|0)+1)/3|0)+15)%30,l=(32+2*(b%4)+2*(c/4|0)-h-c%4)%7,
+ m=(e+11*h+22*l)/451|0,n=h+l-7*m+114;return new Date(a,(n/31|0)-1,n%31+2)}
+const FESTE=['1-1','1-6','4-25','5-1','6-2','8-15','11-1','12-8','12-25','12-26'];
+function disegna(){
+ $('t').textContent=v.toLocaleDateString('it-IT',{month:'long',year:'numeric'});
+ const g=$('g'),oggi=chiave(new Date()),pq=chiave(pasqua(v.getFullYear()));g.replaceChildren();
+ for(const n of ['L','M','M','G','V','S','D']){const b=document.createElement('b');b.textContent=n;g.append(b)}
+ const inizio=new Date(v);inizio.setDate(1-(v.getDay()+6)%7);
+ for(let i=0;i<42;i++){const d=new Date(inizio);d.setDate(inizio.getDate()+i);if(i===35&&d.getMonth()!==v.getMonth())break;
+  const k=chiave(d),b=document.createElement('button');b.textContent=d.getDate();
+  b.setAttribute('aria-label',d.toLocaleDateString('it-IT',{day:'numeric',month:'long'})+(segni[k]?', segnato':''));
+  if(d.getMonth()!==v.getMonth())b.classList.add('fuori');if(k===oggi)b.classList.add('oggi');if(segni[k])b.classList.add('segno');
+  if(d.getDay()===0||k===pq||FESTE.includes((d.getMonth()+1)+'-'+d.getDate()))b.classList.add('festa');
+  b.onclick=()=>{if(segni[k])delete segni[k];else segni[k]=1;morgana.salva({segni});disegna()};g.append(b)}
+}
+$('p').onclick=()=>{v.setMonth(v.getMonth()-1);disegna()};$('d').onclick=()=>{v.setMonth(v.getMonth()+1);disegna()};
+$('o').onclick=()=>{v=new Date();v.setDate(1);disegna()};disegna();setInterval(disegna,600000);
+</script>

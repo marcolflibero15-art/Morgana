@@ -1,0 +1,16 @@
+<style>canvas{position:fixed;inset:0;width:100%;height:100%}</style>
+<canvas id="c"></canvas>
+<script>
+const tela=document.getElementById('c'),c=tela.getContext('2d');let W=0,H=0,fiocchi=[];
+function prepara(){const s=Math.min(devicePixelRatio||1,1.5);W=innerWidth;H=innerHeight;tela.width=W*s;tela.height=H*s;
+ c.setTransform(s,0,0,s,0,0);const n=Math.min(130,Math.round(W*H/8000));
+ fiocchi=Array.from({length:n},()=>({x:Math.random()*W,y:Math.random()*H,r:1+Math.random()*2.6,v:14+Math.random()*26,f:Math.random()*6.28,d:8+Math.random()*16}))}
+let prima=0;
+function disegna(t){requestAnimationFrame(disegna);if(t-prima<33)return;const dt=Math.min(.1,(t-prima)/1000);prima=t;
+ c.clearRect(0,0,W,H);
+ for(const k of fiocchi){k.y+=k.v*dt;k.f+=dt*.8;if(k.y>H+4){k.y=-4;k.x=Math.random()*W}
+  const x=k.x+Math.sin(k.f)*k.d,bordo=Math.min(1,Math.abs(x/W-.5)*2.4+.18);
+  c.globalAlpha=Math.min(1,bordo*(.5+k.r/5));c.fillStyle='#fff';c.beginPath();c.arc(x,k.y,k.r,0,7);c.fill()}
+ c.globalAlpha=1}
+addEventListener('resize',prepara);prepara();requestAnimationFrame(disegna);
+</script>

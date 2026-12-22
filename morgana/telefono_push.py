@@ -135,7 +135,7 @@ async def invia(testo: str, urgenza: str = "importante", titolo: str = "Morgana"
 
         aperti += await cellulare.avvisa(pacchetto)  # l'app Android: una notifica vera, anche ad app chiusa
         # e nella chat del telefono, se è aperta (la chat del telefono non riceve più gli avvisi del PC: solo questi)
-        nella_chat = {"tipo": "notifica", "testo": pacchetto["testo"], "parla": False,
+        nella_chat = {"tipo": "notifica", "testo": pacchetto["testo"], "parla": False, "azioni": pacchetto["azioni"],
                       "ui": [{"tipo": "immagine", "url": immagine}] if immagine and immagine.startswith("/media/") else []}
         for ws in list(avvisi.telefoni - set(cellulare.collegati)):
             try:
@@ -144,11 +144,20 @@ async def invia(testo: str, urgenza: str = "importante", titolo: str = "Morgana"
             except Exception:  # noqa: BLE001
                 avvisi.telefoni.discard(ws)
     chiusi = await asyncio.to_thread(telefono_app.manda_push, pacchetto)
+    if chiusi and urgenza != "chiamata":
+        from . import cellulare
+
+        cellulare.riserva_arrivata(pacchetto)
     log.info("Avviso al telefono (%s): %d app aperte, %d notifiche: %s", urgenza, aperti, chiusi, testo[:80])
     return bool(aperti or chiusi or (urgenza != "chiamata" and avvisi.telefoni))
 
 
-async def chiama(testo: str) -> str:
+async def chiama(testo: str, ricorda: str | None = None) -> str:
     """«Morgana, chiamami»: l'app del telefono squilla (non è una telefonata vera: quelle costano). Restituisce l'id
-    della chiamata se è arrivata a un telefono ("" se no), per sapere poi se l'utente ha risposto."""
-    return _ultima if await invia(testo, "chiamata", forza=True) else ""
+    della chiamata se è arrivata a un telefono ("" se no), per sapere poi se l'utente ha risposto.
+    `ricorda`: cosa resta nella conversazione al posto di `testo`, se dentro ci sono parole scritte da altri."""
+    if not await invia(testo, "chiamata", forza=True):
+        return ""
+    if ricorda is not None:
+        chiamate[_ultima]["ricorda"] = ricorda
+    return _ultima

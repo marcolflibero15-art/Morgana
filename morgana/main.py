@@ -23,16 +23,17 @@ from fastapi import FastAPI, File, Form, Request, UploadFile, WebSocket, WebSock
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 
-from . import (aggiornamenti_pc, app_necessarie, apprendimento, arrivi, ascolto, aspetto, avvisi, cellulare, cervello,
+from . import (aggiornamenti_pc, app_necessarie, apprendimento, approvazioni, crescita, dispositivo, arrivi, ascolto, aspetto, avvisi, capacita, cellulare, cervello,
                chiavi, codice_pc, conoscenze, github_rilasci,
                documenti, domotica,
                giochi_attivi, permessi,
                comandi_rapidi,
-               computer, concentrazione, config, creativita, cucina, diario, lettura, interprete, llm, lol, memoria,
-               musica, ponte, quiz, remoto, riservato, salute, scene, servizi, settimana, sistema, sorveglianze,
-               spese, strumenti,
+               computer, concentrazione, config, creativita, cucina, diario, lettura, interprete, llm, lol, memoria, migliorie,
+               modello_leggero,
+               insistenza, musica, ponte, posta, quiz, remoto, riservato, salute, scadenze, scene, servizi, settimana, sistema,
+               sorveglianze, spese, strumenti,
                telefono_app,
-               telefono_push, trading, utilita, voce)
+               telefono_push, trading, urgenze, utilita, voce)
 from . import partita as partita_modulo  # «partita» è anche il nome di variabili qui (le partite di LoL)
 
 try:  # l'orologio Nova è facoltativo (vedi cervello)
@@ -52,6 +53,7 @@ logging.basicConfig(
 log = logging.getLogger("morgana")
 for _rumoroso in ("httpx", "httpx2", "httpcore", "primp", "faster_whisper"):
     logging.getLogger(_rumoroso).setLevel(logging.WARNING)
+logging.getLogger("pypdf").setLevel(logging.ERROR)  # un PDF un po' rovinato si legge lo stesso
 riservato.proteggi_registri()  # nei registri niente chiavi, password, carte o IBAN
 
 # Frasi che Whisper "inventa" quando sente solo rumore
@@ -265,6 +267,8 @@ async def ciclo_promemoria():
                 minuti = max(1, round((imp["quando"] - adesso) / 60))
                 testo_imp, _ = memoria.impegno_con_chiamata(imp["testo"])
                 await avvisi.notifica(f"Tra {minuti} minuti: {testo_imp}.", "promemoria", telefono="importante")
+            for testo_imp, volta in insistenza.da_ripetere(adesso):  # «insisti finché non l'ho fatto»
+                await ripeti_promemoria(testo_imp, volta)
             for imp in memoria.impegni_da_avvisare(adesso):
                 if promemoria_scaduto(imp, adesso):
                     memoria.segna_avvisato(imp["id"], 2)  # (se si ripete, si prepara comunque la volta dopo)
@@ -280,17 +284,47 @@ async def ciclo_promemoria():
                     asyncio.create_task(_sicuro(esegui_compito(imp), "compito programmato"))
                     continue
                 testo_imp, chiamata = memoria.impegno_con_chiamata(imp["testo"])
+                if memoria.e_scadenza(imp["testo"]):
+                    await avvisa_scadenza(imp, chiamata)
+                    continue
+                insiste = insistenza.richiesta(testo_imp)
+                if insiste:
+                    insistenza.parte(testo_imp, adesso)
                 if adesso - imp["quando"] > 600:  # Morgana era spenta: meglio tardi che mai
                     testo = f"Non ho potuto dirtelo prima: {testo_imp}, {strumenti.quando_a_parole(imp['quando'])}."
                 else:
                     testo = f"Promemoria: {testo_imp}."
                 # fuori casa arriva sul telefono; «chiamami alle 8 per…» suona come una chiamata anche se è al PC
-                await avvisi.notifica(testo, "promemoria", telefono="chiamata" if chiamata else "importante")
+                fatto = [{"etichetta": "✅ Fatto", "comando": "fatto"}] if insiste else None
+                await avvisi.notifica(testo + (" Quando l'hai fatto dimmi «fatto»." if insiste else ""), "promemoria",
+                                      telefono="chiamata" if chiamata else "importante", azioni=fatto, azioni_telefono=fatto)
         except Exception:
             log.exception("Errore nei promemoria")
 
 
-ATTESA_RISPOSTA = 120  # secondi per rispondere alla chiamata prima del messaggio WhatsApp
+async def avvisa_scadenza(imp: dict, chiamata: bool):
+    """L'avviso di una scadenza (⏳): la frase si fa adesso («scade domani»), anche se arriva in ritardo. L'ultimo, la
+    sera del giorno stesso, è una chiamata se non è al PC; al PC basta dirlo."""
+    s = scadenze.di_avviso(imp["id"])
+    if not s:  # nel frattempo l'ha fatta o tolta
+        return
+    testo = f"{scadenze.frase(s)}."
+    if chiamata:
+        testo += " Se l'hai già fatta dimmelo, così non te lo ricordo più."
+    squilla = chiamata and telefono_push.lontano_dal_pc() and time.time() - imp["quando"] < 7200
+    fatto = [{"etichetta": "✅ Fatta", "comando": f"Segna come fatta la scadenza {s['cosa']}"}]
+    await avvisi.notifica(f"⏳ {testo}", "promemoria", telefono="chiamata" if squilla else "importante", detto=testo, azioni=fatto,
+                          azioni_telefono=fatto)
+
+
+async def ripeti_promemoria(testo: str, volta: int):
+    """«Insisti finché non l'ho fatto»: di nuovo, dopo 10, 20 e 40 minuti. L'ultima volta, se non è al PC, squilla."""
+    ultima = volta >= len(insistenza.DOPO)
+    fatto = [{"etichetta": "✅ Fatto", "comando": "fatto"}]
+    squilla = ultima and telefono_push.lontano_dal_pc() and 7 <= datetime.now().hour < 23 and not urgenze.spente()
+    await avvisi.notifica(f"{'Ultima volta che te lo dico' if ultima else 'Te lo ricordo ancora'}: {testo}. "
+                          "Quando l'hai fatto dimmi «fatto».", "promemoria", telefono="chiamata" if squilla else "sempre",
+                          azioni=fatto, azioni_telefono=fatto)
 
 
 async def chiama_per_impegno(imp: dict):
@@ -301,14 +335,12 @@ async def chiama_per_impegno(imp: dict):
     testo, _ = memoria.impegno_con_chiamata(imp["testo"])
     ora = datetime.fromtimestamp(imp["quando"]).strftime("%H:%M")
     frase = f"Ciao {config.NOME_UTENTE}, ti ricordo che tra due ore, alle {ora}, hai: {testo}."
-    notte = not 7 <= datetime.now().hour < 23  # di notte il telefono non squilla: solo il messaggio, che è muto
-    log.info("Impegno tra due ore (%s %s): %s", ora, testo[:60], "notte, solo WhatsApp" if notte else "chiamo il telefono")
+    # di notte, o se ha detto di non chiamarlo mai, il telefono non squilla: solo il messaggio, che è muto
+    zitta = not 7 <= datetime.now().hour < 23 or urgenze.spente()
+    log.info("Impegno tra due ore (%s %s): %s", ora, testo[:60], "solo WhatsApp" if zitta else "chiamo il telefono")
     await avvisi.notifica(frase, "promemoria")
-    ident = "" if notte else await telefono_push.chiama(frase)
-    if ident:
-        await asyncio.sleep(ATTESA_RISPOSTA)
-        if telefono_push.risposto(ident):
-            return
+    if not zitta and await urgenze.chiama_e_aspetta(frase):
+        return
     if not telefono_push.lontano_dal_pc():
         log.info("Chiamata senza risposta, ma l'utente è al PC: niente WhatsApp")
         return
@@ -337,6 +369,8 @@ async def ciclo_pioggia():
                     quando = "tra circa un'ora" if p["tra_ore"] == 1 else f"verso le {p['ora']}"
                     await avvisi.notifica(f"A {m['citta']} {quando} potrebbe piovere ({p['pioggia']} per cento): "
                                           "se esci, prendi l'ombrello.", "meteo")
+        except httpx.HTTPError as e:
+            log.info("Avviso pioggia: niente meteo adesso (%s), riprovo tra mezz'ora", type(e).__name__)
         except Exception:
             log.exception("Errore nell'avviso pioggia")
         await asyncio.sleep(1800)
@@ -399,7 +433,7 @@ async def ciclo_vita(app: FastAPI):
         # il testo dei documenti dell'utente, per cercarci dentro (solo con il PC libero: documenti.py)
         asyncio.create_task(_sicuro(documenti.ciclo(), "indice dei documenti")),
         asyncio.create_task(_sicuro(salute.ciclo(avvisi.notifica), "salute")),
-        asyncio.create_task(_sicuro(sistema.ciclo(avvisi.notifica, strumenti.richiedi_conferma), "sistema")),
+        asyncio.create_task(_sicuro(sistema.ciclo(avvisi.notifica), "sistema")),
         asyncio.create_task(_sicuro(ciclo_previsioni(), "previsioni")),
         asyncio.create_task(_sicuro(ciclo_promemoria(), "promemoria")),
         asyncio.create_task(_sicuro(sorveglianze.ciclo(avvisi.notifica), "sorveglianze")),
@@ -418,8 +452,15 @@ async def ciclo_vita(app: FastAPI):
         # impara da sola (il profilo dell'utente, riordinato ogni giorno) e prende l'iniziativa (apprendimento.py)
         asyncio.create_task(_sicuro(apprendimento.ciclo_profilo(), "profilo dell'utente")),
         asyncio.create_task(_sicuro(apprendimento.ciclo_iniziativa(), "iniziativa")),
+        # le funzioni nuove che impara da sola, secondo quello che serve all'utente (capacita.py)
+        asyncio.create_task(_sicuro(capacita.ciclo(), "capacità su misura")),
+        # cosa è cambiato in lei dall'ultima accensione, e le domande che aspettano un sì (crescita.py, approvazioni.py)
+        asyncio.create_task(_sicuro(crescita.all_avvio(), "novità dall'ultima accensione")),
+        asyncio.create_task(_sicuro(approvazioni.ciclo(), "domande al telefono")),
         # email e WhatsApp in arrivo, dalle notifiche di Windows (arrivi.py)
         asyncio.create_task(_sicuro(arrivi.ciclo(), "email e WhatsApp in arrivo")),
+        # le email nuove dalla casella di Gmail nel Visore e dalla posta di Gmail collegata (si dicono le importanti)
+        asyncio.create_task(_sicuro(posta.sorveglia(), "email nuove")),
         # il programma della scheda video (immagini, video, 3D) non parte più da solo: lo accende chi lo usa, e si
         # chiude da solo dopo 10 minuti senza lavoro
         # modalità gioco: durante le partite la scheda video è del gioco (morgana/giochi_attivi.py)
@@ -870,6 +911,18 @@ async def _pagina_visore() -> dict:
         return {}
 
 
+async def _casella_visore() -> dict:
+    """La casella di Gmail aperta nel Visore, letta dalla pagina (posta.py); {} se è chiuso o mostra altro."""
+    funzione = finestra.get("casella_visore")
+    if not funzione:
+        return {}
+    try:
+        return await asyncio.wait_for(asyncio.to_thread(funzione), 8) or {}
+    except Exception as e:
+        log.debug("Casella del Visore non letta: %s", e)
+        return {}
+
+
 async def _testo_dal_visore(indirizzo: str) -> dict:
     """Pagine che non si lasciano leggere da sole (Wikipedia, siti fatti di JavaScript): si aprono nel Visore, che è
     un browser vero, e il testo si prende da lì."""
@@ -967,6 +1020,8 @@ partita_modulo.al_termine = _partita_finita
 strumenti.apri_nel_visore = _apri_nel_visore
 strumenti.mostra_finestra = lambda: _mostra_hud_o_finestra(intera=True)
 strumenti.pagina_visore = _pagina_visore
+posta.casella_visore = _casella_visore
+posta.indirizzo_visore = _cosa_nel_visore
 strumenti.testo_dal_visore = _testo_dal_visore
 strumenti.chiudi_nel_visore = _chiudi_nel_visore
 strumenti.video_numero = _video_numero
@@ -1558,6 +1613,17 @@ async def api_chiavi(request: Request):
     return {"chiavi": chiavi.stato(), "mancanti": chiavi.mancanti()}
 
 
+@app.get("/api/posta/codice")
+async def api_posta_codice(request: Request):
+    """Il codice dello script della posta di Gmail, con dentro la parola segreta di questo PC: solo per la finestra
+    del PC (la schermata delle chiavi lo copia negli appunti)."""
+    if not dal_pc(request):
+        return Response(status_code=403)
+    from . import posta_gmail
+
+    return {"codice": await asyncio.to_thread(posta_gmail.codice)}
+
+
 @app.get("/api/app_necessarie")
 async def api_app_necessarie():
     """Le app che servono alle funzioni di Morgana, con il link ufficiale e se su questo PC ci sono già."""
@@ -1688,7 +1754,8 @@ async def api_chiamata(ident: str):
         return JSONResponse({"errore": "Questa chiamata è finita."}, status_code=404)
     telefono_push.segna_risposta(ident)  # ha risposto: niente messaggio WhatsApp di riserva
     # nella conversazione: così se dice «cosa mi hai detto?» o «sì, fallo», Morgana sa a cosa si riferisce
-    memoria.aggiungi_messaggio("telefono", "assistant", c["testo"])
+    # (se dentro ci sono parole scritte da un altro, resta solo di chi si tratta: vedi arrivi)
+    memoria.aggiungi_messaggio("telefono", "assistant", c.get("ricorda") or c["testo"])
     return {"testo": c["testo"], "audio_parti": await voce.sintetizza_parti(c["testo"])}
 
 
@@ -1700,9 +1767,10 @@ async def api_fine_chiamata(ident: str):
 
 
 @app.get("/api/modelli3d")
-async def api_modelli3d():
+async def api_modelli3d(facce: int = 0):
     """I modelli 3D che l'ologramma può mostrare: prima i progetti messi dall'utente in «Progetti Morgana\\ologrammi»,
-    poi quelli creati o modellati da Morgana, i più nuovi per primi."""
+    poi quelli creati o modellati da Morgana, i più nuovi per primi. Se chi chiede vuole le versioni leggere (`facce`), le
+    prime della lista si preparano intanto: quando le apre sono pronte."""
     def elenco():
         def cerca(cartella):
             if not cartella.is_dir():
@@ -1710,11 +1778,56 @@ async def api_modelli3d():
             trovati = [f for est in ("*.stl", "*.glb", "*.obj") for f in cartella.rglob(est)
                        if f.is_file() and f.stat().st_size < 150_000_000]
             return sorted(trovati, key=lambda f: f.stat().st_mtime, reverse=True)
+        def nome(f):  # nome_annomesegiorno_ora si legge «nome · giorno/mese ora:minuti»
+            return re.sub(r"_(20\d\d)(\d\d)(\d\d)_(\d\d)(\d\d)\d\d(_\d+)?$", r" · \3/\2 \4:\5", f.stem).replace("_", " ")[:60]
+
         miei = cerca(config.OLOGRAMMI)
-        return [{"nome": ("📁 " if f in miei else "") + f.stem.replace("_", " ")[:60], "url": strumenti.url_media(f),
+        return [{"nome": ("📁 " if f in miei else "") + nome(f), "url": strumenti.url_media(f),
                  "tipo": f.suffix[1:].lower(), "data": f.stat().st_mtime}
                 for f in (miei[:30] + cerca(config.GENERATI))[:60]]
-    return {"modelli": await asyncio.to_thread(elenco)}
+    modelli = await asyncio.to_thread(elenco)
+    if facce > 0:
+        async def prepara():
+            await asyncio.sleep(4)  # prima quello che sta aprendo adesso
+            for m in modelli[:8]:
+                percorso = _modello_da_url(m["url"])
+                if percorso:
+                    try:
+                        await asyncio.to_thread(modello_leggero.leggero, percorso, _facce_leggere(facce))
+                    except Exception as e:  # noqa: BLE001 - un file strano: si leggerà l'originale
+                        log.debug("Versione leggera non preparata: %s", e)
+        asyncio.create_task(_sicuro(prepara(), "versioni leggere dei modelli"))
+    return {"modelli": modelli}
+
+
+def _facce_leggere(facce: int) -> int:  # poche misure: così si tengono pronte
+    return min((35_000, 60_000, 90_000, 120_000), key=lambda n: abs(n - facce))
+
+
+def _modello_da_url(url: str) -> Path | None:
+    for base, prefisso in ((config.GENERATI, "/media/generati/"), (config.PROGETTI, "/media/progetti/")):
+        if url.startswith(prefisso):
+            percorso = (base / url[len(prefisso):]).resolve()
+            if percorso.is_relative_to(base.resolve()) and percorso.suffix.lower() in (".stl", ".glb", ".obj") and percorso.is_file():
+                return percorso
+    return None
+
+
+@app.get("/api/modelli3d/leggero")
+async def api_modelli3d_leggero(url: str = "", facce: int = 60_000):
+    """La versione leggera di un modello per il telefono (vedi modello_leggero.py). 204: qui conviene l'originale."""
+    percorso = _modello_da_url(url)
+    if percorso is None:
+        return Response(status_code=404)
+    try:
+        pronto = await asyncio.to_thread(modello_leggero.leggero, percorso, _facce_leggere(facce))
+    except Exception as e:  # noqa: BLE001 - un file strano: la pagina legge l'originale
+        log.warning("Versione leggera di «%s» non riuscita: %s", percorso.name, e)
+        pronto = None
+    if pronto is None:
+        return Response(status_code=204)
+    return FileResponse(pronto, media_type="application/octet-stream",  # l'indirizzo cambia quando cambia il modello
+                        headers={"Cache-Control": "private, max-age=2592000"})
 
 
 MASSIMO_COMPOSIZIONE = 120_000_000
@@ -1839,13 +1952,17 @@ async def _riconosci_e_salva(chiave: str, immagine_b64: str, nome: str, nomi: li
 
 # --- La fotocamera del telefono per il PC ----------------------------------------------------------------------------
 # Il PC (l'ologramma, «Modella con le mani») usa la fotocamera del telefono come una webcam. Il video va dritto dal
-# telefono alla finestra del PC (WebRTC, come una videochiamata: nella rete di casa o con Tailscale); da qui passano solo
-# i due messaggi per presentarsi, l'offerta del telefono e la risposta del PC. Nessuna immagine passa da qui.
+# telefono alla finestra del PC (WebRTC, come una videochiamata: nella rete di casa o con Tailscale); da qui passano i due
+# messaggi per presentarsi, l'offerta del telefono e la risposta del PC. Se il collegamento diretto non riesce (reti che lo
+# bloccano, telefono fuori casa) le immagini passano da qui, da un telefono collegato alla finestra del PC, una alla volta
+# (vedi ws_fotocamera): si inoltrano e basta, nessuna viene salvata.
 # Lo chiede il PC (tocca 📱 o «usa la fotocamera del telefono»: al telefono arriva l'avviso) oppure il telefono
 # («📡 Presta al PC»: sul PC si apre l'ologramma con la sua fotocamera).
+APRI_FOTOCAMERA = ("ologramma", "modella", "finestre")  # cosa si apre sul PC con la fotocamera del telefono
 STUN_FOTOCAMERA = ["stun:stun.l.google.com:19302", "stun:stun.cloudflare.com:3478"]
 MASSIMO_SDP = 20_000
-_fotocamera: dict = {"giro": 0, "offerta": None, "risposta": None, "chiesta": 0.0, "avvisato": 0.0}
+_fotocamera: dict = {"giro": 0, "offerta": None, "risposta": None, "chiesta": 0.0, "avvisato": 0.0,
+                     "aspettano": 0, "pronto": 0.0}
 _fotocamera_novita = asyncio.Condition()
 
 
@@ -1872,9 +1989,34 @@ def _offerta_fresca(dopo: int = 0) -> dict | None:
     return o if o and o["id"] > dopo and time.time() - o["quando"] < 90 and not o.get("presa") else None
 
 
+def _con_indirizzi_veri(sdp: str) -> str:
+    """Una pagina senza permesso per la webcam si presenta con indirizzi nascosti («….local»), che molti telefoni non
+    sanno trovare: accanto a ognuno si aggiungono quelli veri del PC (rete di casa e Tailscale), stessa porta."""
+    veri = [ip for ip in dict.fromkeys([ip_rete(), remoto.stato.get("ip") or ""])
+            if re.fullmatch(r"\d+(\.\d+){3}", ip) and not ip.startswith("127.")]
+    righe = []
+    for riga in sdp.split("\r\n"):
+        righe.append(riga)
+        m = re.fullmatch(r"a=candidate:(\S+) (\d+) udp (\d+) \S+\.local (\d+) typ host(.*)", riga, re.I)
+        if m:
+            righe += [f"a=candidate:{m[1]}{n} {m[2]} udp {max(int(m[3]) - n, 1)} {ip} {m[4]} typ host{m[5]}"
+                      for n, ip in enumerate(veri, 1)]
+    return "\r\n".join(righe)
+
+
 @app.get("/api/fotocamera/stato")
 async def api_fotocamera_stato():
-    return {"stun": STUN_FOTOCAMERA, "chiesta": time.time() - _fotocamera["chiesta"] < 120}
+    return {"stun": STUN_FOTOCAMERA, "aspettano": _fotocamera["aspettano"] > 0}
+
+
+@app.get("/api/fotocamera/richiesta")
+async def api_fotocamera_richiesta():
+    """La pagina del telefono, finché resta aperta, aspetta che una finestra del PC voglia la fotocamera: come una webcam
+    già collegata, non serve toccare niente (fino a 25 secondi per volta)."""
+    _fotocamera["pronto"] = time.time()
+    await _aspetta_fotocamera(lambda: _fotocamera["aspettano"] > 0)
+    _fotocamera["pronto"] = time.time()
+    return {"ok": _fotocamera["aspettano"] > 0}
 
 
 @app.post("/api/fotocamera/chiedi")
@@ -1884,8 +2026,8 @@ async def api_fotocamera_chiedi(request: Request):
         return Response(status_code=403)
     adesso = time.time()
     _fotocamera["chiesta"] = adesso
-    avvisato = False
-    if adesso - _fotocamera["avvisato"] > 20 and not _offerta_fresca():
+    avvisato, pronto = False, adesso - _fotocamera["pronto"] < 30 or _offerta_fresca() is not None
+    if adesso - _fotocamera["avvisato"] > 20 and not pronto:
         _fotocamera["avvisato"] = adesso
         try:
             avvisato = await telefono_push.invia(
@@ -1893,12 +2035,15 @@ async def api_fotocamera_chiedi(request: Request):
                 "importante", titolo="📷 Fotocamera per il PC", forza=True, indirizzo="/static/fotocamera.html")
         except Exception as e:  # noqa: BLE001
             log.warning("Avviso della fotocamera al telefono non partito: %s", e)
-    return {"ok": True, "avvisato": avvisato, "telefono": telefono_push.attivo(), "stun": STUN_FOTOCAMERA}
+    log.info("Fotocamera del telefono chiesta dal PC (%s)", "la pagina sul telefono è già aperta" if pronto
+             else "avviso mandato al telefono" if avvisato else "nessun avviso")
+    return {"ok": True, "avvisato": avvisato, "pronto": pronto, "telefono": telefono_push.attivo(), "stun": STUN_FOTOCAMERA}
 
 
 @app.post("/api/fotocamera/offerta")
 async def api_fotocamera_offerta(dati: dict):
-    """Il telefono offre la sua fotocamera. Se sul PC nessuna pagina la sta aspettando, si apre l'ologramma."""
+    """Il telefono offre la sua fotocamera. Se sul PC nessuna pagina la sta aspettando, si apre l'ologramma o «Modella con
+    le mani» (`per`: quello scelto sul telefono); vuoto = non aprire niente."""
     sdp = _sdp(dati)
     if not sdp:
         return JSONResponse({"ok": False, "errore": "Offerta non valida."}, status_code=400)
@@ -1907,9 +2052,11 @@ async def api_fotocamera_offerta(dati: dict):
                               "lato": "environment" if dati.get("lato") == "environment" else "user"}
     _fotocamera["risposta"] = None
     await _novita_fotocamera()
-    if time.time() - _fotocamera["chiesta"] > 120:
+    per = str(dati.get("per", "ologramma"))
+    if per in APRI_FOTOCAMERA and (dati.get("subito") or (
+            not _fotocamera["aspettano"] and time.time() - _fotocamera["chiesta"] > 3)):
         _mostra_finestra()
-        await avvisi.invia_al_pc({"tipo": "fotocamera_telefono"})
+        await avvisi.invia_al_pc({"tipo": "fotocamera_telefono", "per": per})
     log.info("Fotocamera del telefono offerta al PC (giro %d)", _fotocamera["giro"])
     return {"ok": True, "id": _fotocamera["giro"]}
 
@@ -1919,8 +2066,14 @@ async def api_fotocamera_offerta_attesa(request: Request, dopo: int = 0):
     """La pagina del PC aspetta l'offerta del telefono (fino a 25 secondi per volta)."""
     if not dal_pc(request):
         return Response(status_code=403)
-    _fotocamera["chiesta"] = max(_fotocamera["chiesta"], time.time() - 60)  # la sta aspettando: niente ologramma in più
-    await _aspetta_fotocamera(lambda: _offerta_fresca(dopo) is not None)
+    _fotocamera["aspettano"] += 1  # la sta aspettando: niente ologramma in più, e il telefono già pronto si offre da solo
+    try:
+        await _novita_fotocamera()
+        fine = time.time() + 25
+        while _offerta_fresca(dopo) is None and time.time() < fine and not await request.is_disconnected():
+            await _aspetta_fotocamera(lambda: _offerta_fresca(dopo) is not None, 2)
+    finally:
+        _fotocamera["aspettano"] -= 1
     o = _offerta_fresca(dopo)
     if not o:
         return {"ok": False}
@@ -1936,9 +2089,80 @@ async def api_fotocamera_risposta(dati: dict, request: Request):
     o = _fotocamera["offerta"]
     if not sdp or not o or dati.get("id") != o["id"]:
         return JSONResponse({"ok": False, "errore": "Risposta non valida."}, status_code=400)
-    _fotocamera["risposta"] = {"id": o["id"], "sdp": sdp}
+    _fotocamera["risposta"] = {"id": o["id"], "sdp": _con_indirizzi_veri(sdp)}
     await _novita_fotocamera()
     return {"ok": True}
+
+
+@app.post("/api/fotocamera/via")
+async def api_fotocamera_via(dati: dict, request: Request):
+    """La pagina del PC dice per quale strada arriva il video (solo per il diario: se non arriva si capisce perché)."""
+    if not dal_pc(request):
+        return Response(status_code=403)
+    strada = {"diretta": "dritto dal telefono", "pc": "passando dal PC"}.get(str(dati.get("via")), "non arrivato")
+    log.info("Fotocamera del telefono: video %s (giro %s, dopo %.1f s)", strada, int(dati.get("id") or 0),
+             min(float(dati.get("secondi") or 0), 999))
+    return {"ok": True}
+
+
+MASSIMO_FOTOGRAMMA = 1_500_000
+_canali_fotocamera: dict = {"telefono": None, "pc": None}
+
+
+@app.websocket("/ws/fotocamera")
+async def ws_fotocamera(collegamento: WebSocket, parte: str = "", id: int = 0):
+    """La seconda strada del video: il telefono manda i fotogrammi (JPEG) e la pagina del PC li riceve. Qui non si
+    accumula niente: il telefono manda il prossimo solo quando la pagina ha confermato quello di prima, così il ritardo non
+    cresce mai. Vale solo per l'offerta in corso (`id`), e a riceverli può essere soltanto il PC."""
+    locale = dal_pc(collegamento)
+    if not origine_ok(collegamento) or not _autorizzato(locale, collegamento.cookies) or parte not in _canali_fotocamera \
+            or (parte == "pc" and not locale) or id != _fotocamera["giro"] or not id:
+        await collegamento.close(code=4403)
+        return
+    await collegamento.accept()
+    prima, _canali_fotocamera[parte] = _canali_fotocamera[parte], collegamento
+    if prima is not None:
+        await _chiudi_canale(prima)
+    altra = "pc" if parte == "telefono" else "telefono"
+
+    async def passa(testo: str | None = None, dati: bytes | None = None):
+        verso = _canali_fotocamera[altra]
+        if verso is None:
+            return
+        try:
+            await (verso.send_bytes(dati) if dati is not None else verso.send_text(testo))
+        except (RuntimeError, WebSocketDisconnect):
+            pass  # se n'è appena andata: ci pensa il suo ciclo
+
+    if _canali_fotocamera[altra] is not None:  # ci sono tutti e due: si può cominciare
+        for c in (collegamento, _canali_fotocamera[altra]):
+            try:
+                await c.send_text('{"insieme":1}')
+            except (RuntimeError, WebSocketDisconnect):
+                pass
+    try:
+        while True:
+            m = await collegamento.receive()
+            if m["type"] == "websocket.disconnect":
+                break
+            if m.get("bytes") is not None:
+                if parte == "telefono" and len(m["bytes"]) <= MASSIMO_FOTOGRAMMA:
+                    await passa(dati=m["bytes"])
+            elif m.get("text") and len(m["text"]) <= 500:
+                await passa(testo=m["text"])
+    except (WebSocketDisconnect, RuntimeError):
+        pass
+    finally:
+        if _canali_fotocamera[parte] is collegamento:
+            _canali_fotocamera[parte] = None
+            await passa(testo='{"solo":1}')
+
+
+async def _chiudi_canale(collegamento: WebSocket):
+    try:
+        await collegamento.close(code=4000)
+    except (RuntimeError, WebSocketDisconnect):
+        pass
 
 
 @app.get("/api/fotocamera/risposta")
@@ -1970,7 +2194,8 @@ async def api_fotocamera_foto3d(request: Request):
     if len(corpo) > MASSIMO_FOTO_3D:
         return JSONResponse({"ok": False, "errore": "Foto troppo grande."}, status_code=413)
     try:
-        immagine = str(json.loads(corpo).get("immagine") or "")
+        dati = json.loads(corpo)
+        immagine, dritta = str(dati.get("immagine") or ""), dati.get("dritta") is True
     except (ValueError, AttributeError):
         return JSONResponse({"ok": False, "errore": "Richiesta non valida."}, status_code=400)
     prefisso = "data:image/jpeg;base64,"
@@ -1987,7 +2212,7 @@ async def api_fotocamera_foto3d(request: Request):
     except (ValueError, OSError):
         return JSONResponse({"ok": False, "errore": "La foto non è arrivata bene."}, status_code=400)
     memoria.imposta("ultima_immagine", str(percorso))
-    lavoro = asyncio.create_task(_foto_in_3d(percorso))
+    lavoro = asyncio.create_task(_foto_in_3d(percorso, dritta))
     _foto_3d_in_corso.add(lavoro)
     lavoro.add_done_callback(_foto_3d_in_corso.discard)
     return {"ok": True}
@@ -2011,24 +2236,32 @@ async def _nome_della_foto(percorso: Path) -> str:
         return "oggetto fotografato"
 
 
-async def _foto_in_3d(percorso: Path):
+async def _foto_in_3d(percorso: Path, dritta: bool = False):
     await avvisi.notifica("🧊 Faccio il modello 3D dalla foto del telefono: ci vuole qualche minuto.",
                           categoria="suggerimento", parla=False, mostra=False)
-    nome = await _nome_della_foto(percorso)
     try:
-        fatto = await creativita.modello_3d_ia(nome, f"modello 3D dalla foto: {nome}", 100, immagine=percorso)
+        fatto = await creativita.modello_3d_ia("dalla foto", "modello 3D dalla foto", 100, immagine=percorso, foto_vera=True,
+                                               dritta=dritta)
     except Exception as e:  # noqa: BLE001
         log.warning("Modello 3D dalla foto non riuscito: %s", e)
         await avvisi.notifica(f"Il modello 3D dalla foto non è riuscito: {e}", categoria="avviso", parla=False,
                               telefono="sempre")
         return
+    foto = fatto["foto"]
+    if foto.get("persona"):  # la foto di una persona resta sul PC: per il nome non serve chiedere a nessuno
+        nome = "busto" if foto.get("busto") else "figura"
+    else:
+        nome = await _nome_della_foto(percorso)
+    fatto = await asyncio.to_thread(creativita.dai_nome, fatto, nome)
     stl = fatto["stl"]
     memoria.imposta("ultimo_modello3d", str(stl))
     l, p, h = fatto["misure_mm"]
     url = strumenti.url_media(stl)
+    manca = (" Nella foto l'oggetto era tagliato dal bordo, quindi quella parte me la sono inventata: rifalla con tutto "
+             "dentro e viene meglio." if foto.get("esce") and not foto.get("busto") else "")
     # con l'ologramma aperto (la fotocamera del telefono collegata) si apre lì; se no compare nel visore 3D
     await avvisi.notifica(f"🧊 Ecco «{nome}» in 3D dalla foto del telefono: {l:.0f} × {p:.0f} × {h:.0f} mm. Lo trovi "
-                          "anche nell'elenco dell'ologramma.", categoria="suggerimento", parla=True, telefono="sempre",
+                          f"anche nell'elenco dell'ologramma.{manca}", categoria="suggerimento", parla=True, telefono="sempre",
                           ui=[{"tipo": "modello3d", "url": url, "nome": nome, "percorso": str(stl)}])
 
 
@@ -2039,6 +2272,18 @@ def _correzioni_ascolto() -> dict:
     return dict(list(pronuncia.leggi()["ascolto"].items())[:200])
 
 
+def _pronunce() -> dict:
+    from . import pronuncia
+
+    return dict(list(pronuncia.leggi()["voce"].items())[:200])
+
+
+def _regole_posta() -> dict:
+    from . import posta
+
+    return posta.regole()
+
+
 def _istantanea_memoria() -> dict:
     adesso = time.time()
     return {
@@ -2047,6 +2292,8 @@ def _istantanea_memoria() -> dict:
         "profilo": apprendimento.testo_profilo(massimo=1600, senza=("routine",)),
         # le parole che il riconoscimento sbaglia sempre e che l'utente ha insegnato a correggere: anche a PC spento
         "correzioni": _correzioni_ascolto(),
+        # e quelle che ha insegnato a dire bene (per quando il telefono parla da solo)
+        "pronunce": _pronunce(),
         "impegni": [{"id": i["id"], "testo": memoria.impegno_con_chiamata(i["testo"])[0], "quando": i["quando"],
                      "ripeti": i.get("ripeti") or ""}
                     for i in memoria.impegni_tra(adesso - 3600, adesso + 60 * 86400)],
@@ -2055,6 +2302,11 @@ def _istantanea_memoria() -> dict:
         "cronologia": [{"ruolo": m["ruolo"], "testo": m["testo"][:600]} for m in memoria.cronologia(30, "telefono")],
         # le conversazioni cancellate su richiesta: il telefono toglie anche il suo archivio fino a quel momento
         "chat_cancellata": memoria.leggi("chat_cancellata", 0) or 0,
+        # quali email sono importanti per lui (le sue regole): la posta di Gmail il telefono la divide anche a PC spento
+        "posta_regole": _regole_posta(),
+        # bollette, rate, documenti: per sentirle e segnarle anche a PC spento
+        "scadenze": [{k: s.get(k) for k in ("id", "cosa", "giorno", "importo", "ripeti")} for s in scadenze.aperte()[:40]],
+        "posta_gruppi": posta.gruppi_tuoi(),  # e di che tipo sono («quelle dello Studio Verdi sono di lavoro»)
         "utente": {"nome": config.NOME_UTENTE, "citta": memoria.leggi("citta_meteo", config.CITTA_METEO)},
         # il diario delle due Morgane: quello che ognuna ha imparato su di lui, per l'altra
         "diario": memoria.diario_morgane(60),
@@ -2103,6 +2355,8 @@ def _applica_cambio(c: dict, adesso: float, dal_telefono: list) -> int:
             return 0  # c'era anche sul PC, e lì è stato cancellato dopo
         if quando > adesso or ripeti in memoria.RIPETIZIONI:
             nuovo = memoria.aggiungi_impegno(testo, quando, ripeti)
+            if c.get("insisti"):
+                insistenza.segna(memoria.impegno_con_chiamata(testo)[0])
             if quando <= adesso:  # già detto dal telefono: qui si prepara solo la volta successiva
                 memoria.segna_avvisato(nuovo, 2)
             return 1
@@ -2128,6 +2382,36 @@ def _applica_cambio(c: dict, adesso: float, dal_telefono: list) -> int:
         return len(memoria.aggiungi_a_lista(lista, [voce_lista]))
     if tipo == "togli_lista":
         return memoria.togli_da_lista(str(c["lista"]), str(c["voce"]), prima_di=ts)
+    if tipo == "scadenza":  # segnata sul telefono a PC spento
+        importo = c.get("importo")
+        scadenze.aggiungi(str(c.get("cosa") or "")[:120], str(c.get("giorno") or ""), float(importo) if importo else None, str(c.get("ripeti") or ""))
+        return 1
+    if tipo in ("scadenza_fatta", "scadenza_togli"):
+        quale = next((q for q in (str(c.get("id") or ""), str(c.get("cosa") or "")) if q and len(scadenze.trova(q)) == 1), "")
+        # quella di gennaio segnata fatta sia sul PC sia sul telefono: una volta sola, non anche febbraio
+        if quale and tipo == "scadenza_fatta" and c.get("giorno") and scadenze.trova(quale)[0]["giorno"] > str(c["giorno"]):
+            return 0
+        if quale:
+            (scadenze.fatta if tipo == "scadenza_fatta" else scadenze.togli)(quale)
+        return int(bool(quale))
+    if tipo == "posta_gruppo":  # «le email di X sono di lavoro» detto a PC spento
+        chi, gruppo = str(c.get("chi") or "").strip().lower()[:120], str(c.get("gruppo") or "")
+        if len(chi) < 3 or (gruppo and gruppo not in posta.GRUPPI_SCELTI):
+            return 0
+        tuoi = {**posta.gruppi_tuoi(), chi: gruppo}
+        memoria.imposta("posta_gruppi", json.dumps({k: v for k, v in tuoi.items() if v}, ensure_ascii=False))
+        return 1
+    if tipo == "posta_regola":  # «le email di X (non) sono importanti» detto a PC spento (chi = indirizzo, @dominio o nome)
+        chi, livello = str(c.get("chi") or "").strip().lower()[:120], c.get("livello")
+        regole_posta = posta.regole()
+        if len(chi) < 3 or (livello not in ("importante", "non_importante") and chi not in regole_posta):
+            return 0
+        if livello in ("importante", "non_importante"):
+            regole_posta[chi] = livello
+        else:
+            regole_posta.pop(chi)
+        memoria.imposta("posta_regole", json.dumps(regole_posta, ensure_ascii=False))
+        return 1
     if tipo == "messaggio" and c.get("ruolo") in ("user", "assistant") and str(c.get("testo", "")).strip():
         memoria.aggiungi_messaggio("telefono", c["ruolo"], str(c["testo"])[:2000],
                                    config.NOME_UTENTE if c["ruolo"] == "user" else "")
@@ -2177,8 +2461,10 @@ async def api_chiavi_telefono(request: Request):
     if not telefono_app.dispositivo(request.cookies.get(BISCOTTO_APP)):
         return JSONResponse({"errore": "Solo per i telefoni collegati con il codice."}, status_code=403)
     log.info("Chiavi dei cervelli copiate sul telefono collegato (per usarlo anche a PC spento)")
+    # con la posta di Gmail collegata, anche l'indirizzo del suo script e la parola: il telefono la legge da solo
     return {k: config.env(n) or "" for k, n in (("groq", "GROQ_API_KEY"), ("gemini", "GEMINI_API_KEY"),
-                                                 ("openrouter", "OPENROUTER_API_KEY"))}
+                                                 ("openrouter", "OPENROUTER_API_KEY"), ("gmail", "GMAIL_SCRIPT"),
+                                                 ("gmail_parola", "GMAIL_PAROLA"))}
 
 
 @app.get("/api/versione")
@@ -2240,6 +2526,143 @@ async def api_cambia_interfaccia(dati: dict):
                      chat=dati["chat"] if isinstance(dati.get("chat"), bool) else None)
     await _avvisa_interfaccia()
     return await api_interfaccia()
+
+
+# --- Le migliorie: i pezzi che Morgana aggiunge alla sua finestra quando glieli chiedi (vedi migliorie.py) ----------------
+@app.get("/api/migliorie")
+async def api_migliorie():
+    return migliorie.stato()
+
+
+@app.post("/api/migliorie")
+async def api_migliorie_azione(dati: dict):
+    azione, uno = str(dati.get("azione") or ""), str(dati.get("id") or "")
+    richiesta = str(dati.get("richiesta") or "").strip()[:300]
+    try:
+        if azione == "crea" and richiesta:
+            serie = migliorie._di_serie(richiesta)
+            if serie:
+                migliorie.accendi_di_serie(serie, richiesta)
+            else:
+                migliorie.comincia(richiesta)
+        elif azione == "serie" and uno in migliorie.PRONTE:
+            migliorie.accendi_di_serie(uno)
+        elif azione == "cambia" and richiesta and migliorie._scheda(uno):
+            migliorie.comincia(richiesta, migliorie._scheda(uno))
+        elif azione == "installa":
+            migliorie.installa(uno)
+        elif azione == "togli":
+            migliorie.spegni(uno)
+        elif azione == "butta":
+            migliorie.butta(uno)
+        elif azione == "ferma":
+            await migliorie.ferma()
+        else:
+            return JSONResponse({"errore": "Richiesta non valida."}, status_code=400)
+    except migliorie.Problema as e:
+        testo = str(e)
+        return {"errore": testo[:1].upper() + testo[1:] + "."}
+    await migliorie._avvisa()
+    return migliorie.stato()
+
+
+@app.get("/api/migliorie/{uno}/pagina")
+async def api_miglioria_pagina(uno: str):
+    html = migliorie.pagina(uno)
+    if html is None:
+        return PlainTextResponse("Non c'è.", status_code=404)
+    return Response(html, media_type="text/html; charset=utf-8", headers={"Content-Security-Policy": migliorie.RECINTO})
+
+
+@app.get("/api/migliorie/{uno}/foto")
+async def api_miglioria_foto(uno: str):
+    foto = migliorie.CARTELLA / uno / "foto.png"
+    if not migliorie._scheda(uno) or not foto.is_file():
+        return PlainTextResponse("Non c'è.", status_code=404)
+    return FileResponse(foto, media_type="image/png")
+
+
+@app.post("/api/migliorie/{uno}/dati")
+async def api_miglioria_dati(uno: str, dati: dict):
+    return {"ok": migliorie.salva_dati(uno, dati.get("dati"))}
+
+
+# --- Le capacità su misura: le funzioni che Morgana impara da sola per chi la usa (vedi capacita.py) ----------------------
+@app.get("/api/capacita")
+async def api_capacita():
+    return await asyncio.to_thread(capacita.stato)
+
+
+@app.post("/api/capacita")
+async def api_capacita_azione(dati: dict):
+    azione, uno = str(dati.get("azione") or ""), str(dati.get("id") or "")
+    richiesta, scheda = str(dati.get("richiesta") or "").strip()[:900], capacita.scheda(uno)
+    try:
+        if azione == "impara" and richiesta:
+            capacita.comincia(richiesta)
+        elif azione == "migliora" and richiesta and scheda:
+            capacita.comincia(richiesta, scheda)
+        elif azione in ("accendi", "spegni"):
+            capacita.accendi(uno, azione == "accendi")
+        elif azione == "annulla":
+            capacita.torna_indietro(uno)
+        elif azione == "butta":
+            capacita.butta(uno)
+        elif azione == "da_sola":
+            capacita.imposta_da_sola(str(dati.get("stato") or ""))
+        elif azione == "idee" and richiesta:
+            await capacita.idee(richiesta)
+        elif azione == "ferma":
+            await capacita.ferma()
+        else:
+            return JSONResponse({"errore": "Richiesta non valida."}, status_code=400)
+    except capacita.Problema as e:
+        testo = str(e)
+        return {"errore": testo[:1].upper() + testo[1:] + "."}
+    except llm.NessunCervello:
+        return {"errore": "Adesso i cervelli online sono occupati: riprova tra qualche minuto."}
+    await capacita.avvisa()
+    return capacita.stato()
+
+
+@app.get("/api/crescita")
+async def api_crescita():
+    """🧩 → Novità: cosa ha cambiato di sé, le domande che aspettano un sì e cosa vede su questo computer."""
+    return {"novita": crescita.per_la_pagina(), "domande": approvazioni.per_la_pagina(), "telefono": approvazioni.sul_telefono(),
+            "computer": await asyncio.to_thread(dispositivo.per_la_pagina)}
+
+
+@app.get("/api/approvazioni")
+async def api_approvazioni():
+    return {"elenco": approvazioni.per_la_pagina(), "telefono": approvazioni.sul_telefono()}
+
+
+@app.post("/api/approvazioni")
+async def api_approvazioni_risposta(request: Request, dati: dict):
+    """Il tocco su «Sì» o «No» (dalla finestra, dalla pagina o da una notifica del telefono), o dove mandare le domande."""
+    if "telefono" in dati:
+        approvazioni.imposta_telefono(bool(dati["telefono"]))
+        return {"telefono": approvazioni.sul_telefono()}
+    codice = str(dati.get("codice") or "").lower()
+    if not re.fullmatch(r"[0-9a-f]{8}", codice):
+        return JSONResponse({"errore": "Domanda non valida."}, status_code=400)
+    testo = await approvazioni.da_comando(f"{'approva' if dati.get('si') is True else 'rifiuta'} {codice}", "pc" if dal_pc(request) else "telefono")
+    return {"testo": testo}
+
+
+@app.post("/api/telefono/componenti")
+async def api_telefono_componenti(request: Request, dati: dict):
+    """La pagina del telefono dice com'è fatto (memoria, core, grafica): le funzioni si adattano anche a lui."""
+    if dal_pc(request):
+        return {"ok": False}
+    return {"ok": await asyncio.to_thread(dispositivo.segna_telefono, dati)}
+
+
+@app.get("/api/capacita/{uno}/foto")
+async def api_capacita_foto(uno: str):
+    if not capacita.scheda(uno) or not (capacita.CARTELLA / uno / "foto.jpg").is_file():
+        return PlainTextResponse("Non c'è.", status_code=404)
+    return FileResponse(capacita.CARTELLA / uno / "foto.jpg", media_type="image/jpeg")
 
 
 # --- La casa (domotica), i permessi voce per voce, gli avvisi di email e WhatsApp ----------------------
@@ -2361,6 +2784,30 @@ async def api_cambia_arrivi(dati: dict):
                                                                        "email")})}
 
 
+@app.get("/api/urgenze")
+async def api_urgenze():
+    return {**urgenze.impostazioni(), "modi": urgenze.MODI, "telefono": telefono_push.attivo()}
+
+
+@app.post("/api/urgenze")
+async def api_cambia_urgenze(dati: dict):
+    """Quando Morgana può chiamare: {"chiama": urgenze | scelti | mai}, {"aggiungi": nome, "notte": si}, {"togli": nome}."""
+    if dati.get("chiama"):
+        urgenze.imposta(str(dati["chiama"]))
+    if str(dati.get("aggiungi") or "").strip():
+        urgenze.scegli(str(dati["aggiungi"])[:60], bool(dati.get("notte")))
+    if str(dati.get("togli") or "").strip():
+        urgenze.togli(str(dati["togli"])[:60])
+    return await api_urgenze()
+
+
+@app.post("/api/scadenze/{ident}/{azione}")
+async def api_scadenza(ident: str, azione: str):
+    if azione not in ("fatta", "togli"):
+        return JSONResponse({"ok": False}, status_code=404)
+    return {"ok": True, "testo": (scadenze.fatta if azione == "fatta" else scadenze.togli)(ident)}
+
+
 @app.get("/sw.js")
 async def service_worker():
     """Le notifiche di chiamata ad app chiusa: il «lavoratore» dell'app, alla radice perché valga per tutta l'app."""
@@ -2422,15 +2869,14 @@ async def api_salva_chiavi(request: Request, dati: dict):
     if "GITHUB_TOKEN" in da_salvare:  # con la chiave di GitHub: si cerca subito il progetto «morgana» dove pubblicare
         github = await github_rilasci.collega()
     return {"risultati": risultati, "mancanti": chiavi.mancanti(), "cervelli": [p.nome for p in llm.disponibili()],
-            "github": github}
+            "github": github, "dettagli": {n: chiavi.DETTAGLI.pop(n) for n in list(risultati) if n in chiavi.DETTAGLI}}
 
 
 async def _messaggi_aggiornamento():
-    """Dopo un aggiornamento (o il ritorno alla versione di prima) lo scrive in chat. (La domanda «vuoi che mi
-    aggiorni da sola?» la fa l'avviso in alto nella finestra, vedi app.js.)"""
-    await asyncio.sleep(8)
+    """Dopo un aggiornamento (o il ritorno alla versione di prima) lo scrive nel quaderno, che un attimo dopo lo dice insieme
+    alle altre novità. (La domanda «vuoi che mi aggiorni da sola?» la fa l'avviso in alto nella finestra, vedi app.js.)"""
     for frase in aggiornamenti_pc.messaggi_dopo_avvio():
-        await avvisi.notifica(frase, "suggerimento", parla=False)
+        crescita.segna("versione", *(frase.split(". ", 1) if ". " in frase else (frase.rstrip("."), "")))
 
 
 @app.get("/api/aggiornamenti")
@@ -2467,13 +2913,21 @@ async def api_azione_aggiornamenti(request: Request, dati: dict):
 
 @app.get("/api/meteo")
 async def api_meteo(citta: str = ""):
-    return await servizi.meteo(citta or memoria.leggi("citta_meteo", config.CITTA_METEO)) or {}
+    try:
+        return await servizi.meteo(citta or memoria.leggi("citta_meteo", config.CITTA_METEO)) or {}
+    except (httpx.HTTPError, ValueError, KeyError) as e:  # senza internet, o il servizio non risponde bene
+        log.info("Meteo non disponibile adesso (%s)", type(e).__name__)
+        return JSONResponse({"errore": "Il meteo adesso non è disponibile."}, status_code=503)
 
 
 @app.get("/api/notizie")
 async def api_notizie(paese: str = "", argomento: str = ""):
-    return await servizi.notizie(paese or memoria.leggi("paese_notizie", config.PAESE_NOTIZIE),
-                                 argomento or memoria.leggi("argomento_notizie", ""))
+    try:
+        return await servizi.notizie(paese or memoria.leggi("paese_notizie", config.PAESE_NOTIZIE),
+                                     argomento or memoria.leggi("argomento_notizie", ""))
+    except httpx.HTTPError as e:
+        log.info("Notizie non disponibili adesso (%s)", type(e).__name__)
+        return JSONResponse({"errore": "Le notizie adesso non sono disponibili."}, status_code=503)
 
 
 @app.get("/api/sistema")
@@ -2938,8 +3392,11 @@ async def api_agenda():
     impegni = [{**i, "testo": memoria.impegno_con_chiamata(i["testo"])[0]
                 + (f" 🔁 {memoria.RIPETIZIONI[i['ripeti']]}" if i.get("ripeti") in memoria.RIPETIZIONI else ""),
                 "quando_testo": strumenti.quando_a_parole(i["quando"]), "timer": memoria.e_timer(i["testo"])}
-               for i in memoria.impegni_tra(adesso, adesso + 60 * 86400, timer=True)]
-    return {"impegni": impegni, "liste": memoria.tutte_le_liste()}
+               for i in memoria.impegni_tra(adesso, adesso + 60 * 86400, timer=True) if not memoria.e_scadenza(i["testo"])]
+    return {"impegni": impegni, "liste": memoria.tutte_le_liste(),
+            "scadenze": [{"id": s["id"], "testo": scadenze.frase(s), "ripeti": scadenze.RIPETI.get(s.get("ripeti") or "", ""),
+                          "vicina": (scadenze._giorno(s) - datetime.now().date()).days <= 1, "da_email": s.get("fonte") == "email"}
+                         for s in scadenze.aperte()[:30]]}
 
 
 @app.get("/api/trading")
@@ -3264,8 +3721,10 @@ async def ws_app(collegamento: WebSocket):
         return
     await collegamento.accept()
     ponte.collegato_direttamente(collegamento.cookies.get(BISCOTTO_APP))  # (quello via ntfy non serve più: niente doppioni)
-    cellulare.aggiungi(collegamento)
+    for vecchio in cellulare.aggiungi(collegamento, collegamento.cookies.get(BISCOTTO_APP) or ""):
+        avvisi.telefoni.discard(vecchio)  # lo stesso telefono, sul collegamento di prima: non risponde più
     avvisi.telefoni.add(collegamento)  # le «chiamate» di Morgana squillano anche qui (a schermo intero)
+    inizio, chiuso = time.time(), "?"
     try:
         while True:
             messaggio = await collegamento.receive_text()
@@ -3277,9 +3736,10 @@ async def ws_app(collegamento: WebSocket):
                     await cellulare.ricevuto(collegamento, json.loads(messaggio))
                 except Exception as e:  # noqa: BLE001
                     log.warning("Messaggio dell'app del telefono non gestito: %s", e)
-    except (WebSocketDisconnect, ValueError):
-        pass
+    except (WebSocketDisconnect, ValueError) as e:
+        chiuso = getattr(e, "code", type(e).__name__)
     finally:
+        log.info("App del telefono scollegata dopo %d min (codice %s)", (time.time() - inizio) / 60, chiuso)
         cellulare.togli(collegamento)
         avvisi.telefoni.discard(collegamento)
 

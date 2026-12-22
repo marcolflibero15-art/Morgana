@@ -1,5 +1,7 @@
 // Morgana — logica dell'interfaccia
 import { TEMI, applicaTema } from '/static/temi.js';
+import { migliorie } from '/static/migliorie.js';
+import { capacita } from '/static/capacita.js';
 
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -751,6 +753,26 @@ function formatta(testo) {
 
 function scorriGiu() { messaggi.scrollTop = messaggi.scrollHeight; }
 
+// Le domande che aspettano un sì (vedi morgana/approvazioni.py): arrivano anche sul telefono. Si risponde da dove si vuole, una
+// volta sola: dall'altra parte i pulsanti si spengono da soli.
+const DOMANDA = /^(approva|rifiuta) ([0-9a-f]{8})$/;
+async function rispondiDomanda(codice, si) {
+  const r = await post('/api/approvazioni', { codice, si }).catch(() => ({ testo: 'Non riesco a parlare con Morgana: riprova tra un momento.' }));
+  const testo = r.testo || r.errore || 'Fatto.';
+  aggiungiMessaggio('morgana', testo);
+  mostraDidascalia(testo, { ritmo: RITMO_LETTURA });
+  if (voceAttiva) post('/api/parla', { testo }).then(accodaParti).catch(() => {});
+  return r;
+}
+function domandaChiusa({ codice, si }) {
+  document.querySelectorAll(`button[data-domanda="${CSS.escape(String(codice))}"]`).forEach((b) => {
+    b.disabled = true;
+    if (si !== undefined && (b.dataset.si === '1') === si) b.classList.add('scelta');
+  });
+  if (!document.querySelector('#sotto-azioni button:not(:disabled)')) $('#sotto-azioni').replaceChildren();
+  suMisura?.domanda?.(codice);
+}
+
 function aggiungiMessaggio(tipo, testo, op = {}) {
   const el = document.createElement('div');
   el.className = `msg ${tipo}` + (op.categoria ? ` ${op.categoria}` : '');
@@ -773,10 +795,12 @@ function aggiungiMessaggio(tipo, testo, op = {}) {
       for (const a of scelte) {
         const b = document.createElement('button'); b.type = 'button'; b.textContent = a.etichetta;
         if (a.no) b.className = 'no';
+        const domanda = DOMANDA.exec(a.comando || '');
+        if (domanda) { b.dataset.domanda = domanda[2]; b.dataset.si = domanda[1] === 'approva' ? '1' : ''; }
         b.onclick = () => {
           tutti.forEach((x) => { x.disabled = true; });
           $('#sotto-azioni').replaceChildren();
-          invia(a.comando);
+          if (domanda) rispondiDomanda(domanda[2], domanda[1] === 'approva'); else invia(a.comando);
         };
         box.appendChild(b); tutti.push(b);
       }
@@ -944,6 +968,7 @@ function gestisciUI(u, el) {
     case 'mani_indica': indicaEChiedi(u.domanda); break;
     case 'mani_stop': if (maniAttive) chiudiPannello(); break;
     case 'lista': case 'agenda': apriAgenda(u.lista); break;
+      case 'posta': apriPosta(u); break;
     case 'trading': apriTrading(); break;
     case 'lol': case 'giochi': apriGiochi(); break;
     case 'spese': apriSpese(); break;
@@ -958,6 +983,16 @@ function gestisciUI(u, el) {
     case 'tutorial': apriTutorial(); break;
     case 'codice_pc': chiediCodice(u); break;
     case 'impostazioni': apriImpostazioni(); break;
+    case 'migliorie': pezziNuovi?.apri(); break;
+    case 'capacita_apri': suMisura?.apri(u.id, u.novita); break;
+    case 'domande':  // «cosa devo approvare?»: ognuna con i suoi pulsanti
+      for (const x of u.elenco || []) {
+        aggiungiMessaggio('notifica', x.domanda, { categoria: 'suggerimento', azioni: [{ etichetta: x.si, comando: `approva ${x.codice}` }, { etichetta: x.no, comando: `rifiuta ${x.codice}`, no: true }] });
+      }
+      break;
+    case 'capacita':  // il risultato di una funzione che ha imparato: foto segnata, ologramma a pezzi, file
+      if (u.immagini?.[0]) el?.insertAdjacentHTML('beforeend', `<img class="anteprima" src="${esc(urlSicuro(u.immagini[0].url))}" alt="${esc(u.nome)}">`);
+      suMisura?.mostra(u); break;
     // pannelli aperti a voce («apri la zona voci», «apri le chiavi»: comandi_rapidi.PANNELLI)
     case 'voci': apriVoci(); break;
     case 'chiavi': apriChiavi(); break;
@@ -1005,6 +1040,18 @@ function apriImmagine(url, titolo) {
 }
 
 // Agenda: impegni in arrivo e liste (spesa, cose da fare...), con ✕ per togliere e un campo per aggiungere
+// Le email divise per tipo (posta.py): private, lavoro, soldi…, le sospette con il perché, delle inutili solo quante
+function apriPosta(u) {
+  const box = document.createElement('div'); box.className = 'agenda posta';
+  const gruppo = (g) => `<section><h3>${g.icona} ${esc(g.nome[0].toUpperCase() + g.nome.slice(1))} <small>${g.email.length}</small></h3><ul>${g.email.map((e) => `<li class="${e.importante ? 'imp' : ''}"><span><b>${e.da_leggere ? '● ' : ''}${esc(e.da)}</b><small>${esc(e.oggetto)}</small><small class="quando">${esc(e.quando)}${e.aspetta ? ' · aspetta una tua risposta' : ''}</small></span><button class="icona" data-leggi="${e.numero}" title="Leggimela">📖</button></li>`).join('')}</ul></section>`;
+  const sospette = (u.sospette || []).length ? `<section class="attento"><h3>⚠️ Sospette <small>non cliccare</small></h3><ul>${u.sospette.map((e) => `<li><span><b>${esc(e.da)}</b><small>${esc(e.oggetto)}</small><small class="quando">${esc(e.perche)}</small></span></li>`).join('')}</ul></section>` : '';
+  const inutili = Object.entries(u.inutili || {});
+  box.innerHTML = sospette + (u.gruppi || []).map(gruppo).join('') + (inutili.length ? `<section><h3>🗑️ Inutili</h3><p class="nota">${inutili.map(([k, v]) => `${v} ${esc(k)}`).join(', ')}</p></section>` : '');
+  if (!box.innerHTML) box.innerHTML = '<p class="nota">Nessuna email di questo tipo.</p>';
+  box.addEventListener('click', (e) => { const b = e.target.closest('[data-leggi]'); if (b) invia(`Leggimi l'email numero ${b.dataset.leggi}`); });
+  apriPannello('📧 Posta', box);
+}
+
 async function apriAgenda(listaInEvidenza) {
   const box = document.createElement('div'); box.className = 'agenda';
   apriPannello('📋 Agenda', box);
@@ -1016,9 +1063,12 @@ async function apriAgenda(listaInEvidenza) {
     if (listaInEvidenza && !nomi.includes(listaInEvidenza)) nomi.unshift(listaInEvidenza);
     if (!nomi.length) nomi.push('spesa');
     const liste = nomi.map((n) => `<section class="${n === listaInEvidenza ? 'evidenza' : ''}"><h3>${n === 'spesa' ? '🛒' : '📝'} ${esc(n)}</h3><ul>${(a.liste[n] || []).map((v) => `<li><span>${esc(v.voce)}</span><button class="icona" data-voce="${v.id}" title="Fatto / togli">✕</button></li>`).join('') || '<li class="vuota">Vuota</li>'}</ul><form data-lista="${esc(n)}"><input placeholder="Aggiungi…" aria-label="Aggiungi a ${esc(n)}"><button class="icona" title="Aggiungi">＋</button></form></section>`).join('');
-    box.innerHTML = `<section><h3>📅 Impegni</h3><ul>${impegni || '<li class="vuota">Nessun impegno: dimmi «domani alle 15 ho il dentista».</li>'}</ul></section>${liste}`;
+    const scadenze = (a.scadenze || []).map((s) => `<li class="${s.vicina ? 'imp' : ''}"><span>${esc(s.testo)}${s.ripeti ? ` <small>${esc(s.ripeti)}</small>` : ''}${s.da_email ? ' <small>letta in un\'email</small>' : ''}</span><button class="icona" data-fatta="${esc(s.id)}" title="Fatta">✓</button><button class="icona" data-via="${esc(s.id)}" title="Togli">✕</button></li>`).join('');
+    box.innerHTML = `<section><h3>⏳ Scadenze</h3><ul>${scadenze || '<li class="vuota">Nessuna: dimmi «il bollo scade il 31 gennaio».</li>'}</ul></section><section><h3>📅 Impegni</h3><ul>${impegni || '<li class="vuota">Nessun impegno: dimmi «domani alle 15 ho il dentista».</li>'}</ul></section>${liste}`;
   };
   box.addEventListener('click', async (e) => {
+    const s = e.target.closest('button[data-fatta], button[data-via]');
+    if (s) { await post(`/api/scadenze/${encodeURIComponent(s.dataset.fatta || s.dataset.via)}/${s.dataset.fatta ? 'fatta' : 'togli'}`, {}).catch(() => {}); ridisegna(); return; }
     const b = e.target.closest('button[data-impegno], button[data-voce]');
     if (!b) return;
     await fetch(b.dataset.impegno ? `/api/impegni/${b.dataset.impegno}` : `/api/liste/voce/${b.dataset.voce}`, { method: 'DELETE' });
@@ -1601,9 +1651,10 @@ async function apriMani(u) {
   }
   // senza webcam (o se l'ha chiesto): la fotocamera del telefono, che arriva qui come in una videochiamata
   let remota = null;
+  modulo.impostaSpecchio(true);
   if (u.telefono || !(await modulo.telecamere()).length) {
     const aiuto = box.querySelector('.mani-aiuto'), testo = aiuto.innerHTML, attesa = new AbortController();
-    aiuto.innerHTML = '📱 <b>Uso la fotocamera del telefono.</b> Sul telefono tocca l\'avviso «📷 Fotocamera per il PC» e appoggialo davanti a te.';
+    aiuto.innerHTML = '📱 <b>Uso il telefono come webcam.</b> Sul telefono tocca l\'avviso «📷 Fotocamera per il PC» (o, nell\'app, menu → 📡 Webcam per il PC) e appoggialo davanti a te.';
     pulisciPannello = () => attesa.abort();
     try {
       const { dalTelefono } = await import('/static/fotocamera_telefono.js');
@@ -1612,13 +1663,15 @@ async function apriMani(u) {
       if (attesa.signal.aborted) return;
       box.classList.add('senza');
       aiuto.innerHTML = `📷 <b>Non vedo nessuna telecamera</b> e il telefono non ha risposto (${esc(e?.message || 'niente')}).
-        Apri l'app di Morgana sul telefono (stessa rete Wi-Fi del PC, oppure Tailscale) e chiedimi di nuovo
+        Apri l'app di Morgana sul telefono, menu → 📡 Webcam per il PC, oppure chiedimi di nuovo
         «${modo === '3d' ? 'modella con le mani' : 'comanda le finestre con le mani'}».`;
       return;
     }
     if (attesa.signal.aborted) { remota.chiudi(); return; }
     aiuto.innerHTML = testo;
-    remota.suFine(() => { if (maniAttive?.remota === remota) aiuto.innerHTML = '📱 <b>Il telefono ha smesso di prestare la fotocamera.</b> Chiudi e richiedimelo quando vuoi.'; });
+    const verso = (l) => { modulo.impostaSpecchio(l !== 'environment'); box.classList.toggle('dritto', l === 'environment'); };
+    verso(remota.lato); remota.suLato(verso);
+    remota.suFine(() => { if (box.isConnected) aiuto.innerHTML = '📱 <b>Il telefono ha smesso di prestare la fotocamera.</b> Chiudi e richiedimelo quando vuoi.'; });
   }
   // la tela dello scheletro per nome: nel 3D c'è anche la tela del modello (un'altra <canvas>)
   const video = box.querySelector('video'), tela = box.querySelector('.mani-tela');
@@ -2458,7 +2511,9 @@ const TUTORIAL = [
   ['🎬', 'Video', 'Creo brevi video animati da scene generate con l\'IA.', ['Crea un video di un viaggio nello spazio verso Saturno']],
   ['🧊', 'Modelli 3D', 'Creo file STL da stampare in 3D, da zero o da una foto (rilievo o litofania). Le statuine escono chiuse e stampabili in un pezzo solo, anche con il piedistallo. Per le cose che esistono già (personaggi, oggetti famosi) prima cerco gratis un modello già fatto su Printables e MakerWorld; se non c\'è, lo creo da un\'immagine vera trovata online, non da una descrizione.', ['Fammi una statuina di un drago alta 12 cm con il piedistallo', 'Crea un portapenne esagonale da stampare in 3D', 'Trasforma l\'ultima immagine in una litofania di 10 cm']],
   ['🏠', 'Case ed edifici', 'Per gli architetti: dalla descrizione (stanze, metri quadri, piani, tetto) faccio un progetto di massima con la pianta quotata e arredata, il modello 3D a colori con i mobili da girare e guardare dentro piano per piano, il disegno per il CAD (DXF) e il plastico da stampare in scala 1:100. Poi lo cambio come vuoi tu.', ['Progettami una villetta su due piani con tre camere, due bagni e il garage', 'Fammi un bilocale di 50 metri quadri con il tetto piano', 'Aggiungi uno studio e metti il tetto a padiglione']],
-  ['📧', 'Posta', 'Apro le tue caselle (Gmail, Outlook, Libero…) nel browser, senza chiederti password. Cerco le email di una persona e ti preparo un\'email già scritta in Gmail: la mandi tu con «Invia».', ['Apri la mia Gmail', 'Cerca le email di Amazon', 'Scrivi un\'email a mario@esempio.it per dirgli che domani non vengo']],
+  ['📧', 'Posta', 'Leggo Gmail (se la colleghi da 🔑 Chiavi) e divido le email da sola: private, lavoro e studio, soldi, account, uffici e salute, consegne. Delle inutili ti dico solo quante sono, e se una sembra una truffa ti avviso e ti dico perché. Se sbaglio correggimi: «le email dello Studio Verdi sono di lavoro». Apro anche le tue caselle (Gmail, Outlook, Libero…) senza chiederti password e ti preparo un\'email già scritta: la mandi tu con «Invia».', ['Leggimi le email di lavoro', 'A chi devo rispondere?', 'Chi mi riempie la posta?', 'Le email di Amazon non sono importanti', 'Scrivi un\'email a mario@esempio.it per dirgli che domani non vengo']],
+  ['📞', 'Ti chiamo per le cose importanti', 'Se non sei al PC e una persona ti scrive che è urgente, ti cerca due volte, o ti arriva un\'email importante che scade oggi o domani, ti faccio squillare il telefono; se non rispondi ti lascio il messaggio. Il resto te lo scrivo e basta. Scegli tu per chi e quando in ⚙️ Impostazioni → «Quando ti chiamo».', ['Chiamami se mi scrive mamma', 'Chiamami se mi cerca il capo, anche di notte', 'Quando mi chiami?', 'Non chiamarmi mai']],
+  ['⏳', 'Scadenze', 'Bollette, rate, bollo, assicurazione, documenti: dimmi il giorno e te lo ricordo in tempo, finché non mi dici che è fatta. Quelle scritte nelle email importanti le segno da sola. Le vedi nel pannello «Agenda».', ['Il bollo scade il 31 gennaio, ogni anno', 'Cosa devo pagare questo mese?', 'Ho pagato la bolletta della luce']],
   ['📨', 'Avvisi di email e WhatsApp', 'Quando ti arriva un messaggio su WhatsApp Desktop o un\'email su Gmail aperto nel browser te lo dico (solo chi ti scrive, anche il testo, oppure in silenzio: lo scegli in ⚙️ Impostazioni), lo scrivo in chat con «Rispondi» e, se non sei al PC, ti arriva sul telefono. Tre messaggi di fila della stessa persona diventano un avviso solo. Niente password: leggo le notifiche di Windows.', ['Chi mi ha scritto?', 'Leggimi i messaggi di mamma', 'Riassumimi le email di oggi', 'Rispondigli che arrivo tra dieci minuti']],
   ['💡', 'Casa intelligente', 'Accendo e spengo le luci, alzo e abbasso tapparelle e serrande (anche a metà o al 30%), accendo le prese: a voce, dal pulsante «🏠 Casa» o dal telefono. Funziono con le prese e i relè Shelly e Tasmota nella tua rete di casa, senza cloud e senza account. Non hai ancora niente? Nel pannello premi «Di prova» per provare con una casa finta, e lì trovi anche cosa comprare.', ['Accendi la luce del soggiorno', 'Spegni tutte le luci', 'Abbassa la tapparella della camera a metà', 'Accendi la macchina del caffè']],
   ['📰', 'Le tue novità', 'Ogni mattina scelgo dal tuo profilo gli argomenti che ti riguardano (i tuoi giochi, la tua città, gli scioperi, gli hobby), cerco le notizie del giorno e tengo solo quelle utili. Una te la dico nel buongiorno, le altre quando me le chiedi. So anche sempre che giorno è: feste, patrono, cambio dell\'ora.', ['Novità per me?', 'Seguimi anche la Fiorentina', 'Quali argomenti segui?', 'Qual è la prossima festa?']],
@@ -2483,7 +2538,7 @@ const TUTORIAL = [
   ['🎙️', 'La mia voce ElevenLabs', 'Con la tua chiave gratuita di ElevenLabs (🔑 Chiavi) parlo con la voce più naturale. Se finiscono i crediti del mese uso la voce di prima e te lo scrivo.', ['Quanti crediti di voce mi restano?', 'Usa la voce ElevenLabs', 'Torna alla voce di prima']],
   ['👨‍💻', 'Programmare', 'Scrivo codice e creo piccole app nella cartella «progetti».', ['Creami una calcolatrice in HTML', 'Scrivi uno script Python che rinomina le foto per data']],
   ['🧠', 'Imparo e penso da sola', 'Imparo i tuoi gusti e le tue abitudini parlando con te e misurando le tue routine, e ogni giorno riordino tutto in un profilo che non dimentica niente. Ogni tanto, se ho una cosa davvero utile (un impegno con la pioggia, una tua routine che sta per cominciare), te la dico io: al massimo tre volte al giorno, mai mentre giochi. Posso anche fare cose a un\'ora precisa, ogni giorno. Usa 👍 e 👎 per insegnarmi.', ['Cosa sai di me?', 'Ogni mattina alle 8 dimmi meteo e notizie', 'Basta suggerimenti', 'Torna a darmi suggerimenti']],
-  ['⏰', 'Promemoria', 'Te lo ricordo io al momento giusto, anche ogni giorno, ogni settimana, ogni mese o ogni anno. Se dici «chiamami», al momento giusto ti faccio squillare il telefono, anche fuori casa.', ['Ricordami tra 20 minuti di togliere la pasta', 'Ogni lunedì alle 20 ho pallavolo', 'Chiamami alle 7 per svegliarmi']],
+  ['⏰', 'Promemoria', 'Te lo ricordo io al momento giusto, anche ogni giorno, ogni settimana, ogni mese o ogni anno. Se dici «chiamami», al momento giusto ti faccio squillare il telefono, anche fuori casa. Se dici «insisti», te lo ripeto finché non mi rispondi «fatto» (utile per le medicine).', ['Ogni giorno alle 20 ricordami la pastiglia e insisti', 'Ricordami tra 20 minuti di togliere la pasta', 'Ogni lunedì alle 20 ho pallavolo', 'Chiamami alle 7 per svegliarmi']],
   ['✨', 'Il mio corpo olografico', 'Mi vedi con il mio volto e il mio corpo (i disegni fatti per me): respiro, sbatto le palpebre, la bocca si muove quando parlo e la testa segue la voce. Posso girarmi, fare un inchino, annuire, ballare, saltare, fare l\'occhiolino. Il volto è fisso: lo cambi solo tu, fuori da me. Tema, sfera e tasti visibili sono in ⚙️ Impostazioni.', ['Girati', 'Fai un inchino', 'Balla', 'Mostrati come sfera', 'Metti il tema smeraldo']],
   ['🖥️', 'Uso il PC da sola', 'Guardo lo schermo e uso mouse e tastiera come una persona, passo dopo passo, poi ti mando il risultato con la foto (anche sul telefono). Faccio foto dello schermo, tengo d\'occhio un\'installazione e ti avviso quando finisce, eseguo comandi di sistema. Password, acquisti, messaggi e cancellazioni li chiedo sempre a te.', ['Mandami uno screen sul telefono', 'Avvisami quando finisce l\'installazione di Marvel Rivals', 'Apri Steam e controlla gli aggiornamenti', 'Che programmi ho installato?']],
   ['⚡', 'Dal telefono, anche a Morgana chiusa', 'Sul PC resta acceso un piccolo guardiano: dal telefono mi apri sul computer, o mi accendi in sottofondo, anche quando mi hai chiusa. A PC spento rispondo dal telefono con meteo, ricerche su internet, promemoria, liste e foto; se serve il computer e il PC è acceso, mi accendo da sola. Si toglie dall\'icona vicino all\'orologio: «Accensione dal telefono».', ['Apriti sul computer', 'Che tempo fa domani a Milano?', 'Chi ha vinto l\'ultima partita della Roma?', 'Mandami uno screen del PC']],
@@ -2507,7 +2562,7 @@ function apriTutorial() {
     if (esempio) { chiudiPannello(); invia(esempio); }
   });
   const tastoChiavi = document.createElement('button'); tastoChiavi.textContent = '🔑 Chiavi';
-  tastoChiavi.title = 'Le chiavi gratuite dei servizi (Groq, Gemini, OpenRouter, ElevenLabs)'; tastoChiavi.onclick = apriChiavi;
+  tastoChiavi.title = 'Le chiavi gratuite dei servizi (Groq, Gemini, OpenRouter, ElevenLabs) e la posta di Gmail'; tastoChiavi.onclick = apriChiavi;
   const tastoCodice = document.createElement('button'); tastoCodice.textContent = '🔒 Codice del PC';
   tastoCodice.title = 'Il codice che ti chiedo quando non riconosco bene la tua voce'; tastoCodice.onclick = apriCodicePc;
   const tastoApp = document.createElement('button'); tastoApp.textContent = '🧰 App per Morgana';
@@ -2533,10 +2588,13 @@ async function apriChiavi() {
         ${c.impostata ? '<span class="ch-ok">✓ già inserita</span>' : ''}</div>
       <small>${esc(c.serve)}</small>
       <div class="ch-campo"><input type="password" autocomplete="off" spellcheck="false"
-        placeholder="${c.impostata ? 'Già inserita: lascia vuoto per non cambiarla' : 'Incolla qui la chiave'}">
+        placeholder="${c.impostata ? 'Già inserita: lascia vuoto per non cambiarla' : c.codice ? 'Incolla qui l\'URL dell\'app web (finisce con /exec)' : 'Incolla qui la chiave'}">
         <button type="button" class="ch-mostra" title="Mostra o nascondi">👁</button></div>
-      <p class="ch-link">${c.impostata ? 'Per cambiarla, prendila qui:' : 'Non ce l\'hai? Prendila qui:'}
-        <a href="${esc(c.link)}" target="_blank" rel="noopener">${esc(c.link.replace('https://', ''))}</a> · ${esc(c.passi)}</p>
+      ${c.codice ? `<ol class="ch-passi">${c.passi.split('|').map((p) => `<li>${esc(p)}</li>`).join('')}</ol>
+      <p class="ch-link"><button type="button" class="ch-copia">📋 Copia il codice</button>
+        <a href="${esc(c.link)}" target="_blank" rel="noopener">Apri ${esc(c.link.replace('https://', ''))}</a></p>`
+      : `<p class="ch-link">${c.impostata ? 'Per cambiarla, prendila qui:' : 'Non ce l\'hai? Prendila qui:'}
+        <a href="${esc(c.link)}" target="_blank" rel="noopener">${esc(c.link.replace('https://', ''))}</a> · ${esc(c.passi)}</p>`}
       <p class="ch-esito"></p></section>`).join('')}
     <div class="ch-pulsanti"><button type="button" class="ch-salva">💾 Salva le chiavi</button>
       <button type="button" class="ch-dopo">Più tardi</button></div>
@@ -2547,6 +2605,22 @@ async function apriChiavi() {
     b.onclick = () => { const i = b.previousElementSibling; i.type = i.type === 'password' ? 'text' : 'password'; };
   });
   velo.querySelector('.ch-dopo').onclick = () => { salva('chiavi-dopo', String(Date.now())); chiudi(); };
+  // Gmail: il codice dello script (con la parola segreta di questo PC) va negli appunti, da incollare in script.new
+  velo.querySelectorAll('.ch-copia').forEach((b) => {
+    b.onclick = async () => {
+      const d = await get('/api/posta/codice').catch(() => null);
+      if (!d?.codice) { b.textContent = '✗ Non ci riesco: riprova'; return; }
+      let copiato = false;
+      try { await navigator.clipboard.writeText(d.codice); copiato = true; } catch { /* sotto, alla vecchia maniera */ }
+      if (!copiato) {
+        const t = document.createElement('textarea'); t.value = d.codice; t.style.position = 'fixed'; t.style.opacity = '0';
+        document.body.appendChild(t); t.select();
+        try { copiato = document.execCommand('copy'); } catch { copiato = false; }
+        t.remove();
+      }
+      b.textContent = copiato ? '✓ Copiato: incollalo in script.new' : '✗ Non ci riesco: riprova';
+    };
+  });
   velo.querySelector('.ch-salva').onclick = async (e) => {
     const nuove = {};
     velo.querySelectorAll('section').forEach((s) => { const v = s.querySelector('input').value.trim(); if (v) nuove[s.dataset.nome] = v; });
@@ -2559,13 +2633,14 @@ async function apriChiavi() {
       'non valida': '✗ Questa chiave non funziona: controlla di averla copiata tutta, senza spazi.' };
     for (const [nome, esito] of Object.entries(r.risultati)) {
       const s = velo.querySelector(`section[data-nome="${nome}"]`);
-      s.querySelector('.ch-esito').textContent = frasi[esito] || '';
+      s.querySelector('.ch-esito').textContent = r.dettagli?.[nome] || frasi[esito] || '';
       s.classList.toggle('sbagliata', esito === 'non valida');
       if (esito !== 'non valida') { s.classList.add('fatta'); s.querySelector('input').value = ''; }
     }
     config = await get('/api/stato').catch(() => config);
     if (!Object.values(r.risultati).includes('non valida')) {
-      aggiungiMessaggio('notifica', `Chiavi salvate: adesso ho ${r.cervelli.length} cervelli pronti. Non serve riavviarmi.`,
+      aggiungiMessaggio('notifica', `Chiavi salvate: adesso ho ${r.cervelli.length} cervelli pronti. Non serve riavviarmi.`
+        + (r.risultati.GMAIL_SCRIPT === 'valida' ? ' La posta di Gmail è collegata: chiedimi «ho email importanti?», anche dal telefono.' : ''),
         { categoria: 'suggerimento' });
       setTimeout(chiudi, 1600);
     }
@@ -2997,6 +3072,7 @@ $('#btn-sistema').onclick = apriSistema;
 $('#btn-occhio').onclick = () => apriSorveglianze();
 $('#btn-telefono').onclick = () => apriTelefonoPush();
 $('#btn-ologramma').onclick = () => apriOlogramma();
+$('#btn-migliorie').onclick = () => suMisura.apri();
 $('#btn-agenda').onclick = () => apriAgenda();
 $('#btn-trading').onclick = () => apriTrading();
 // i pulsanti possono andare su due o tre righe (finestra stretta): il pannello resta sopra di loro
@@ -3038,10 +3114,25 @@ mostraChatUI(leggi('chat') !== 'no');  // subito com'era, prima ancora di sentir
 // ---------------------------------------------------------------- aspetto: tema, sfera o ologramma, tasti visibili
 let interfaccia = { tema: leggi('tema') || 'ametista', forma: 'sfera', avatar: '', tasti_nascosti: [] };
 let avatar = null, avatarId = '', avatarModulo = '', pannelloImpostazioni = false;
+// i pezzi che Morgana ha aggiunto alla sua finestra (il Visore e l'HUD restano essenziali)
+const schedeMigliorie = (attiva) => {  // il pannello 🧩 ha due pagine: cosa ha imparato e i pezzi della finestra
+  const nav = document.createElement('nav'); nav.className = 'mg-schede';
+  for (const [quale, testo, apri] of [['capacita', '🧬 Cosa ho imparato', () => suMisura.apri()], ['finestra', '🧩 La mia finestra', () => pezziNuovi.apri()]]) {
+    const b = document.createElement('button'); b.type = 'button'; b.textContent = testo; b.onclick = apri;
+    if (quale === attiva) b.setAttribute('aria-current', 'page');
+    nav.append(b);
+  }
+  return nav;
+};
+const pezziNuovi = VISORE ? null : migliorie({ centro: $('#centro'), apriPannello, pannelloAperto: () => !$('#pannello').hidden, get, post, schede: schedeMigliorie });
+// le funzioni che ha imparato da sola per chi la usa, e i loro risultati
+const suMisura = capacita({ rispondi: rispondiDomanda, apriPannello, pannelloAperto: () => !$('#pannello').hidden, get, post, schede: schedeMigliorie, invia, inHtml: schedaInHtml, urlSicuro,
+  avvisa: (t) => aggiungiMessaggio('notifica', t), scegliFile: () => $('#file').click(),
+  prepara: (t) => { cambiaChat(true); input.value = t; adattaInput(); input.focus(); } });
 
 function applicaInterfaccia(imp, infoAvatar) {
   interfaccia = { ...interfaccia, ...(imp || {}) };
-  colTema = applicaTema(interfaccia.tema); salva('tema', interfaccia.tema);
+  colTema = applicaTema(interfaccia.tema); salva('tema', interfaccia.tema); pezziNuovi?.colori();
   const nascosti = new Set(interfaccia.tasti_nascosti || []);
   for (const b of document.querySelectorAll('#comandi > button')) b.hidden = nascosti.has(b.id);
   if (typeof interfaccia.chat === 'boolean') mostraChatUI(interfaccia.chat);
@@ -3116,6 +3207,12 @@ async function apriImpostazioni() {
       <div class="imp-tasti" style="margin-top:10px"><label><input type="checkbox" id="imp-arrivi-attivi"> Attivi</label><label><input type="checkbox" id="imp-arrivi-whatsapp"> 💬 WhatsApp</label><label><input type="checkbox" id="imp-arrivi-email"> 📧 Email</label><label><input type="checkbox" id="imp-arrivi-telefono"> 📲 Anche sul telefono quando non sei al PC</label></div>
       <p class="nota" id="imp-arrivi-stato">…</p>
       <p class="nota">Li vedo dalle notifiche di Windows: WhatsApp Desktop già le manda. Per le email di <b>Gmail</b>: in Gmail ⚙️ → «Visualizza tutte le impostazioni» → «Notifiche desktop» → «Notifiche nuova posta attive», poi «Consenti» quando il browser lo chiede (Gmail deve restare aperto in una scheda). Anche a voce: «leggimi i messaggi quando arrivano», «avvisami in silenzio».</p></section>
+    <section><h3>📞 Quando ti chiamo</h3>
+      <div class="imp-forma" id="imp-urg"><button type="button" data-urg="urgenze">🚨 Urgenze e persone scelte</button><button type="button" data-urg="scelti">👤 Solo persone scelte</button><button type="button" data-urg="mai">✍️ Mai, scrivimi</button></div>
+      <div class="imp-persone" id="imp-urg-persone"></div>
+      <form class="imp-nuovo" id="imp-urg-nuovo"><input type="text" maxlength="40" placeholder="Chi? Il nome come in rubrica" aria-label="Nome della persona"><button>＋ Chiamami se mi cerca</button></form>
+      <p class="nota" id="imp-urg-stato">…</p>
+      <p class="nota">Se non sei al PC e ti scrivono una cosa urgente ti squilla il telefono; se non rispondi in due minuti ti lascio il messaggio. Mai per pubblicità, gruppi o possibili truffe, al massimo una volta ogni 10 minuti, e di notte solo per chi scegli tu. Anche a voce: «chiamami se mi scrive mamma», «quando mi chiami?».</p></section>
     <section><h3>🌙 Non disturbare</h3>
       <div class="imp-tu"><label><input type="checkbox" id="imp-nd"> Attivo</label><span></span>
         <span>Dalle</span><input type="time" id="imp-nd-da"><span>Alle</span><input type="time" id="imp-nd-a"></div>
@@ -3146,6 +3243,19 @@ async function apriImpostazioni() {
       ? `✅ Windows mi lascia leggere le notifiche. Ultimi arrivati: ${ar.ultimi.length ? ar.ultimi.slice(0, 3).map((x) => x.mittente).join(', ') : 'nessuno da quando sono accesa'}.`
       : '⚠️ Windows non mi lascia leggere le notifiche: Impostazioni di Windows → Privacy e sicurezza → Notifiche → consenti l\'accesso alle notifiche.';
   }).catch(() => {});
+  const mostraUrgenze = (u) => {  // quando posso far squillare il telefono (urgenze.py)
+    const cambiaUrg = (dati) => post('/api/urgenze', dati).then(mostraUrgenze).catch(() => {});
+    box.querySelectorAll('[data-urg]').forEach((b) => { b.classList.toggle('scelto', b.dataset.urg === u.chiama); b.onclick = () => cambiaUrg({ chiama: b.dataset.urg }); });
+    const lista = box.querySelector('#imp-urg-persone');
+    lista.innerHTML = u.persone.map((p) => `<span class="imp-persona" data-chi="${esc(p.nome)}"><b>${esc(p.nome)}</b><label><input type="checkbox"${p.notte ? ' checked' : ''}> anche di notte</label><button type="button" class="icona" title="Togli">✕</button></span>`).join('');
+    lista.querySelectorAll('.imp-persona').forEach((s) => {
+      s.querySelector('input').onchange = (e) => cambiaUrg({ aggiungi: s.dataset.chi, notte: e.target.checked });
+      s.querySelector('button').onclick = () => cambiaUrg({ togli: s.dataset.chi });
+    });
+    box.querySelector('#imp-urg-stato').textContent = u.telefono ? '✅ Il telefono è collegato.' : '⚠️ Il telefono non è collegato: finché non lo colleghi (📲 Telefono) te lo dico solo qui.';
+    box.querySelector('#imp-urg-nuovo').onsubmit = (e) => { e.preventDefault(); const i = e.target.querySelector('input'); if (i.value.trim()) { cambiaUrg({ aggiungi: i.value.trim() }); i.value = ''; } };
+  };
+  get('/api/urgenze').then(mostraUrgenze).catch(() => {});
   get('/api/non_disturbare').then((nd) => {
     box.querySelector('#imp-nd').checked = nd.attivo; box.querySelector('#imp-nd-da').value = nd.da; box.querySelector('#imp-nd-a').value = nd.a;
   }).catch(() => {});
@@ -3336,9 +3446,15 @@ function collegaWS() {
       gestisciRisposta(d, d.trascrizione);
       return;
     }
+    if (d.tipo === 'migliorie') { pezziNuovi?.nuovo(d); return; }  // ne sta costruendo una, o ne è cambiata una
+    if (d.tipo === 'domanda_chiusa') { domandaChiusa(d); return; }  // ha risposto dal telefono (o da un'altra finestra)
+    if (d.tipo === 'capacita_stato') { suMisura.nuovo(d); return; }  // sta imparando qualcosa
     if (d.tipo === 'casa') { if (casaAperta) casaAperta(); return; }  // un dispositivo è cambiato (anche dal telefono)
-    if (d.tipo === 'fotocamera_telefono') {  // il telefono presta la fotocamera e nessuna pagina la aspetta: l'ologramma
-      if (MODO_APP) apriOlogramma(null, 'telefono');
+    if (d.tipo === 'fotocamera_telefono') {  // il telefono fa da webcam: si apre quello che ha scelto lui
+      if (!MODO_APP) return;
+      if (d.per === 'modella') apriMani({ modo: '3d', telefono: true });
+      else if (d.per === 'finestre') apriMani({ modo: 'finestre', telefono: true });
+      else apriOlogramma(null, 'telefono');
       return;
     }
     if (d.tipo === 'fase') {  // mentre pensa: lo strumento che sta usando (solo per le richieste fatte al PC)
@@ -3365,6 +3481,7 @@ function collegaWS() {
     if (d.tipo !== 'notifica') return;
     const elNotifica = aggiungiMessaggio('notifica', d.testo, { categoria: d.categoria, conferma: d.conferma, azioni: d.azioni });
     (d.ui || []).forEach((u) => gestisciUI(u, elNotifica));  // es. la canzone fatta dopo la partita
+    if (d.categoria === 'suggerimento') suMisura?.aggiorna?.();  // il pannello aperto mostra subito la novità o la domanda
     const parlera = d.parla !== false && stato !== 'pensa' && voceAttiva && (d.audio_parti?.length || d.audio);
     if (stato !== 'pensa') {  // mentre lavora a una tua richiesta i sottotitoli restano suoi (l'avviso è nella chat)
       mostraDetto('');

@@ -10,8 +10,8 @@ from datetime import datetime
 from pathlib import Path
 from urllib.parse import urlparse
 
-from . import (apprendimento, codice_pc, comandi_rapidi, config, conoscenze, frasi, interprete, llm, memoria,
-               quiz, riservato, salute, servizi, sistema, strumenti, toni)
+from . import (apprendimento, approvazioni, capacita, codice_pc, comandi_rapidi, config, conoscenze, frasi, interprete, llm, memoria,
+               parlato, quiz, riservato, salute, servizi, sistema, strumenti, toni)
 
 try:  # l'orologio Nova è facoltativo: senza il suo modulo Morgana fa semplicemente a meno di lui
     from . import nova
@@ -35,7 +35,8 @@ CARATTERE: sciolta e brillante come J.A.R.V.I.S. di Iron Man, con il calore di K
 COME PARLI (le risposte vengono lette ad alta voce):
 - Come una persona, non come un call center: di solito 1-3 frasi brevi e scorrevoli; più lunghe solo se chiede spiegazioni.
 - Dritta al punto: prima la risposta o il risultato, poi semmai un commento tuo o un consiglio utile.
-- Il tono segue il momento: di mattina pratica e sveglia, la sera più morbida, calda se è giù, asciutta e spiritosa quando va tutto bene. Frasi che suonano bene a voce: niente parentesi, niente sigle.
+- Il tono segue il momento: di mattina pratica e sveglia, la sera più morbida, calda se è giù, asciutta e spiritosa quando va tutto bene. Frasi che suonano bene a voce: niente parentesi.
+- L'italiano è quello che si parla in casa: parole semplici, frasi complete, accordi e congiuntivi giusti («prima che tu parta», «non ce n'è bisogno»). Niente poesia né metafore («un velo di pioggia avvolge la città» → «fuori piove»), niente parole da manuale o da ufficio («effettuare», «procedere», «digita»), niente frasi tradotte dall'inglese. Se una frase detta a voce suona storta, dilla più semplice. A chi ti parla non dire di scrivere o digitare: digli cosa dire. Se non sai una cosa: «non lo so» (e la cerchi), senza parlare di archivi o informazioni disponibili.
 - Mai frasi di circostanza come "Come posso aiutarti?", "Se ti serve altro chiedimi pure", "Fammi sapere", "Spero di esserti stata utile". Non chiudere ogni risposta con una domanda.
 - Varia le parole e il modo di cominciare; usa il suo nome solo ogni tanto. Niente formule fisse: quasi mai cominciare con «Certo», «Perfetto», «Fatto», «Ecco», «Mi dispiace», «Capito» o con un saluto; entra nel merito o trova un giro di frase fresco, come farebbe Jarvis. Ogni risposta deve suonare scritta adesso, per lui.
 - Dopo un'azione, dillo in modo vivo e breve (es. "Fatto, Discord è aperto." oppure "Roma: diciotto gradi e sole, giornata da passeggiata.").
@@ -81,6 +82,11 @@ REGOLE = [
      "- Musica e volume con QUALSIASI app: strumento musica (metti, play, pausa, stop, avanti, indietro, cosa_suona, volume). Un brano, un cantante, un album, una playlist o un genere preciso («metti Vasco Rossi», «metti qualcosa di rilassante», «cambia, metti del rock»): musica metti con cosa = solo quello da ascoltare (e app solo se la nomina). «Per la musica uso X»: musica app. La playlist «Mi piace» di YouTube Music è https://music.youtube.com/playlist?list=LM (computer apri con il link; non cercarne altre sul web). Creare canzoni nuove con la musica non si può più (il creatore di musica è stato tolto il 13/11/2026 per liberare spazio): se lo chiede, diglielo. Testi di canzoni: mai quelli di canzoni esistenti; se lo chiede, proponi di scriverne uno nuovo sullo stesso tema."),
     ({"trading"},
      "- Trading, portafoglio, investimenti, «compra/vendi Bitcoin»: strumento trading. Fai trading da sola ma con soldi virtuali e prezzi veri (simulazione): dillo se serve. Non dare consigli personali su come investire soldi veri; se chiede di usare soldi veri, spiega con calma che non lo fai da sola (servirebbe un conto presso un broker, con documento e deposito, e le perdite sarebbero reali)."),
+    ({"capacita"},
+     "- Capacità su misura: se la richiesta (o la foto, o il file) c'entra con una di quelle che hai imparato, usa SEMPRE lo strumento "
+     "capacita con azione usa, invece di rispondere a mano. Se invece chiede una cosa che non sai ancora fare e che parte da una "
+     "richiesta, una foto o un file (controlli, conti, analisi del suo mestiere, ologrammi), non dire solo «non posso»: proponi di "
+     "impararla, e se dice sì usa capacita con azione impara. «Impara a…» vale già come sì."),
     ({"messaggio"}, "- Messaggi a persone su Discord, WhatsApp, Telegram ecc.: usa SEMPRE lo strumento messaggio (non computer)."),
 ]
 
@@ -140,7 +146,7 @@ FINALI = {"meteo", "notizie", "mappa", "percorso", "crea_immagine", "crea_video"
           "trading", "lol", "spese", "concentrazione", "diario", "video", "leggi_ad_alta_voce", "quiz", "cucina",
           "visore", "telefono", "approfondisci", "partita", "laboratorio", "controllo", "mani", "la_mia_voce"}
 # strumenti che scrivono codice o comandi: i loro argomenti restano come sono (le parentesi quadre lì hanno un senso)
-CON_CODICE = {"file", "comando", "usa_pc", "laboratorio", "crea_modello_3d"}
+CON_CODICE = {"file", "comando", "usa_pc", "laboratorio", "crea_modello_3d", "capacita"}
 # strumenti che si possono rifare uguali nella stessa risposta (quello che mostrano cambia da un momento all'altro)
 RIPETIBILI = {"guarda_schermo", "mani", "usa_pc", "schermo", "stato_app", "sistema", "gesto"}
 # strumenti il cui esito è già la frase giusta da dire: niente seconda domanda al cervello
@@ -508,6 +514,26 @@ NON_CONTROLLATO = ("Ho provato a controllare, ma adesso la ricerca sul web non r
                    "risultato a caso preferisco aspettare. Riprova tra qualche minuto.")
 
 
+# domande sulle SUE cose: la risposta sta solo nella posta, nei messaggi, nelle spese. Senza guardare i modelli inventano
+# persone e cifre («devi rispondere a Luca Rossi»), e suonano pure convinti
+DA_GUARDARE = [(nomi, re.compile(espr, re.I), con, cosa) for nomi, espr, con, cosa in [
+    ({"posta", "arrivi", "guarda_schermo", "usa_pc"},
+     r"(?!(le|quelle|la|quella) .*\b(sono|è) )(?!.*\b(scriv|prepar|mand[aoi]|invi[ao]|formale|come si|cos ?è|indirizz|collega|apri|regol|avvis|disiscriv|impara|sono (di|del) )\w*).*(\ba chi (devo|dovrei|non ho)\b.*\brispo(nd|st)|"
+     r"\b(ho|hai|ci sono|c ?è|quali|quante|che|chi|leggi\w*|guarda\w*|controlla\w*|riassumi\w*|arrivat\w|dimmi|cosa dic\w+)\b.*"
+     r"\b(e ?mail|mail|posta)\b|\b(e ?mail|mail|posta)\b.*\b(importanti?|nuov[aei]|arrivat[aeo]|da leggere|non lett[aei]|urgenti|di lavoro|privat[aei]|di oggi|di ieri)\b)",
+     "posta (azione=controlla)", "la posta"),
+    ({"arrivi", "posta", "guarda_schermo", "usa_pc"}, r".*\b(chi|cosa|che cosa) mi (ha|hanno) scritto\b|.*\b(ho|ci sono) (dei |nuovi )?messaggi( nuovi)?\b",
+     "arrivi", "i messaggi"),
+    ({"spese"}, r".*\bquanto (ho|abbiamo) speso\b|.*\b(quali|quante) (sono le mie )?spese\b", "spese", "le spese"),
+]]
+
+
+def da_guardare(testo: str, usati) -> tuple[str, str] | None:
+    """(lo strumento da usare, cosa andava guardato) se la domanda è sulle sue cose e nessuno strumento le ha guardate."""
+    pulito = " ".join(re.sub(r"[^\w\s]", " ", testo or "").lower().split())
+    return next(((con, cosa) for nomi, espr, con, cosa in DA_GUARDARE if not nomi & set(usati) and espr.match(pulito)), None)
+
+
 def _normale(testo: str) -> str:
     return " ".join(re.sub(r"\bmorgana\b|[^\w\s]", " ", (testo or "").lower()).split())
 
@@ -550,7 +576,7 @@ def _senza_frasi_di_rito(testo: str) -> str:
     frasi = re.split(r"(?<=[.!?])\s+", testo.strip())
     while len(frasi) > 1 and DI_RITO.search(frasi[-1]) and len(" ".join(frasi[:-1])) > 20:
         frasi.pop()
-    return _creatore_giusto(" ".join(frasi))
+    return _creatore_giusto(parlato.italiano(" ".join(frasi)))
 
 
 # «Sono un modello addestrato da Google»: i modelli gratuiti a volte lo dicono da soli. Chi l'ha creata è in config.CREATORE.
@@ -638,8 +664,15 @@ async def rispondi(testo: str, canale: str = "pc", parlante: str | None = None, 
             return _risultato(dato, ctx)
         # «altro»: ha cambiato discorso, la richiesta di prima resta non fatta e questa si elabora normalmente
 
-    # 1) Risposta a un'azione in attesa di conferma?
+    # 1) Risposta a un'azione in attesa di conferma? (il tocco su «Sì» o «No», oppure detta)
+    if approvazioni.COMANDO.fullmatch(testo) and not immagine:
+        if livello != "proprietario":
+            return _risultato(f"Questa la decide {config.NOME_UTENTE}.", ctx)
+        return _risultato(await approvazioni.da_comando(testo, canale), ctx)
     attesa = strumenti.in_attesa.pop(canale, None)
+    if attesa and attesa.get("solo_lui") and livello != "proprietario" and (SI.match(testo) or NO.match(testo)):
+        strumenti.in_attesa[canale] = attesa  # una domanda fatta a lui: un'altra voce non può rispondere al posto suo
+        attesa = None
     if attesa and attesa["scadenza"] > time.time() and not immagine:
         parole = len(re.findall(r"\w+", testo))
         if SI.match(testo) and parole <= 4 and not CORREZIONE.search(testo):  # un «sì» vero, non «sì, ma...»
@@ -651,13 +684,15 @@ async def rispondi(testo: str, canale: str = "pc", parlante: str | None = None, 
             memoria.aggiungi_messaggio(canale, "assistant", esito)
             return _risultato(esito, ctx)
         if (NO.match(testo) and parole <= 4) or (ANNULLA.search(testo) and parole <= 8):
-            risposta = "Va bene, annullato: non ho fatto niente."
+            risposta = (await attesa["rifiuta"]() if attesa.get("rifiuta") else "") or "Va bene, annullato: non ho fatto niente."
             memoria.aggiungi_messaggio(canale, "user", testo, parlante)
             memoria.aggiungi_messaggio(canale, "assistant", risposta)
             return _risultato(risposta, ctx)
         # altro («no, scrivigli invece che...», «sì, ma cambia il testo»): quella di prima non si fa, e la frase
         # si elabora come una richiesta nuova (il cervello vede la conversazione e può preparare quella giusta)
         log.info("Azione in attesa lasciata cadere: «%s» non è né un sì né un no", testo)
+        if attesa.get("lascia"):  # era arrivata anche sul telefono: si chiude anche lì
+            attesa["lascia"]()
 
     # 2) Comandi immediati (musica, volume, ora): niente cervello online, risposta in un attimo
     if not immagine:
@@ -696,6 +731,8 @@ async def rispondi(testo: str, canale: str = "pc", parlante: str | None = None, 
     # appena arrivato un avviso («[Avviso] WhatsApp da…»): «me lo leggi?», «chi è?» parlano di quello
     if any(m["ruolo"] == "assistant" and m["testo"].startswith("[Avviso]") for m in recenti[-3:]):
         in_piu.add("arrivi")
+    if capacita.utili(testo, bool(immagine)) or (len(testo.split()) < 8 and capacita.utili(precedente)):
+        in_piu.add("capacita")
     scelti = strumenti.schemi_per(f"{testo} {precedente[:300]}", in_piu=in_piu)
     if in_chiamata:  # siete già al telefono: «mi senti?» non è una richiesta di richiamarlo
         scelti = [s for s in scelti if s["function"]["name"] != "avvisi_telefono"]
@@ -710,7 +747,7 @@ async def rispondi(testo: str, canale: str = "pc", parlante: str | None = None, 
     inizio_turno = len(messaggi)  # da qui la domanda di adesso e i risultati degli strumenti
     if immagine:
         ctx.esterno = True  # in una foto ci può essere testo scritto apposta: le azioni pericolose le conferma l'utente
-        percorso = Path(immagine)
+        percorso = ctx.immagine = Path(immagine)
         memoria.imposta("ultima_immagine", str(percorso))
         tipo = "image/png" if percorso.suffix.lower() == ".png" else "image/jpeg"
         b64 = base64.b64encode(percorso.read_bytes()).decode()
@@ -756,6 +793,7 @@ async def rispondi(testo: str, canale: str = "pc", parlante: str | None = None, 
     gia_fatti: dict[str, str] = {}
     ricontrollato = False
     verificato = False  # un fatto recente detto a memoria si fa controllare sul web una volta (vedi ATTUALE)
+    guardato = False  # una risposta sulle sue cose senza averle guardate si rifà una volta (vedi DA_GUARDARE)
     vuota_riprovata = False  # una risposta vuota si riprova una volta (vedi sotto)
     provider = ""
     solo_parole = False  # dopo uno strumento "finale" basta rispondere: niente elenco degli strumenti
@@ -820,6 +858,15 @@ async def rispondi(testo: str, canale: str = "pc", parlante: str | None = None, 
                         "[Controllo automatico, l'utente non lo vede] Hai detto di aver fatto un'azione ma non hai "
                         "chiamato nessuno strumento, quindi non è successo niente. Chiama ora lo strumento adatto; "
                         "se non serve nessuno strumento, rispondi di nuovo in modo onesto.")})
+                    continue
+                manca = da_guardare(testo, usati) if not immagine and not guardato and not ONESTA.search(risposta) else None
+                if manca and provider != "ollama":
+                    guardato = True
+                    log.info("Risposta su %s senza averla guardata: la faccio guardare (%s)", manca[1], provider)
+                    messaggi.append({"role": "assistant", "content": risposta})
+                    messaggi.append({"role": "user", "content": (
+                        f"[Controllo automatico, l'utente non lo vede] Non hai guardato {manca[1]}: quello che hai scritto è "
+                        f"inventato, non usarlo. Chiama adesso lo strumento {manca[0]} e rispondi solo con quello che trovi.")})
                     continue
                 if (not verificato and provider != "ollama" and not CERCATORI & set(usati) and ATTUALE.search(testo)
                         and FATTO_PRECISO.search(risposta) and not ONESTA.search(risposta)):
@@ -899,6 +946,10 @@ async def rispondi(testo: str, canale: str = "pc", parlante: str | None = None, 
                 or (provider == "ollama" and not CERCATORI & set(usati))):
             log.info("Fatto recente non controllato, non lo dico (%s): %s", provider, risposta[:120])
             risposta = NON_CONTROLLATO
+        manca = da_guardare(testo, usati) if risposta and not immagine and not ONESTA.search(risposta) else None
+        if manca:  # neanche la seconda volta: meglio dirlo che inventare chi gli ha scritto
+            log.info("Non ha guardato %s, non dico la risposta (%s): %s", manca[1], provider, risposta[:120])
+            risposta = f"Non sono riuscita a guardare {manca[1]}, e non voglio dirti cose a caso. Richiedimelo tra un minuto."
         if not ctx.conferma:  # «Procedo?» delle azioni da confermare resta
             risposta = _senza_frasi_di_rito(risposta)
         if not risposta:
@@ -921,11 +972,25 @@ async def rispondi(testo: str, canale: str = "pc", parlante: str | None = None, 
 
     da_dire = toni.con_predefinito(risposta)  # a voce: con i toni (e quello scelto da lui, se c'è)
     risposta = toni.per_chat(risposta)  # in chat e in memoria: senza i segni
+    if livello == "proprietario":  # da queste richieste capisce cosa le conviene imparare (vedi capacita.py)
+        _segna_esigenza(testo, usati, bool(immagine), risposta, forse_non_per_me)
+        capacita.correzione(testo, precedente)
     memoria.aggiungi_messaggio(canale, "user", testo or "[immagine]", parlante)
     memoria.aggiungi_messaggio(canale, "assistant", risposta)
     if memoria.conta_messaggi_utente() % 12 == 0:
         asyncio.create_task(rifletti())
     return {**_risultato(risposta, ctx), **({"testo_voce": da_dire} if da_dire != risposta else {})}
+
+
+def _segna_esigenza(testo: str, usati: list, foto: bool, risposta: str, forse_non_per_me: bool):
+    if "capacita" in usati:
+        return
+    if not forse_non_per_me and not usati and NON_POSSO.search(risposta):
+        capacita.segna_esigenza("non_riesce", testo)
+    elif foto:
+        capacita.segna_esigenza("foto", testo)
+    elif {"laboratorio", "file"} & set(usati):
+        capacita.segna_esigenza("lavoro", testo)
 
 
 PRIMA_MINUTI = 30   # quanto indietro guarda la conversazione «di poco prima»
@@ -1012,12 +1077,11 @@ PROTOCOLLI = {
 }
 ESEMPI = {  # il tono giusto per ogni momento (dati inventati: il modello non deve copiarli); se ne sceglie uno a caso
     "benvenuto": [
-        "«Bentornato al comando. Sono le 19 e 30, fuori dodici gradi e cielo pulito; alle 21 ti aspetta la sessione di D&D. "
-        "Sistemi tutti in ordine.»",
-        "«Eccoti. Le 9 e un quarto, sole su Firenze ma nel pomeriggio arriva la pioggia: se esci, ombrello. Alle 11 la "
-        "lezione di analisi.»",
-        "«Sono le 23 passate e tu accendi il PC: grande classico. Fuori sette gradi, domani alle 15 il dentista. Tutto "
-        "tranquillo qui dentro.»",
+        "«Bentornato. Sono le 19 e 30, fuori ci sono dodici gradi e il cielo è pulito. Alle 21 hai la sessione di D&D.»",
+        "«Eccoti. Sono le 9 e un quarto: adesso c'è il sole, ma nel pomeriggio piove, quindi se esci prendi l'ombrello. "
+        "Alle 11 hai lezione di analisi.»",
+        "«Sono le 23 passate e tu accendi il PC: un classico. Domani alle 15 hai il dentista, il resto della giornata è "
+        "libero.»",
     ],
     "uscita": [
         "«A dopo. Fuori quattordici gradi e nuvole: una giacca leggera basta, l'ombrello puoi lasciarlo. Alle 21 c'è D&D.»",
@@ -1027,7 +1091,7 @@ ESEMPI = {  # il tono giusto per ogni momento (dati inventati: il modello non de
     "rientro": [
         "«Bentornato. Fuori si sta raffreddando, stanotte nove gradi. In agenda resta solo D&D alle 21.»",
         "«Eccoti a casa. Mentre eri via ti ha scritto la mamma su WhatsApp; per stasera niente impegni.»",
-        "«Ben ritrovato. Serata libera e un cielo che promette pioggia: ottimo per restare dentro.»",
+        "«Ben ritrovato. Stasera non hai niente in programma e tra poco piove: ottima scusa per restare in casa.»",
     ],
     "notte": [
         "«Buonanotte. Domani alle 15 il dentista; cielo coperto, ma niente pioggia. Riposa: ai sistemi penso io.»",
@@ -1049,9 +1113,15 @@ def _impegni_a_parole(impegni: list[dict]) -> str:
     return "; ".join(f"alle {datetime.fromtimestamp(i['quando']):%H:%M} {i['testo']}" for i in impegni)
 
 
+# nei saluti i modelli scivolano nella poesia, o ripetono sempre le stesse formule: se succede il saluto si rifà
+POETICO = re.compile(r"\b(velo|manto|abbracci[ao]|avvolg\w*|lancett\w*|danz\w*|sussurr\w*|accarezz\w*|dipin\w*|orizzonte|"
+                     r"firmament\w*|scandisc\w*|l['’]orologio segna|cielo (piange|promette|regala)|d['’]obbligo|"
+                     r"(tuo )?fedele (compagno|alleato)|sistemi del computer)\b", re.I)
+
+
 async def protocollo(tipo: str = "benvenuto", con_arrivi: bool = True) -> str:
     """`con_arrivi`: dire anche chi ha scritto all'utente (no se a dare il buongiorno è un ospite)."""
-    from . import arrivi
+    from . import arrivi, scadenze
 
     import random
 
@@ -1074,11 +1144,10 @@ async def protocollo(tipo: str = "benvenuto", con_arrivi: bool = True) -> str:
         meteo = await servizi.meteo(memoria.leggi("citta_meteo", config.CITTA_METEO))
     except Exception:
         meteo = None
-    ore = "mezzanotte" if adesso.hour == 0 else f"le {adesso.hour}"  # «le 0 e 37» diventava un orario sbagliato
-    ora_parlata = f"{ore} in punto" if adesso.minute == 0 else f"{ore} e {adesso.minute}"
+    che_ora = parlato.ora_a_parole(adesso.hour, adesso.minute, con_verbo=True)  # «È l'una e 47», «Sono le 9 in punto»
     con_ora = tipo in ("benvenuto", "buongiorno")
     righe = [f"Adesso: {GIORNI[adesso.weekday()]} {adesso.day} {strumenti.MESI[adesso.month - 1]}"
-             + (f", sono {ora_parlata}." if con_ora else ".")]
+             + (f". L'ora, da dire così: «{che_ora}»." if con_ora else ".")]
     if meteo:  # già "a parole": con i dati a tabella anche il saluto veniva fuori come una tabella
         g = meteo["giorni"][0]
         if tipo != "notte":
@@ -1103,10 +1172,15 @@ async def protocollo(tipo: str = "benvenuto", con_arrivi: bool = True) -> str:
         righe.append("Impegni di domani: " + _impegni_a_parole(domani) + ".")
     elif tipo == "notte":
         righe.append("Impegni di domani: nessuno.")
+    in_scadenza = scadenze.per_saluto() if con_arrivi and tipo in ("benvenuto", "buongiorno", "notte") else ""
+    if in_scadenza:
+        righe.append(f"Scadenze vicine: {in_scadenza}.")
     if tipo == "notte":
         righe.append(f"Oggi è stato al computer {salute.minuti_oggi() // 60} ore e {salute.minuti_oggi() % 60} minuti.")
     if tipo in ("benvenuto", "buongiorno"):
-        righe.append(f"Computer: {_problemi_pc() or 'tutto in ordine'}.")
+        problemi = _problemi_pc()
+        if problemi:  # se è tutto a posto non lo dice: ripetuto a ogni saluto stanca
+            righe.append(f"Computer: {problemi}.")
     # «mentre eri via»: chi ha scritto dall'ultimo riepilogo (solo nomi e quanti: i testi no)
     scritto = arrivi.riepilogo_breve(arrivi.da_riassumere_dal()) if con_arrivi and tipo in (
         "benvenuto", "buongiorno", "rientro") else ""
@@ -1133,13 +1207,13 @@ async def protocollo(tipo: str = "benvenuto", con_arrivi: bool = True) -> str:
     prima = [s["testo"] for s in _leggi_lista("saluti_recenti") if isinstance(s, dict)
              and time.time() - s.get("quando", 0) < 86400][-3:]
     try:
-        msg, _ = await llm.chat([
+        domanda = [
             {"role": "system", "content": (
-                f"Sei Morgana, l'assistente personale di {nome}, con lo stile di J.A.R.V.I.S.: calma, elegante, un filo "
-                f"ironica, calorosa. {PROTOCOLLI.get(tipo, PROTOCOLLI['benvenuto']).format(nome=nome)} È {momento}. "
+                f"Sei Morgana, l'assistente personale di {nome}: calma, calorosa, un filo ironica, diretta. {PROTOCOLLI.get(tipo, PROTOCOLLI['benvenuto']).format(nome=nome)} È {momento}. "
                 "Da dire a voce, al femminile: al massimo 3 frasi brevi e scorrevoli (circa 50 parole). "
-                "Ogni volta un modo diverso di cominciare: a volte un saluto (mai sempre «Buongiorno/Buonasera, "
-                f"{nome}»), a volte l'ora, il meteo o una battuta sul momento; il suo nome solo ogni tanto. "
+                "Parla come una persona che gli vuole bene e ha poco tempo: italiano di tutti i giorni, parole semplici, "
+                "prima le cose utili. Il tempo che fa si dice com'è («piove», «c'è il sole», «fa freddo»): niente immagini "
+                "poetiche, niente formule solenni. Frasi intere, con il verbo giusto, e «gradi» in lettere. Cambia ogni volta il modo di cominciare; il suo nome solo ogni tanto. "
                 + (f"Le ultime volte hai cominciato così, NON ripeterlo: {'; '.join(usate[-5:])}. " if usate else "")
                 + ("Nei saluti delle ultime ore hai già detto: " + " / ".join(f"«{p}»" for p in prima) + ". Non "
                    "ripetere le stesse notizie, feste o commenti: di nuovo solo ora, meteo e impegni aggiornati. "
@@ -1148,14 +1222,23 @@ async def protocollo(tipo: str = "benvenuto", con_arrivi: bool = True) -> str:
                 + ("l'ora detta esattamente come è scritta, " if con_ora else "non dire l'ora, ")
                 + "il meteo in poche parole (se c'è «Ombrello: serve», dillo chiaro), gli impegni (se non ce ne sono, "
                   "una battuta o niente)"
+                + (", la scadenza vicina (questa non saltarla)" if in_scadenza else "")
                 + (", chi gli ha scritto (solo chi e quanti, in breve)" if scritto else "") + extra
-                + (", il computer solo se c'è qualcosa di strano (altrimenti al massimo «sistemi tutti in ordine»)"
-                   if con_ora else ", niente sul computer")
+                + (", il problema del computer se è scritto nei dati" if con_ora else ", niente sul computer")
                 + ". Non ripetere parole, niente elenchi, niente emoji, niente domande di circostanza. Esempio del tono "
                 f"giusto (dati inventati, non copiarlo): {random.choice(ESEMPI.get(tipo, ESEMPI['benvenuto']))}")},
-            {"role": "user", "content": dati}], max_token=800, temperatura=0.9)  # parte serve per "ragionare"
-        # «SERVE» in maiuscolo (copiato dai dati di una volta) a voce suonava gridato
-        testo = re.sub(r"\bSERVE\b", "serve", _senza_frasi_di_rito(_pulisci(msg.content)))
+            {"role": "user", "content": dati}]
+        for giro in range(2):
+            msg, _ = await llm.chat(domanda, max_token=800, temperatura=0.7)  # parte serve per "ragionare"
+            # «SERVE» in maiuscolo (copiato dai dati di una volta) a voce suonava gridato
+            testo = re.sub(r"\bSERVE\b", "serve", _senza_frasi_di_rito(_pulisci(msg.content)))
+            testo = re.sub(r"(?<!c['’])\bè (?=(nebbia|sole|vento)\b)", "c'è ", testo)
+            troppo = POETICO.search(testo)
+            if not troppo or giro:
+                break
+            domanda += [{"role": "assistant", "content": testo},
+                        {"role": "user", "content": f"«{troppo.group(0)}» non lo direbbe nessuno a voce. Ridillo con parole "
+                                                    "semplici, gli stessi dati, senza commentare."}]
         if len(testo) > 20:
             usate.append(" ".join(testo.split()[:5]))
             memoria.imposta("aperture_saluti", json.dumps(usate[-8:], ensure_ascii=False))
@@ -1177,7 +1260,7 @@ async def protocollo(tipo: str = "benvenuto", con_arrivi: bool = True) -> str:
     }
     parti = [random.choice(saluti.get(tipo, saluti["benvenuto"]))]
     if tipo in ("benvenuto", "buongiorno"):
-        parti.append(f"Sono {ora_parlata}.")
+        parti.append(f"{che_ora}.")
     if any(r.startswith("Ombrello: serve") for r in righe):
         parti.append(random.choice(["Se esci, prendi l'ombrello.", "Oggi l'ombrello serve.", "Ombrello alla mano, oggi."]))
     if meteo:
@@ -1240,6 +1323,8 @@ async def feedback(voto: int, domanda: str, risposta: str):
     memoria.salva_feedback(voto, domanda, risposta)
     if voto >= 0:
         return
+    if await asyncio.to_thread(capacita.non_gradita, domanda):
+        return  # veniva da una capacità su misura: si migliora quella, non il modo di parlare
     try:
         msg, _ = await llm.chat([
             {"role": "system", "content": "L'utente non ha gradito una risposta di Morgana, la sua assistente. "

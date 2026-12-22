@@ -65,25 +65,42 @@ export function lisciatoreMani({ minimo = 1.4, beta = 5 } = {}) {
 }
 
 // Dove saranno i punti tra `avanti` millisecondi, dalla velocità misurata tra le ultime due immagini (punti sullo
-// schermo, in pixel). Al massimo 45 ms avanti: oltre, una mano che si ferma di colpo «sorpasserebbe».
+// schermo, in pixel). La spinta si spegne da sola dopo pochi centesimi di secondo: una mano che si ferma di colpo non
+// «sorpassa». Quando arriva una misura nuova la mano disegnata non salta al suo posto: ci scivola in un attimo, così
+// resta fluida anche dove il riconoscimento è lento (un telefono economico: dieci o quindici misure al secondo).
+// t: quando è stata presa l'immagine; ora: quando arriva il risultato (se il riconoscimento lavora a parte)
 export function previsore() {
-  let prima = null, adesso = null, vel = null;
+  let prima = null, adesso = null, vel = null, scarto = null, arrivo = 0, passo = 30;
+  const dove = (t) => {
+    if (!vel) return adesso.punti;
+    const spinta = Math.min(Math.max(passo * 1.2, 40), 80), avanti = Math.min(Math.max(t - adesso.t, 0), 200);
+    const k = spinta * (1 - Math.exp(-avanti / spinta));
+    return k ? adesso.punti.map((p, i) => ({ ...p, x: p.x + vel[i].x * k, y: p.y + vel[i].y * k })) : adesso.punti;
+  };
+  const punti = (t = performance.now()) => {
+    if (!adesso) return null;
+    const p = dove(t);
+    if (!scarto) return p;
+    const q = Math.exp(-(t - arrivo) / Math.min(Math.max(passo * 0.45, 8), 40));
+    if (q < 0.02) { scarto = null; return p; }
+    return p.map((v, i) => ({ ...v, x: v.x + scarto[i].x * q, y: v.y + scarto[i].y * q }));
+  };
   return {
-    aggiorna(punti, t) {
-      if (!punti) { prima = adesso = vel = null; return; }
-      prima = adesso; adesso = { punti, t };
-      if (!prima || prima.punti.length !== punti.length || t - prima.t > 120 || t <= prima.t) { vel = null; return; }
+    aggiorna(nuovi, t, ora = t) {
+      if (!nuovi) { prima = adesso = vel = scarto = null; return; }
+      const visti = adesso && adesso.punti.length === nuovi.length && t - adesso.t < 320 ? punti(ora) : null;
+      prima = adesso; adesso = { punti: nuovi, t };
+      if (!visti || t <= prima.t) { vel = null; scarto = null; return; }
       const dt = t - prima.t;
-      const nuove = punti.map((p, i) => ({ x: (p.x - prima.punti[i].x) / dt, y: (p.y - prima.punti[i].y) / dt }));
-      vel = vel && vel.length === nuove.length
-        ? vel.map((v, i) => ({ x: v.x * 0.45 + nuove[i].x * 0.55, y: v.y * 0.45 + nuove[i].y * 0.55 })) : nuove;
+      passo = passo * 0.6 + Math.min(dt, 200) * 0.4;
+      const n = nuovi.map((p, i) => ({ x: (p.x - prima.punti[i].x) / dt, y: (p.y - prima.punti[i].y) / dt }));
+      vel = vel && vel.length === n.length
+        ? vel.map((v, i) => ({ x: v.x * 0.45 + n[i].x * 0.55, y: v.y * 0.45 + n[i].y * 0.55 })) : n;
+      arrivo = ora;
+      const la = dove(ora);
+      scarto = visti.map((v, i) => ({ x: v.x - la[i].x, y: v.y - la[i].y }));
     },
-    punti(t = performance.now()) {
-      if (!adesso) return null;
-      const avanti = Math.min(Math.max(t - adesso.t, 0), 45);
-      if (!vel || !avanti) return adesso.punti;
-      return adesso.punti.map((p, i) => ({ ...p, x: p.x + vel[i].x * avanti, y: p.y + vel[i].y * avanti }));
-    },
+    punti,
   };
 }
 
@@ -103,3 +120,5 @@ export function ritmo() {
 
 // La telecamera a 60 immagini al secondo se ce la fa (meno ritardo tra la mano e lo schermo), altrimenti quello che dà
 export const VIDEO_MANI = { width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 60, max: 60 } };
+// sul telefono 30 bastano: a 60 la fotocamera e lo schermo si mangiano la scheda video che serve all'ologramma
+export const VIDEO_TELEFONO = { width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30, max: 30 } };

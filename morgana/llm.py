@@ -77,10 +77,12 @@ _ollama_svegliato = {"quando": 0.0, "modelli_letti": False}
 
 # modelli locali provati che usano bene gli strumenti: se uno è installato si usa lui (al posto di quello scritto nelle
 # impostazioni, se l'utente non ne ha scelto uno), con gli strumenti del PC
-MODELLI_LOCALI_MIGLIORI = ("qwen3:8b",)
+# (dal più bravo: si prende il primo che sta sulla scheda video insieme alla voce, vedi dispositivo.locale_migliore)
+MODELLI_LOCALI_MIGLIORI = ("qwen3:32b", "qwen3:30b", "qwen3:14b", "qwen3:8b")
 # cosa può fare il cervello sul PC: solo cose del PC che vanno anche senza internet e non fanno danni (niente messaggi
 # a persone, web, file, comandi di sistema, chiudere programmi, cancellare). strumento -> azioni permesse (None = tutte)
 STRUMENTI_LOCALI = {
+    "scadenze": ["aggiungi", "elenca", "fatta"],
     "promemoria": ["imposta", "elenca"], "liste": ["aggiungi", "togli", "leggi", "elenca"],
     "computer": ["apri_app", "media"], "musica": ["play", "pausa", "stop", "avanti", "indietro", "cosa_suona",
                                                "volume_su", "volume_giu", "volume", "muto", "riattiva"],
@@ -173,7 +175,10 @@ async def _scegli_modello_locale(p: Provider, radice: str):
         return
     _ollama_svegliato["modelli_letti"] = True
     scelto_dall_utente = bool(config.env("OLLAMA_MODELLO", ""))
-    migliore = next((m for m in MODELLI_LOCALI_MIGLIORI if m in installati), None)
+    from . import dispositivo
+
+    pronti = tuple(m for m in MODELLI_LOCALI_MIGLIORI if m in installati)
+    migliore = (await asyncio.to_thread(dispositivo.locale_migliore, pronti) or pronti[-1]) if pronti else None
     if migliore and not scelto_dall_utente:
         p.modello = migliore
     p.usa_strumenti = "locali" if p.modello in MODELLI_LOCALI_MIGLIORI else False
@@ -242,6 +247,10 @@ def disponibili(visione: bool = False, preferisci: str = "") -> list:
         if p not in risultato and (not visione or p.visione):
             risultato.append(p)
     return risultato
+
+
+# Per cliccare dove dice lui un cervello deve mirare giusto: groq3 legge bene le immagini, ma su quelle non quadrate sbaglia l'altezza
+PRECISI = ",".join(n for n in config.PROVIDER if n != "groq3")
 
 
 class NessunCervello(Exception):
@@ -316,15 +325,16 @@ def _ammetti_null(strumenti: list) -> list:
 # max_token: Groq conta anche la lunghezza massima della risposta nei limiti al minuto (1500 bastano anche per
 # scrivere una piccola app)
 async def chat(messaggi, strumenti=None, visione=False, max_token=1500, temperatura=0.7, preferisci="", attesa=None,
-               ragiona=False, locale=True):
+               ragiona=False, locale=True, solo=""):
     """Manda la conversazione al primo cervello disponibile. Restituisce (messaggio, nome_provider).
     `attesa`: secondi massimi per cervello, se servono più del solito (es. riassumere un video lungo).
     `ragiona`: domanda difficile (spiegare, risolvere, pianificare, codice): il cervello ragiona di più prima di
     rispondere (qualche secondo in più, risposte più giuste). Di solito no: per parlare conta la velocità.
     `locale=False`: non il cervello sul PC (per imparare cose sull'utente: con lui finivano in memoria fatti sbagliati,
-    come «l'utente ha un problema con la RAM»)."""
+    come «l'utente ha un problema con la RAM»).
+    `solo`: soltanto questi cervelli (per scrivere un programma quelli piccoli sbagliano troppo: meglio aspettare)."""
     errori = []
-    coda = disponibili(visione, preferisci)
+    coda = [p for p in disponibili(visione, preferisci) if not solo or p.nome in solo.split(",")]
 
     def prima_i_veloci():
         """Dopo un limite al minuto di Groq: gli altri modelli Groq (ognuno ha il suo limite e rispondono in un attimo)
@@ -358,7 +368,7 @@ async def chat(messaggi, strumenti=None, visione=False, max_token=1500, temperat
             # ragiona meno a lungo: risposte molto più rapide (i Gemini 3 senza questo a volte «pensano» per tutta
             # la lunghezza della risposta e non scrivono niente)
             args["extra_body"] = {"reasoning_effort": "medium" if ragiona else "low"}
-        elif "qwen3" in args["model"] and "groq.com" in str(p.client.base_url) and not ragiona:
+        elif "qwen3" in args["model"] and "groq.com" in str(p.client.base_url) and (visione or not ragiona):
             args["extra_body"] = {"reasoning_effort": "none"}  # risponde subito, senza "pensare ad alta voce"
         elif "qwen3" in args["model"] and p.nome == "ollama":
             # sul PC «pensare» costa decine di secondi sulla scheda video: si risponde sempre subito
@@ -383,7 +393,8 @@ async def chat(messaggi, strumenti=None, visione=False, max_token=1500, temperat
             args["messages"] = messaggi + [{"role": "system", "content": RISERVA_OFFLINE if senza_rete else RISERVA}]
         caratteri = 0 if visione else len(json.dumps(args["messages"], ensure_ascii=False, default=str)) + (
             len(json.dumps(args["tools"], ensure_ascii=False)) if "tools" in args else 0)
-        stimati = caratteri / p.caratteri_per_token + (0 if p.solo_ingresso else args["max_tokens"])
+        # i lavori lunghi in sottofondo (solo): conta la domanda, la risposta entra nel minuto dopo
+        stimati = caratteri / p.caratteri_per_token + (0 if p.solo_ingresso else min(args["max_tokens"], 1500) if solo else args["max_tokens"])
         if caratteri and p.massimo_ingresso and stimati > p.massimo_ingresso * 0.95:
             errori.append(f"{p.nome}: richiesta troppo grande per lui")
             continue

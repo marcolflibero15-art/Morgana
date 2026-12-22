@@ -42,7 +42,7 @@ def fai_backup() -> Path:
     try:
         with zipfile.ZipFile(destinazione, "w", zipfile.ZIP_DEFLATED) as z:
             z.write(copia_db, "dati/morgana.db")
-            for sotto in ("campioni_voce",):
+            for sotto in ("campioni_voce", "capacita", "migliorie"):  # le voci e quello che ha imparato o costruito
                 base = config.DATI / sotto
                 for f in base.rglob("*") if base.is_dir() else []:
                     if f.is_file():
@@ -53,7 +53,7 @@ def fai_backup() -> Path:
                     z.write(f, f"volto/{f.relative_to(volto).as_posix()}")
             if (config.DATI / "codice_pc.json").exists():  # solo l'impronta del codice, non il codice
                 z.write(config.DATI / "codice_pc.json", "dati/codice_pc.json")
-            z.writestr("LEGGIMI.txt", "Backup di Morgana: memoria, impegni, liste, voci e il suo volto.\n"
+            z.writestr("LEGGIMI.txt", "Backup di Morgana: memoria, impegni, liste, voci, capacità imparate e il suo volto.\n"
                                       "Per ripristinarlo, a Morgana spenta, copia la cartella «dati» di questo file al "
                                       f"posto di quella in {config.DATI.parent} (il collegamento «dati» nella cartella "
                                       "di Morgana la apre).\nLe chiavi dei servizi non sono qui dentro (stanno solo "

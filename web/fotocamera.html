@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#0b0216">
-  <title>Morgana · Fotocamera per il PC</title>
+  <title>Morgana · Webcam per il PC</title>
   <link rel="icon" href="/static/icona.png">
   <style>
     :root { --ciano: #67e8f9; --rosa: #f0abfc; --testo: #f3e8ff; --vetro: rgba(20, 6, 46, .66); }
@@ -24,6 +24,7 @@
     #stato i { flex: 0 0 auto; width: 10px; height: 10px; border-radius: 50%; background: #fbbf24; box-shadow: 0 0 10px #fbbf24; }
     #stato.dal-vivo i { background: #22c55e; box-shadow: 0 0 12px #22c55e; animation: pulsa 1.6s infinite; }
     #stato.errore i { background: #f87171; box-shadow: 0 0 10px #f87171; }
+    #stato.pronta i { background: var(--ciano); box-shadow: 0 0 10px var(--ciano); }
     @keyframes pulsa { 50% { opacity: .35; } }
     #mirino { position: fixed; left: 50%; top: 50%; width: min(70vw, 52vh); aspect-ratio: 1; transform: translate(-50%, -50%);
               border-radius: 22px; pointer-events: none; opacity: 0; transition: opacity .3s;
@@ -38,9 +39,24 @@
     .tasto span { font-size: 11.5px; color: #e9d5ff; white-space: nowrap; }
     .tasto.forte { background: linear-gradient(135deg, rgba(34, 211, 238, .38), rgba(232, 121, 249, .38)); border-color: rgba(240, 171, 252, .6); }
     .tasto[disabled] { opacity: .45; }
-    #nota { position: fixed; left: 50%; bottom: calc(96px + env(safe-area-inset-bottom)); transform: translateX(-50%); width: min(520px, 92vw);
+    /* cosa aprire sul PC con questa fotocamera */
+    #per { position: fixed; left: 50%; bottom: calc(92px + env(safe-area-inset-bottom)); transform: translateX(-50%); display: flex; gap: 6px;
+           padding: 5px; border-radius: 999px; background: var(--vetro); border: 1px solid rgba(103, 232, 249, .25); backdrop-filter: blur(10px); max-width: 96vw; }
+    #per button { min-height: 40px; padding: 0 14px; border: none; border-radius: 999px; background: none; font-size: 13.5px; white-space: nowrap; cursor: pointer; }
+    #per button[aria-pressed="true"] { background: rgba(103, 232, 249, .24); color: #fff; }
+    #nota { position: fixed; left: 50%; bottom: calc(152px + env(safe-area-inset-bottom)); transform: translateX(-50%); width: min(520px, 92vw);
             text-align: center; font-size: 13px; color: #e9d5ff; padding: 8px 12px; border-radius: 12px; background: var(--vetro);
             border: 1px solid rgba(168, 85, 247, .35); transition: opacity .4s; }
+    #conto { position: fixed; inset: 0; z-index: 6; display: grid; place-items: center; font-size: 34vmin; font-weight: 700; color: #fff;
+             text-shadow: 0 0 40px rgba(168, 85, 247, .9); pointer-events: none; }
+    #rivedi { position: fixed; inset: 0; z-index: 8; display: flex; flex-direction: column; align-items: center; justify-content: center;
+              gap: 14px; padding: 18px; background: rgba(8, 6, 16, .94); }
+    #rivedi img { max-width: 100%; max-height: 66vh; border-radius: 16px; border: 1px solid rgba(168, 85, 247, .45); }
+    #rivedi p { margin: 0; max-width: 34em; text-align: center; font-size: 15px; line-height: 1.4; }
+    #rivedi div { display: flex; gap: 12px; }
+    #rivedi button { min-height: 48px; padding: 0 22px; border-radius: 24px; border: 1px solid rgba(168, 85, 247, .5); font: inherit;
+                     font-size: 15px; color: #fff; background: rgba(60, 40, 100, .55); }
+    #rivedi #vabene { background: linear-gradient(135deg, #7c3aed, #c026d3); border-color: transparent; }
     [hidden] { display: none !important; }
   </style>
 </head>
@@ -48,12 +64,22 @@
   <video id="video" playsinline muted autoplay></video>
   <div id="mirino"></div>
   <div id="lampo"></div>
-  <div class="alto"><div class="titolo">MORGANA<b>📷 Fotocamera per il PC</b></div></div>
+  <div id="conto" aria-live="assertive" hidden></div>
+  <div id="rivedi" role="dialog" aria-label="Controlla la foto" hidden>
+    <img alt="La foto appena scattata"><p></p>
+    <div><button type="button" id="rifai">🔁 Rifalla</button><button type="button" id="vabene">🧊 Fanne un 3D</button></div>
+  </div>
+  <div class="alto"><div class="titolo">MORGANA<b>📡 Webcam per il PC</b></div></div>
   <div id="stato"><i></i><span>Accendo la fotocamera…</span></div>
-  <div id="nota">Appoggia il telefono davanti a te: le tue mani comandano l'ologramma e «Modella con le mani» sul PC.</div>
+  <div id="nota">Appoggia il telefono davanti a te: sul PC vedi quello che vede lui e le tue mani comandano il modello.</div>
+  <div id="per" role="group" aria-label="Cosa aprire sul PC">
+    <button data-per="ologramma" title="Apri l'ologramma sul PC">🛸 Ologramma</button>
+    <button data-per="modella" title="Apri «Modella con le mani» sul PC">🖐️ Modella</button>
+    <button data-per="finestre" title="Comanda le finestre del PC con le mani">🪟 Finestre</button>
+  </div>
   <div class="basso">
     <button class="tasto" id="cambia" title="Usa l'altra fotocamera"><i>🔄</i><span>Cambia</span></button>
-    <button class="tasto forte" id="foto3d" title="Scatta una foto dell'oggetto: il PC ne fa un modello 3D"><i>📸</i><span>Fanne un 3D</span></button>
+    <button class="tasto forte" id="foto3d" title="Scatta una foto di un oggetto o di una persona: il PC ne fa un modello 3D"><i>📸</i><span>Fanne un 3D</span></button>
     <button class="tasto" id="riprova" title="Ricollegati al PC" hidden><i>🔁</i><span>Riprova</span></button>
     <button class="tasto" id="smetti" title="Spegni e torna indietro"><i>⏹</i><span>Smetti</span></button>
   </div>
