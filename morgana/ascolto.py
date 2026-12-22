@@ -49,6 +49,33 @@ def trascrivi(campioni: np.ndarray) -> str:
         return " ".join(s.text for s in segmenti if s.no_speech_prob < 0.7).strip()
 
 
+def trascrivi_comando(campioni: np.ndarray, attese: str) -> str:
+    """Una frase breve che forse è un comando di un elenco (`attese`): si guarda una finestra di 10 secondi invece di 30
+    (la risposta arriva in un terzo del tempo) e si suggeriscono le parole possibili, che così escono scritte giuste. Con
+    il suggerimento il modello può inventare anche dal rumore: se non è abbastanza sicuro torna una frase vuota."""
+    modello = prepara()
+    try:
+        from faster_whisper.audio import pad_or_trim
+        from faster_whisper.tokenizer import Tokenizer
+
+        with _lock:
+            parole = Tokenizer(modello.hf_tokenizer, modello.model.is_multilingual, task="transcribe",
+                               language=config.LINGUA)
+            inizio = modello.get_prompt(parole, parole.encode(" " + attese), without_timestamps=True)
+            suono = modello.encode(pad_or_trim(modello.feature_extractor(campioni), 1000))
+            esito = modello.model.generate(suono, [inizio], beam_size=1, max_length=len(inizio) + 18,
+                                           return_scores=True, return_no_speech_prob=True)[0]
+        if esito.scores[0] < -1.25 or esito.no_speech_prob > 0.45:
+            return ""
+        testo = parole.decode([t for t in esito.sequences_ids[0] if t < parole.eot]).strip()
+    except Exception as e:  # una versione diversa della libreria: come sempre
+        log.debug("Ascolto dei comandi: %s", e)
+        return trascrivi(campioni)
+    # a volte ripete la stessa frase fino in fondo («ancora, ancora, anco»): vale una volta
+    doppia = re.match(r"^(.{3,}?)[,.!?\s]+(?:\1[,.!?\s]*)+", testo, re.I)
+    return doppia.group(1) if doppia and testo[doppia.end():].strip(" ,.!?").lower() in ("", doppia.group(1)[:len(testo[doppia.end():].strip(" ,.!?"))].lower()) else testo
+
+
 def trascrivi_lingua(campioni: np.ndarray) -> tuple[str, str]:
     """Per l'interprete, se la trascrizione online non c'è: la lingua la riconosce Whisper. (testo, codice)."""
     modello = prepara()

@@ -20,8 +20,9 @@ una sola memoria condivisa tra computer e telefono.
   utili a chi la usa.
 - **Casa intelligente**: luci, tapparelle, clima, porte e sensori nella rete di casa (Shelly, Tasmota, WLED, Yeelight,
   Philips Hue, e le altre marche con Home Assistant), scene e automazioni dette a voce. C'è anche una casa di prova.
-- **Ologramma e 3D**: il volto olografico, modelli 3D da smontare e guardare da vicino, immagini disegnate sulla
-  scheda video.
+- **Ologramma e 3D**: il volto olografico, modelli 3D da smontare e guardare da vicino, argilla da modellare con le
+  mani davanti alla webcam (con la leggenda dei gesti in alto, e a voce quando le mani sono occupate), immagini disegnate
+  sulla scheda video.
 - **Sicurezza**: chiede conferma prima delle azioni delicate, anche sul telefono con i pulsanti Sì e No, riconosce la
   voce del proprietario e non manda niente a nessuno senza il suo sì.
 

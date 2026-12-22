@@ -12,6 +12,9 @@ import { OBJLoader } from 'three/addons/loaders/OBJLoader.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { saldaVertici, spigoliVivi, leggiLeggero } from './maglia.js';
 import { lisciatoreMani, previsore, ritmo, VIDEO_MANI, VIDEO_TELEFONO } from './mani_lisce.js';
+import { lettoreGesti, presaDoppia } from './gesti_mani.js';
+import { leggendaMani } from './leggenda_mani.js';
+import { capisci as capisciFrase, prepara as preparaFrasi } from './voce_mani.js';
 
 const $ = (s) => document.querySelector(s);
 const TELEFONO = matchMedia('(pointer: coarse)').matches;
@@ -1101,6 +1104,7 @@ function aggiornaTasti() {
   segna('#k-fila', fila);
   segna('#b-vetrina', finestra);
   mostraZoom();
+  if (maniAccese) { mostraLeggenda(!robot && !indossa); leggenda?.gesti(gestiAdesso()); }
 }
 
 async function impostaIndossa(modo) {
@@ -2718,14 +2722,11 @@ function suggerisci(testo, secondi = 6) {
 // --- Le mani (MediaPipe, gratuito: gira tutto nella pagina) --------------------------------------------------------
 const MP = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14';
 const MODELLO_MANI = 'https://storage.googleapis.com/mediapipe-models/gesture_recognizer/gesture_recognizer/float16/1/gesture_recognizer.task';
-const NOMI_GESTI = { Open_Palm: '✋ GIRO', Closed_Fist: '✊ PRESO', Victory: '✌ ESPLOSIONE', Pointing_Up: '☝ SCIAME' };
-const AIUTO_MANI = '✋ palmo aperto: giri · ✊ pugno: sposti · 🤲 due mani: avvicini · ✌ tenuto: esplodi · ☝ indice: sciame · in 🧩 Componi: ☝ punta un pezzo e tienilo puntato per sceglierlo, 🤏 prendilo e tiralo fuori · in 💠 fila: ✋ di lato per scorrere · nella 🗂 parete: 🤏 prendi, ✋ scorri';
 // il dito puntato su un pezzo del banco: tenuto lì un attimo lo sceglie (come toccare il vetro di un ologramma vero)
 const ATTESA_MIRA = 750;
 const mira = { pz: null, da: 0, progresso: 0, fatto: false };
-let pinzaPrima = false;
 let riconoscitore = null, maniAccese = false, timerMani = null;
-let precedente = null, tenuto = { gesto: '', da: 0 }, ultimaEsplosione = 0, distanzaDueMani = 0, scalaDueMani = 1;
+let tenuto = { gesto: '', da: 0 }, ultimaEsplosione = 0;
 
 async function preparaMani() {
   if (riconoscitore) return riconoscitore;
@@ -2903,7 +2904,7 @@ function suMani(risultato, quando = performance.now()) {  // quando: l'istante d
     const misura = Math.max(1, Math.hypot(p[0].x - p[9].x, p[0].y - p[9].y));
     return { lm, p, palmo, indice: p[8], misura, mondoLm: risultato.worldLandmarks?.[i],
              lato: risultato.handedness?.[i]?.[0]?.categoryName || String(i),
-             pinza: Math.hypot(p[4].x - p[8].x, p[4].y - p[8].y) / misura < 0.38,
+             pinza: false,  // lo dice la lettura dei gesti (vedi lettoreMani)
              puntoPinza: { x: (p[4].x + p[8].x) / 2, y: (p[4].y + p[8].y) / 2 },
              gesto: g && g.score > 0.55 ? g.categoryName : 'None' };
   });
@@ -2917,42 +2918,152 @@ function suMani(risultato, quando = performance.now()) {  // quando: l'istante d
   for (const k of [...previsti.keys()]) if (!visti.has(k)) previsti.delete(k);
   ultimeMani = mani; if (mani.length) ultimaVista = adesso;
   if (!maniAccese || document.visibilityState !== 'visible') disegnaMani(mani);  // (senza il ciclo dello schermo)
-  if (premiTasto(mani[0], adesso)) { precedente = null; return; }
+  const tracce = lettoreMani.leggi(mani, adesso);
+  for (const m of mani) m.pinza = m.stato === 'pinza';
+  for (const h of tracce) if (h.lasciata || h.finita) lasciaPresa(h);
+  for (const h of tracce) if (h.appena) iniziaPresa(h, adesso);
+  const usate = [...preseMani.values()], prese = usate.filter((o) => o.tipo !== 'ferma');
+  if (!prese.length && premiTasto(mani.find((m) => !m.pinza && m.gesto === 'Pointing_Up') || mani[0], adesso)) { segnaGesti('dito'); return; }
   if (robot) { aggiornaRobot(mani[0]); return; }
   if (indossa) { aggiornaIndossa(mani[0]); return; }
-  if (vista === 'parete') { maniParete(mani[0], adesso); return; }
-  if (mani.length === 2) {  // due mani: più lontane = più vicino (ingrandisce verso il punto tra le mani)
-    if (trascinato?.mano) finisciTrascina();
-    const d = Math.hypot(mani[0].palmo.x - mani[1].palmo.x, mani[0].palmo.y - mani[1].palmo.y);
-    if (!distanzaDueMani) { distanzaDueMani = d; scalaDueMani = obiettivo.zoom; }
-    zoomVerso(scalaDueMani * d / Math.max(distanzaDueMani, 1), (mani[0].palmo.x + mani[1].palmo.x) / 2, (mani[0].palmo.y + mani[1].palmo.y) / 2);
-    $('#gesto').textContent = '🤲 INGRANDISCI'; precedente = null; return;
+  if (vista === 'parete') { segnaGesti(presa >= 0 ? 'pezzo' : mani[0]?.gesto === 'Open_Palm' ? 'scorri' : ''); maniParete(mani[0], adesso); return; }
+  for (const h of tracce) {
+    const o = preseMani.get(h.id);
+    if (!o || !h.vista || h.finita) continue;
+    if (o.tipo === 'pezzo' && trascinato?.mano) {
+      muoviTrascina(h.punto.x, h.punto.y);
+      $('#gesto').textContent = `🤏 ${trascinato.pz.nome.toUpperCase()}`;
+    } else if (o.tipo === 'gira') {
+      obiettivo.ry += (h.punto.x - o.x) * 0.012; obiettivo.rx = tra(obiettivo.rx + (h.punto.y - o.y) * 0.008, -0.9, 0.9);
+      o.x = h.punto.x; o.y = h.punto.y; $('#gesto').textContent = '✊ LO GIRI';
+    }
   }
-  distanzaDueMani = 0;
+  if (coppia) {
+    const a = tracce.find((h) => h.id === coppia.a), b = tracce.find((h) => h.id === coppia.b);
+    if (a?.vista && b?.vista) {
+      const r = coppia.presa(a.punto, b.punto), w = nelMondo(r.centro.x, r.centro.y);
+      zoomVerso(coppia.zoom * r.scala, r.centro.x, r.centro.y);
+      obiettivo.x = tra(obiettivo.x + w.x - coppia.w.x, -2, 2); obiettivo.y = tra(obiettivo.y + w.y - coppia.w.y, -1.5, 1.5);
+      coppia.w = nelMondo(r.centro.x, r.centro.y);
+      $('#gesto').textContent = '✊✊ AVVICINI E SPOSTI';
+    }
+  }
+  if (usate.length) { segnaGesti(...prese.map((o) => o.tipo)); mira.pz = null; mira.progresso = 0; tenuto.gesto = ''; return; }
   const m = mani[0];
-  if (vista === 'banco' && maniBanco(m, adesso)) { precedente = null; return; }
-  if (!m) { $('#gesto').textContent = ''; precedente = null; if (obiettivo.sciame && tenuto.gesto === 'Pointing_Up') sciame(false); tenuto.gesto = ''; return; }
+  if (vista === 'banco' && maniBanco(m, adesso)) return;
+  if (!m) { $('#gesto').textContent = ''; tenuto.gesto = ''; segnaGesti(); return; }
   if (m.gesto !== tenuto.gesto) tenuto = { gesto: m.gesto, da: adesso };
-  $('#gesto').textContent = NOMI_GESTI[m.gesto] || '';
-  const dx = precedente ? m.palmo.x - precedente.x : 0, dy = precedente ? m.palmo.y - precedente.y : 0;
-  if (m.gesto === 'Open_Palm') {  // palmo aperto: la figura gira seguendo la mano
-    obiettivo.ry += dx * 0.012; obiettivo.rx = tra(obiettivo.rx + dy * 0.008, -0.9, 0.9);
-    giro = false; segna('#b-giro', false);
-    if (obiettivo.sciame) sciame(false);
-  } else if (m.gesto === 'Closed_Fist') {  // pugno: la prendi e la sposti (e si ricompone)
-    const w = nelMondo(m.palmo.x, m.palmo.y);
-    obiettivo.x = tra(w.x, -2, 2); obiettivo.y = tra(w.y - ALTEZZA * 0.5, -1.5, 1.5);
-    if (obiettivo.esplosione) esplodi(false);
-  } else if (m.gesto === 'Victory' && adesso - tenuto.da > 500 && adesso - ultimaEsplosione > 1500) {  // ✌ tenuto: esplode / si ricompone
-    if (vista === 'banco') vistaEsplosa(); else esplodi();  // sul banco: i pezzi si allontanano tra loro
-    ultimaEsplosione = adesso;
-  } else if (m.gesto === 'Pointing_Up' && vista !== 'banco') {  // indice alzato: lo sciame segue il dito
-    if (!obiettivo.sciame) sciame(true);
-    const w = figura.worldToLocal(nelMondo(m.indice.x, m.indice.y));
-    materiale.uniforms.centroSciame.value.lerp(w, 0.35);
-  }
-  precedente = m.palmo;
+  $('#gesto').textContent = '';
+  if (m.gesto === 'Victory') {  // ✌ tenuto: esplode / si ricompone
+    $('#gesto').textContent = '✌ TIENI…'; segnaGesti('esplodi');
+    if (adesso - tenuto.da > 600 && adesso - ultimaEsplosione > 1500) {
+      if (vista === 'banco') vistaEsplosa(); else esplodi();  // sul banco: i pezzi si allontanano tra loro
+      ultimaEsplosione = adesso;
+    }
+  } else if (m.gesto === 'Pointing_Up' && obiettivo.sciame && vista !== 'banco') {  // lo sciame segue il dito
+    materiale.uniforms.centroSciame.value.lerp(figura.worldToLocal(nelMondo(m.indice.x, m.indice.y)), 0.35);
+  } else segnaGesti(m.gesto === 'Open_Palm' ? 'riposo' : '');
 }
+
+// Le prese: la stessa lingua di «Modella con le mani» (gesti_mani.js). La mano aperta riposa; ✊ (o 🤏 dove non c'è niente)
+// lo gira; con due prese si avvicina e si sposta; sul banco 🤏 su un pezzo lo prende. Tutto parte da com'è adesso: con due
+// mani davanti alla telecamera la figura non salta più
+const lettoreMani = lettoreGesti(), preseMani = new Map();
+let coppia = null;
+function iniziaPresa(h, adesso) {
+  const P = h.punto, pinza = h.stato === 'pinza', b = pinza ? tastoSotto(P.x, P.y) : null;
+  if (b) {  // pizzicare un tasto lo preme
+    preseMani.set(h.id, { tipo: 'ferma' });
+    if (adesso > tasto.fino) { tasto.fino = adesso + 900; vibra(15); b.click(); }
+    return;
+  }
+  if (robot || indossa || vista === 'parete') return;
+  if (vista === 'banco' && pinza && !trascinato) {
+    const pz = pezzoSottoMano(P.x, P.y);
+    if (pz && fila) { centraInFila(pz); preseMani.set(h.id, { tipo: 'ferma' }); return; }
+    if (pz && iniziaTrascina(pz, P.x, P.y, true)) { scegli(pz); preseMani.set(h.id, { tipo: 'pezzo' }); return; }
+  }
+  giro = false; segna('#b-giro', false);
+  const altra = tracceIn('gira').find((x) => x.id !== h.id);
+  if (altra) {
+    const c = { x: (P.x + altra.punto.x) / 2, y: (P.y + altra.punto.y) / 2 };
+    coppia = { a: h.id, b: altra.id, presa: presaDoppia(P, altra.punto), zoom: obiettivo.zoom, w: nelMondo(c.x, c.y) };
+    preseMani.set(h.id, { tipo: 'doppia' }); preseMani.set(altra.id, { tipo: 'doppia' });
+  } else preseMani.set(h.id, { tipo: 'gira', x: P.x, y: P.y, h });
+}
+const tracceIn = (tipo) => [...preseMani.values()].filter((o) => o.tipo === tipo && o.h).map((o) => o.h);
+function lasciaPresa(h) {
+  const o = preseMani.get(h.id); preseMani.delete(h.id);
+  if (o?.tipo === 'doppia') { coppia = null; for (const k of preseMani.keys()) preseMani.set(k, { tipo: 'ferma' }); }  // l'altra mano non lo fa girare per sbaglio
+  if (o?.tipo === 'pezzo' && trascinato?.mano) finisciTrascina();
+  if (!preseMani.size) $('#gesto').textContent = '';
+}
+function lasciaPrese() { if (trascinato?.mano) finisciTrascina(); preseMani.clear(); coppia = null; lettoreMani.azzera(); }
+
+// La leggenda in alto (gesti e frasi), aperta la prima volta che si accendono i gesti
+const G = (id, icona, nome, cosa) => ({ id, icona, nome, cosa });
+const G_GIRA = G('gira', '✊', 'Pugno', 'lo giri'), G_DUE = G('doppia', '✊✊', 'Due pugni', 'avvicini e sposti'), G_DITO = G('dito', '☝️', 'Dito fermo', 'preme un tasto'), G_RIPOSO = G('riposo', '🖐️', 'Mano aperta', 'riposo');
+const GESTI_VISTA = {
+  intero: [G_GIRA, G_DUE, G('esplodi', '✌️', 'Due dita', 'tienile: esplode'), G_DITO, G_RIPOSO],
+  banco: [G('pezzo', '🤏', 'Pizzica un pezzo', 'lo prendi'), G_GIRA, G_DUE, G('esplodi', '✌️', 'Due dita', 'separa i pezzi'), G('dito', '☝️', 'Dito fermo', 'sceglie un pezzo, un tasto')],
+  fila: [G('scorri', '🖐️', 'Mano di lato', 'scorri i pezzi'), G('pezzo', '🤏', 'Pizzica un pezzo', 'va al centro'), G_GIRA, G_DUE, G_DITO],
+  parete: [G('pezzo', '🤏', 'Pizzica un pezzo', 'lo prendi'), G('scorri', '🖐️', 'Mano di lato', 'cambi pagina'), G_DITO],
+};
+const FRASI_OLOGRAMMA = ['più grande', 'gira a destra', 'gira da solo', 'fermo', 'separa i pezzi', 'esplodi', 'da dietro'];
+const TUTTE_OLOGRAMMA = [
+  ['Guardarlo', 'gira a destra · a sinistra · da sopra · da sotto · da dietro · di lato · davanti · gira da solo · fermo'],
+  ['Avvicinarlo', 'più grande · più piccolo · più su · più giù · a destra · a sinistra · al centro'],
+  ['I pezzi', 'separa i pezzi · smontalo · rimontalo · i pezzi · in fila · prossimo · precedente · intero'],
+  ['Effetti', 'esplodi · ricomponi · cambia stile'],
+  ['Il resto', 'annulla · chiudi la leggenda · comandi · chiudi'],
+  ['Trucchi', 'un po\' più grande · molto più grande · ancora (rifà l\'ultima) · pizzicare dove non c\'è niente: lo giri'],
+];
+let leggenda = null, voceDi = null, orecchioQui = null;
+function mostraLeggenda(si) {
+  if (si && !leggenda) {
+    leggenda = leggendaMani({ contenitore: $('#hud'), gesti: gestiAdesso(), voci: FRASI_OLOGRAMMA, tutte: TUTTE_OLOGRAMMA, chiave: 'ologramma', classe: 'olo',
+      suFrase: (f) => { const c = capisciFrase(f, 'o'); if (c) comandoVoce(c); }, suCambio: () => requestAnimationFrame(postoLeggenda) });
+    new ResizeObserver(postoLeggenda).observe(leggenda.el);
+    if (voceDi) leggenda.microfono(...voceDi);
+  } else if (!si && leggenda) { leggenda.togli(); leggenda = null; postoLeggenda(); }
+}
+const gestiAdesso = () => GESTI_VISTA[vista === 'banco' && fila ? 'fila' : vista === 'banco' || vista === 'parete' ? vista : 'intero'];
+function postoLeggenda() { document.body.style.setProperty('--legge', leggenda?.aperta ? `${leggenda.el.offsetHeight + 8}px` : '0px'); }
+function segnaGesti(...ids) { leggenda?.accendi(ids.filter(Boolean)); }
+
+// --- La voce mentre le mani lavorano: le frasi arrivano dal programma sul PC (o, dal telefono, da orecchio_mani.js) ---------
+let ultimaFrase = null;
+function comandoVoce({ id, quanto = 1 }) {
+  if (id === 'ancora') { if (!ultimaFrase) return; id = ultimaFrase.id; quanto *= ultimaFrase.quanto; }
+  const gira = (x, y) => () => { giro = false; segna('#b-giro', false); obiettivo.ry += x * quanto; obiettivo.rx = tra(obiettivo.rx + y * quanto, -0.9, 0.9); };
+  const guarda = (x, y) => () => {  // da quel lato, per la strada più corta
+    giro = false; segna('#b-giro', false);
+    const g = Math.PI * 2; obiettivo.ry = y + Math.round((obiettivo.ry - y) / g) * g; obiettivo.rx = x;
+  };
+  const vai = (x, y) => () => { obiettivo.x = tra(obiettivo.x + x * quanto, -2, 2); obiettivo.y = tra(obiettivo.y + y * quanto, -1.5, 1.5); };
+  const banco = (f) => () => { if (vista !== 'banco') apriBanco(); f?.(); };
+  const pagina = (verso) => () => { if (vista === 'banco' && fila) scorriFila(verso); else if (vista === 'parete') cambiaPagina(verso); else if (vista === 'pezzo' && modello) scegliPezzo((pezzoVisto + verso + modello.pezzi.length) % modello.pezzi.length); };
+  const fai = {
+    piu_grande: () => zoomVerso(obiettivo.zoom * 1.5 ** quanto), piu_piccolo: () => zoomVerso(obiettivo.zoom / 1.5 ** quanto),
+    gira_destra: gira(0.8, 0), gira_sinistra: gira(-0.8, 0), inclina_destra: gira(0.4, 0), inclina_sinistra: gira(-0.4, 0), gira_su: gira(0, -0.4), gira_giu: gira(0, 0.4),
+    gira_sempre: () => { giro = true; segna('#b-giro', true); }, fermo: () => { giro = false; segna('#b-giro', false); if (obiettivo.sciame) sciame(false); lasciaPrese(); },
+    vista_sopra: guarda(0.9, 0), vista_sotto: guarda(-0.9, 0), vista_dietro: guarda(0.12, Math.PI), vista_lato: guarda(0.12, -Math.PI / 2), vista_davanti: guarda(0.12, 0),
+    su: vai(0, 0.3), giu: vai(0, -0.3), destra: vai(0.35, 0), sinistra: vai(-0.35, 0), centro: () => { obiettivo.x = 0; obiettivo.y = 0; resetVista(); },
+    annulla: () => { if (vista === 'banco' && storia.length) annulla(); else suggerisci('Non c\'è niente da annullare.', 2); },
+    esplodi: () => { if (vista === 'banco') vistaEsplosa(true); else esplodi(true); }, ricomponi: () => { if (vista === 'banco') vistaEsplosa(false); else { esplodi(false); sciame(false); } },
+    esploso: banco(() => vistaEsplosa(true)), componi: banco(), smonta: banco(() => smonta()), rimonta: () => { if (vista === 'banco') rimonta(); else tornaIntero(); },
+    fila: banco(() => impostaFila(true)), pezzi: () => apriParete(), prossimo: pagina(1), precedente: pagina(-1), intero: () => { tornaIntero(); resetVista(); }, stile: () => cambiaStile(),
+    leggenda: () => leggenda?.mostra(true), leggenda_via: () => leggenda?.mostra(false), aiuto: () => { leggenda?.mostra(true); leggenda?.elenco(true); },
+    chiudi: () => $('#chiudi').click(),
+  }[id];
+  if (!fai) return;
+  fai();
+  if (!/^(leggenda|aiuto|fermo|chiudi)/.test(id)) ultimaFrase = { id, quanto };
+}
+function sentita(d) {  // una frase capita (o quasi)
+  if (d.id) { leggenda?.detta(d.frase || ''); comandoVoce(d); suggerisci(`🎙️ «${d.frase}»`, 1.6); } else if (d.forse) suggerisci(`🎙️ Forse volevi dire «${d.forse}»?`, 2.5);
+}
+function statoVoce(si, perche) { voceDi = [si, perche]; leggenda?.microfono(si, perche); }
 
 // indossato: dal gomito (stimato: il braccio continua oltre il polso) alla punta del medio, oppure solo sulla mano
 function aggiornaIndossa(m) {
@@ -3007,35 +3118,12 @@ function maniParete(m, adesso) {
 }
 function lasciaPezzo() { const i = presa; presa = -1; scegliPezzo(i); }
 
-// sul banco: le dita a pinza su un pezzo lo prendono e lo portano con sé (dal modello montato lo sfilano); aprirle lo
-// lascia (e scatta, se è al suo posto). L'indice puntato su un pezzo, tenuto lì, lo sceglie. In fila: la pinza su un
-// pezzo lo porta al centro, la mano aperta che passa di lato scorre la fila
+// sul banco, senza prese in corso: l'indice puntato su un pezzo, tenuto lì, lo sceglie; in fila la mano aperta che passa di
+// lato scorre. (🤏 prende il pezzo e lo porta con sé, e aprendo le dita lo lascia: vedi iniziaPresa)
 function maniBanco(m, adesso = performance.now()) {
-  if (m?.pinza) {
-    mira.pz = null; mira.progresso = 0;
-    if (fila) {
-      if (!pinzaPrima) { const pz = pezzoSottoMano(m.puntoPinza.x, m.puntoPinza.y); if (pz) centraInFila(pz); }
-      pinzaPrima = true; $('#gesto').textContent = '🤏';
-      return true;
-    }
-    pinzaPrima = true;
-    if (!trascinato) {
-      const pz = pezzoSottoMano(m.puntoPinza.x, m.puntoPinza.y);
-      if (pz && iniziaTrascina(pz, m.puntoPinza.x, m.puntoPinza.y, true)) scegli(pz);
-    }
-    if (trascinato?.mano) {
-      muoviTrascina(m.puntoPinza.x, m.puntoPinza.y);
-      $('#gesto').textContent = `🤏 ${trascinato.pz.nome.toUpperCase()}`;
-      return true;
-    }
-    return false;
-  }
-  pinzaPrima = false;
-  if (trascinato?.mano) { finisciTrascina(); $('#gesto').textContent = ''; return true; }
-  if (!m) { mira.pz = null; mira.progresso = 0; return false; }
-  if (m.gesto === 'Pointing_Up') { puntaPezzo(m, adesso); return true; }
+  if (m?.gesto === 'Pointing_Up') { segnaGesti('dito'); puntaPezzo(m, adesso); return true; }
   mira.pz = null; mira.progresso = 0;
-  if (fila && m.gesto === 'Open_Palm') { scorriConLaMano(m, adesso); return true; }
+  if (m && fila && m.gesto === 'Open_Palm') { segnaGesti('scorri'); scorriConLaMano(m, adesso); return true; }
   return false;
 }
 function puntaPezzo(m, adesso) {
@@ -3078,13 +3166,13 @@ async function preparaOcchio() {
 }
 async function accendiMani(soloAccendi = false) {
   if (maniAccese) { if (!soloAccendi) fermaMani(); return true; }
-  if (window.__provaMani) { maniAccese = true; segna('#b-mani', true); return true; }  // per le prove: mani finte, senza fotocamera
+  if (window.__provaMani) { maniAccese = true; segna('#b-mani', true); gestiAccesi(true); return true; }  // per le prove: mani finte, senza fotocamera
   if (!flusso && !(await fotocamera(true))) return false;
   suggerisci('Carico il riconoscimento delle mani…', 4);
   clearTimeout(tempoOcchio);
   try { if (!(await preparaOcchio())) await preparaMani(); } catch { suggerisci('Non riesco a caricare il riconoscimento delle mani (internet?).'); return false; }
   maniAccese = true; segna('#b-mani', true); nitidezza.mani(true);
-  if (!indossa && !robot && vista !== 'parete') suggerisci(AIUTO_MANI, 9);
+  gestiAccesi(true);
   // ogni immagine nuova della telecamera appena arriva (fino a 60 al secondo), con i punti lisciati; se il
   // riconoscimento costa troppo si salta qualche immagine (vedi mani_lisce.js)
   let ultimo = -1;
@@ -3107,12 +3195,29 @@ async function accendiMani(soloAccendi = false) {
   }, 12);
   return true;
 }
+// i gesti accesi: la leggenda in alto, e la voce che comanda senza dire «Morgana» (nel PC la sente il programma)
+function gestiAccesi(si) {
+  mostraLeggenda(si && !robot && !indossa);
+  if (!si) lasciaPrese();
+  preparaFrasi().catch(() => {});
+  if (NEL_PC) { if (parent !== window) parent.postMessage({ tipo: 'gesti_ologramma', attivi: si }, location.origin); else statoVoce(false, 'Qui non ti sento'); }
+  else if (si) ascoltaQui(); else { orecchioQui?.ferma(); orecchioQui = null; }
+}
+async function ascoltaQui() {  // dal telefono: le frasi le sente lui e le capisce il PC (niente esce dai tuoi dispositivi)
+  statoVoce(false, 'Tra un attimo ti sento');
+  try {
+    const { orecchioMani } = await import('./orecchio_mani.js');
+    const o = await orecchioMani({ dove: 'o', suFrase: sentita });
+    if (!maniAccese || orecchioQui) { o.ferma(); return; }
+    orecchioQui = o; statoVoce(true);
+  } catch (e) { statoVoce(false, e?.message || 'Non ti sento'); }
+}
 function fermaMani() {
   clearInterval(timerMani); maniAccese = false; segna('#b-mani', false); $('#gesto').textContent = '';
   nitidezza.mani(false);
   clearTimeout(tempoOcchio);  // spente da un po': si libera la memoria del riconoscimento (si ricarica se servono)
   tempoOcchio = setTimeout(() => { if (!maniAccese && occhio) { occhio.chiudi(); occhio = null; } }, 60000);
-  ultimeMani = []; previsti.clear(); lasciaTasto();
+  ultimeMani = []; previsti.clear(); lasciaTasto(); gestiAccesi(false);
   const c = $('#mani').getContext('2d'); c.clearRect(0, 0, $('#mani').width, $('#mani').height);
   if (indossa) { indossa = ''; posaIndossa.pronta = false; }
   presa = -1;
@@ -3543,7 +3648,9 @@ $('#chiudi').onclick = () => {
 addEventListener('message', (e) => {  // dalla finestra di Morgana (comandi a voce)
   if (e.origin !== location.origin) return;
   const d = e.data || {};
-  if (d.tipo === 'esplodi') { if (vista === 'banco') vistaEsplosa(); else esplodi(); }
+  if (d.tipo === 'voce_mani') sentita(d);  // detto mentre le mani lavorano, senza «Morgana»
+  else if (d.tipo === 'voce_mani_stato') statoVoce(!!d.attiva, d.perche);
+  else if (d.tipo === 'esplodi') { if (vista === 'banco') vistaEsplosa(); else esplodi(); }
   else if (d.tipo === 'sciame') { if (vista === 'banco') chiudiBanco(); sciame(); }
   else if (d.tipo === 'mani') accendiMani(true);
   else if (d.tipo === 'stile') cambiaStile(d.valore);
@@ -3782,6 +3889,7 @@ window.__ologramma = {  // per le prove
   get celle() { return celle; }, get modello() { return modello; }, get vista() { return vista; }, get stile() { return stile; },
   get indossa() { return indossa; }, get robot() { return robot; }, get pagina() { return pagina; }, get presa() { return presa; },
   get punti() { return disegno.sup; },
+  accendiMani, fermaMani, preseMani, comandoVoce,
   premiTasto, lasciaTasto, tastoSotto, luceStanza, disegnaManiOra, get tasto() { return tasto; },
   get maniDavanti() { return maniDavanti; }, get ultimeMani() { return ultimeMani; },
   accendiMani, fermaMani, nitidezza, pezzoSottoMano,

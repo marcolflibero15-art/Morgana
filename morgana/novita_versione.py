@@ -12,4 +12,5 @@ NOVITA = (
     (8, "🔎", "Ricerca sul web più solida", "se un motore non risponde provo gli altri, e uso solo pagine che si aprono davvero"),
     (9, "🔄", "L'app del telefono si aggiorna con un tasto, e si adatta a te", "nel menu ☰, «Aggiorna Morgana»: cerca la versione nuova e ti costruisce tasti e piccole funzioni"),
     (10, "🏠", "Casa intelligente più completa", "luci con colore e luminosità, clima, porte e sensori, molte più marche e automazioni come «al tramonto chiudi le tapparelle»: premi 🏠 Casa, c'è anche una casa di prova"),
+    (11, "🖐️", "Modellare con le mani è più facile", "pizzichi e tiri, un pugno lo gira, due lo ingrandiscono; la leggenda è in alto e con le mani occupate basta dirlo: «più grande», «gonfia», «annulla». Vale anche per l'ologramma"),
 )

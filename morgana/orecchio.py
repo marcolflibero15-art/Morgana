@@ -25,6 +25,7 @@ BLOCCO = 480  # 30 millisecondi
 DURANTE_MASSIMO = 4.5  # secondi: mentre Morgana parla, le frasi più lunghe sono la sua voce che torna dalle casse
 SOPRA_RAPPORTO = 3.0   # una voce tante volte più forte della sua eco: qualcuno le sta parlando sopra
 SOPRA_MASSIMO = 8.0    # secondi: quanto può durare una richiesta detta sopra di lei
+ANTICIPO = 12          # blocchi di silenzio (0,36 s): con le mani occupate i comandi brevi si guardano già qui
 ECO_PRONTA = 30        # blocchi di voce (circa un secondo) per sapere quanto forte rientra la sua voce
 
 
@@ -100,6 +101,8 @@ class Orecchio:
         self.occupata_fino = 0.0        # sta elaborando una richiesta: la musica resta bassa
         self.abbassata_fino = 0.0       # qualcuno le parla sopra: la sua voce è bassa (la sua eco non si misura)
         self.quando_sopra = None        # lo imposta main: abbassa subito la sua voce (si chiama nel ciclo asyncio)
+        self.mani = lambda: ""          # lo imposta main: le mani comandano un modello (voce_mani.dove)
+        self._numero = 0                # la frase in corso: chi la riceve sa se è la stessa già ubbidita in anticipo
         self.microfono = ""
         self._coda: asyncio.Queue | None = None
         self._loop = None
@@ -136,7 +139,7 @@ class Orecchio:
 
     def _manda(self, frase: list[bytes], durante):
         audio = np.frombuffer(b"".join(frase), dtype=np.int16).astype(np.float32) / 32768
-        self._loop.call_soon_threadsafe(self._coda.put_nowait, (audio, durante))
+        self._loop.call_soon_threadsafe(self._coda.put_nowait, (audio, durante, self._numero))
 
     def _ascolta(self, arrivi: queue.Queue, vad):
         prima = collections.deque(maxlen=12)  # 0,36 s prima dell'inizio: la prima sillaba non si perde
@@ -147,7 +150,7 @@ class Orecchio:
         eco, parlava = Eco(), False
         while True:
             dati = arrivi.get()
-            if not self.attivo:
+            if not self.attivo and not self.mani():  # spento: solo i comandi del modello, finché le mani lavorano
                 registrando, frase, parlato_di_fila, sopra = False, [], 0, False
                 prima.clear()
                 continue
@@ -171,6 +174,7 @@ class Orecchio:
                 log.info("Una voce più forte della mia mentre parlo (%.1f volte la mia eco): abbasso e ascolto",
                          eco.picco)
                 sopra, sotto, silenzio, registrando, durante, frase = True, 0, 0, True, True, list(ultimi)
+                self._numero += 1
                 self.abbassata_fino = time.time() + 10
                 if self.quando_sopra:
                     self._loop.call_soon_threadsafe(self.quando_sopra)
@@ -191,6 +195,7 @@ class Orecchio:
                 parlato_di_fila = parlato_di_fila + 1 if parlato else 0
                 if parlato_di_fila >= 3:  # 90 ms di voce: inizia una frase
                     registrando, frase, silenzio = True, list(prima), 0
+                    self._numero += 1
                     durante = time.time() < self.parla_fino  # Morgana sta parlando: vale solo se la interrompe
                 continue
             frase.append(dati)
@@ -200,6 +205,8 @@ class Orecchio:
                 registrando, parlato_di_fila, frase = False, 0, []
                 prima.clear()
                 continue
+            if silenzio == ANTICIPO and 0.72 < durata < 5 and self.mani():
+                self._manda(frase, "mani")  # una prima occhiata: se è un comando si ubbidisce subito, se no si continua
             if silenzio >= 22 or durata > 15:  # 0,66 s di silenzio = fine della frase
                 registrando, parlato_di_fila = False, 0
                 if durata - silenzio * 0.03 > (0.25 if durante else 0.45):  # «stop» è una parola sola

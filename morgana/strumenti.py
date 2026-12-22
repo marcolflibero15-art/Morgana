@@ -556,7 +556,7 @@ SCHEMI = [
                    "chiude (un anello luminoso segue il puntatore); indica = foto dalla webcam di quello che l'utente "
                    "indica col dito o tiene in mano, che poi arriva a te come immagine («cos'è questo che ho in "
                    "mano?», «guarda cosa sto indicando»); modella = il modello 3D "
-                   "tra le mani sullo schermo, da tenere, girare e modellare come argilla (modello true = l'ultimo "
+                   "tra le mani sullo schermo, da girare e modellare come argilla con le mani e a voce (modello true = l'ultimo "
                    "modello 3D creato); ologramma = un progetto 3D come ologramma di particelle sopra la fotocamera "
                    "(lo giri, sposti, ingrandisci e fai esplodere con le mani o con il mouse; «mostrami il modello "
                    "come ologramma», «fammi vedere il 3D in ologramma»). I modelli dell'ologramma: i progetti 3D dell'utente "
@@ -3466,8 +3466,9 @@ async def _mani(a, ctx):
         return ("Ecco il progetto come ologramma. Trascina per girarlo; rotellina o due dita per avvicinarti al punto "
                 "che indichi, doppio clic per guardare da vicino. «🧩 Componi» apre il banco di montaggio: prendi i "
                 "pezzi, smontalo e rimontalo, aggiungi pezzi di altri modelli e salva. Con «✋ Gesti» lo comandi davanti "
-                "alla telecamera: palmo aperto lo giri, pugno lo sposti, due mani ti avvicini, vittoria tenuta lo fai "
-                "esplodere, nel banco le dita a pinza prendono un pezzo. In «⋯ Altro» lo stile, l'esplosione in "
+                "alla telecamera: un pugno lo gira, due pugni lo avvicinano e lo spostano, due dita tenute lo fanno "
+                "esplodere, nel banco le dita a pinza prendono un pezzo; la leggenda è in alto, e con le mani occupate "
+                "puoi dire «più grande», «gira a destra», «separa i pezzi» senza chiamarmi. In «⋯ Altro» lo stile, l'esplosione in "
                 "particelle e lo sciame; dal telefono anche «Sul tavolo».")
     if azione == "finestre":
         ctx.ui.append({"tipo": "mani", "modo": "finestre", **({"telefono": True} if a.get("telefono") else {})})
@@ -3486,9 +3487,9 @@ async def _mani(a, ctx):
         if modelli:
             ui["url"] = url_media(modelli[0])
     ctx.ui.append(ui)
-    return ("Ecco il modello tra le tue mani. Con due mani lo tieni: avvicinale per rimpicciolirlo, inclinale per "
-            "girarlo; una mano a pinza lo ruota. Premi «Modella»: l'indice spinge dentro l'argilla, la pinza la tira "
-            "fuori. «Salva STL» lo salva per la stampa.")
+    return ("Ecco l'argilla. Pizzica un punto e tira; con un pugno la giri, con due pugni la ingrandisci e la sposti; "
+            "la mano aperta riposa. In alto c'è la leggenda. Con le mani occupate dillo, senza chiamarmi: «gonfia», "
+            "«scava», «liscia», «più grande», «annulla», «salva».")
 
 
 async def _controllo(a, ctx):

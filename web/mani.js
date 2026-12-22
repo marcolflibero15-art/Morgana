@@ -1,7 +1,8 @@
 // Le mani: Morgana vede le mani dalla telecamera con MediaPipe (Google, gratuito, Apache 2.0) e capisce i gesti.
 // Tutto succede qui, nella pagina sul PC: le immagini della telecamera non vanno da nessuna parte.
-// Due modi: «finestre» (il puntatore segue l'indice, la pinza sposta le finestre, i gesti tenuti un attimo le
-// riducono, riaprono, ingrandiscono o chiudono) e «3d» (il modello sta tra le mani: lo tieni, lo giri, lo modelli).
+// Qui ci sono la telecamera, il riconoscimento e il modo «finestre» (il puntatore segue l'indice, la pinza sposta le
+// finestre, i gesti tenuti un attimo le riducono, riaprono, ingrandiscono o chiudono). «Modella con le mani» è in
+// argilla.js.
 
 import { lisciatoreMani, ritmo, VIDEO_MANI } from './mani_lisce.js';
 
@@ -64,7 +65,8 @@ function leggiMano(lm, gesti, lato) {
   };
 }
 
-function disegna(tela, video, mani, colore) {
+const COLORI = { libera: ['rgba(103, 232, 249, .5)', '#67e8f9'], pinza: ['rgba(240, 171, 252, .85)', '#f0abfc'], pugno: ['rgba(253, 230, 138, .85)', '#fde68a'] };
+function disegna(tela, video, mani, sopra) {
   const W = tela.clientWidth, H = tela.clientHeight;
   if (tela.width !== W * devicePixelRatio) { tela.width = W * devicePixelRatio; tela.height = H * devicePixelRatio; }
   const c = tela.getContext('2d');
@@ -74,13 +76,15 @@ function disegna(tela, video, mani, colore) {
   const a = mappatura(video, tela);
   for (const m of mani) {
     const p = m.lm.map(a);
-    c.strokeStyle = colore || 'rgba(103, 232, 249, .85)'; c.lineWidth = 3; c.lineCap = 'round';
+    const tinta = COLORI[m.stato], presa = m.stato ? m.stato !== 'libera' : m.pinza;  // con m.stato si vede subito se la mano sta tenendo qualcosa
+    c.strokeStyle = tinta?.[0] || 'rgba(103, 232, 249, .85)'; c.lineWidth = 3; c.lineCap = 'round';
     c.beginPath();
     for (const [i, j] of OSSA) { c.moveTo(p[i].x, p[i].y); c.lineTo(p[j].x, p[j].y); }
     c.stroke();
-    c.fillStyle = m.pinza ? '#f0abfc' : '#a855f7';
-    for (const i of [4, 8]) { c.beginPath(); c.arc(p[i].x, p[i].y, m.pinza ? 9 : 6, 0, Math.PI * 2); c.fill(); }
+    c.fillStyle = tinta?.[1] || (m.pinza ? '#f0abfc' : '#a855f7');
+    for (const i of [4, 8]) { c.beginPath(); c.arc(p[i].x, p[i].y, presa ? 9 : 6, 0, Math.PI * 2); c.fill(); }
   }
+  sopra?.(c, W, H);
 }
 
 // Avvia telecamera e riconoscimento. `suMani(mani)` riceve ogni fotogramma le mani viste (0, 1 o 2).
@@ -88,7 +92,8 @@ function disegna(tela, video, mani, colore) {
 // immagine nuova appena arriva (fino a 60 al secondo), con i punti della mano lisciati (vedi mani_lisce.js); qui il
 // filtro è leggero, perché il puntatore ha già il suo
 // `altro`: un video che arriva da fuori (la fotocamera del telefono) al posto della webcam
-export async function avvia({ video, tela, suMani, altro = null }) {
+// `sopra(c, W, H)`: chi vuole disegna qualcosa sopra le mani
+export async function avvia({ video, tela, suMani, altro = null, sopra = null }) {
   const flusso = altro || window.__fotocameraProva || await navigator.mediaDevices.getUserMedia({
     video: { ...VIDEO_MANI, facingMode: 'user' }, audio: false,
   });
@@ -119,7 +124,7 @@ export async function avvia({ video, tela, suMani, altro = null }) {
         if (vuoti > 15) for (const k of Object.keys(pinze)) delete pinze[k];
         if (mani.length || vuoti > 15) viste = mani;  // le ultime mani viste (per «cos'è questo che indico?»)
         suMani(mani);
-        disegna(tela, video, mani);
+        disegna(tela, video, mani, sopra);
       }
     } catch (e) { console.warn('mani', e); }
     setTimeout(ciclo, 12);
@@ -458,135 +463,4 @@ export function comandaFinestre(manda, stato, opzioni = {}) {
   suMani.calibra = () => { lasciaTutto(); calibra = { punti: [], stretta: true }; stato({ testo: '🎯 Apri la mano…' }); };
   suMani.zona = () => ({ ...zona });
   return suMani;
-}
-
-// --- Modo «3d»: il modello tra le mani ------------------------------------------------------------------------
-export async function modella3D({ contenitore, video, url, avvisa }) {
-  const THREE = await import('three');
-  const { STLLoader } = await import('three/addons/loaders/STLLoader.js');
-  const { STLExporter } = await import('three/addons/exporters/STLExporter.js');
-  const { mergeVertices } = await import('three/addons/utils/BufferGeometryUtils.js');
-
-  const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
-  renderer.setPixelRatio(devicePixelRatio); renderer.setClearColor(0x000000, 0);
-  contenitore.appendChild(renderer.domElement);
-  const scena = new THREE.Scene();
-  const camera = new THREE.PerspectiveCamera(40, 1, 0.1, 100); camera.position.set(0, 0, 6);
-  scena.add(new THREE.HemisphereLight(0xf3e8ff, 0x2e1065, 1.4));
-  const luce = new THREE.DirectionalLight(0xffffff, 1.8); luce.position.set(2, 3, 4); scena.add(luce);
-  const gruppo = new THREE.Group(); scena.add(gruppo);  // lo tengono le mani: posizione, grandezza, inclinazione
-  const materiale = new THREE.MeshStandardMaterial({ color: 0xc084fc, roughness: 0.55, metalness: 0.08 });
-  let mesh = null;
-
-  const sistema = (g) => {  // vertici in comune (per modellare), centrato, raggio 1
-    g.deleteAttribute('normal'); if (g.attributes.uv) g.deleteAttribute('uv');
-    const u = mergeVertices(g, 1e-4); u.center(); u.computeBoundingSphere();
-    const s = 1 / (u.boundingSphere.radius || 1); u.scale(s, s, s);
-    u.computeVertexNormals(); u.computeBoundingSphere();
-    return u;
-  };
-  // dettaglio 40: circa 17.000 punti, abbastanza fini per modellare (in three.js 0.160 il dettaglio è per lato)
-  const argilla = () => sistema(new THREE.IcosahedronGeometry(1, 40));
-  const metti = (g) => {
-    if (mesh) { gruppo.remove(mesh); mesh.geometry.dispose(); }
-    mesh = new THREE.Mesh(g, materiale); gruppo.add(mesh);
-  };
-  if (url) {
-    try { const g = await new STLLoader().loadAsync(url); g.rotateX(-Math.PI / 2); metti(sistema(g)); } catch { metti(argilla()); }
-  } else metti(argilla());
-
-  const segni = ['#67e8f9', '#f0abfc'].map((c) => {  // dove toccano le dita quando si modella
-    const s = new THREE.Mesh(new THREE.SphereGeometry(0.05, 16, 12), new THREE.MeshBasicMaterial({ color: c }));
-    s.visible = false; scena.add(s); return s;
-  });
-  const adatta = () => {
-    const w = contenitore.clientWidth, h = contenitore.clientHeight;
-    renderer.setSize(w, h); camera.aspect = w / (h || 1); camera.updateProjectionMatrix();
-  };
-  const osserva = new ResizeObserver(adatta); osserva.observe(contenitore); adatta();
-
-  const raggio = new THREE.Raycaster(), piano = new THREE.Plane(new THREE.Vector3(0, 0, 1), 0);
-  const ndc = (p) => new THREE.Vector2((p.x / contenitore.clientWidth) * 2 - 1, -(p.y / contenitore.clientHeight) * 2 + 1);
-  const sulPiano = (p) => { raggio.setFromCamera(ndc(p), camera); return raggio.ray.intersectPlane(piano, new THREE.Vector3()); };
-  const meta = { pos: new THREE.Vector3(), scala: 1, rollio: 0 };
-  let modo = 'tieni', girando = null, sporco = 0, vivo = true;
-
-  const scolpisci = (colpo, verso) => {  // spinge dentro (indice) o tira fuori (pinza) l'argilla vicino al dito
-    // ogni punto si sposta lungo la sua direzione (mescolata a quella del tocco): bozzi e fossette morbidi
-    const pos = mesh.geometry.attributes.position, nor = mesh.geometry.attributes.normal, n = colpo.face.normal;
-    const c = mesh.worldToLocal(colpo.point.clone());
-    const r = 0.24, r2 = r * r, forza = 0.012 * verso;
-    for (let i = 0; i < pos.count; i++) {
-      const dx = pos.getX(i) - c.x, dy = pos.getY(i) - c.y, dz = pos.getZ(i) - c.z, d2 = dx * dx + dy * dy + dz * dz;
-      if (d2 < r2) {
-        const f = (1 - d2 / r2) ** 2 * forza;
-        const nx = (nor.getX(i) + n.x) / 2, ny = (nor.getY(i) + n.y) / 2, nz = (nor.getZ(i) + n.z) / 2;
-        pos.setXYZ(i, pos.getX(i) + nx * f, pos.getY(i) + ny * f, pos.getZ(i) + nz * f);
-      }
-    }
-    pos.needsUpdate = true; sporco++;
-  };
-
-  const suMani = (mani) => {
-    const a = mappatura(video, contenitore);
-    const punti = mani.map((m) => ({ ...m, P: a(m.palmo), I: a(m.indice) }));
-    segni.forEach((s) => { s.visible = false; });
-    if (modo === 'tieni') {
-      if (punti.length >= 2) {  // il modello sta tra le due mani: in mezzo, grande quanto la distanza, inclinato
-        const [s, d] = punti.slice(0, 2).sort((x, y) => x.P.x - y.P.x).map((p) => sulPiano(p.P));
-        if (s && d) {
-          meta.pos.copy(s).add(d).multiplyScalar(0.5);
-          meta.scala = tra(s.distanceTo(d) * 0.42, 0.25, 4);
-          meta.rollio = Math.atan2(d.y - s.y, d.x - s.x);
-        }
-        girando = null;
-      } else if (punti.length === 1 && punti[0].pinza) {  // una mano a pinza: lo giri come tra le dita
-        const p = punti[0].I;
-        if (girando) { mesh.rotation.y += (p.x - girando.x) * 0.012; mesh.rotation.x += (p.y - girando.y) * 0.012; }
-        girando = p;
-      } else girando = null;
-    } else {
-      punti.forEach((m, i) => {
-        if (!m.pinza && !m.indiceSu) return;
-        raggio.setFromCamera(ndc(m.I), camera);
-        const colpo = raggio.intersectObject(mesh, false)[0];
-        const s = segni[m.pinza ? 1 : 0];
-        if (colpo) { scolpisci(colpo, m.pinza ? 1 : -1); s.position.copy(colpo.point); s.visible = true; } else {
-          const p = sulPiano(m.I); if (p) { s.position.copy(p); s.visible = true; }
-        }
-        if (i > 1) s.visible = false;
-      });
-    }
-  };
-
-  let prima = performance.now();
-  (function disegna() {
-    if (!vivo) return;
-    // lo stesso inseguimento morbido a qualsiasi frequenza dello schermo (60, 144 Hz…): conta il tempo passato
-    const adesso = performance.now(), k = 1 - Math.exp(-Math.min(adesso - prima, 100) / 55);
-    prima = adesso;
-    gruppo.position.lerp(meta.pos, k);
-    const sc = gruppo.scale.x + (meta.scala - gruppo.scale.x) * k; gruppo.scale.setScalar(sc);
-    gruppo.rotation.z += (meta.rollio - gruppo.rotation.z) * k;
-    if (sporco && sporco % 3 === 0) { mesh.geometry.computeVertexNormals(); mesh.geometry.computeBoundingSphere(); }
-    renderer.render(scena, camera);
-    requestAnimationFrame(disegna);
-  })();
-
-  return {
-    suMani,
-    get modo() { return modo; },
-    cambiaModo() { modo = modo === 'tieni' ? 'modella' : 'tieni'; girando = null; return modo; },
-    nuovaArgilla() { metti(argilla()); mesh.rotation.set(0, 0, 0); },
-    async salva() {  // in millimetri (circa 10 cm), dritto per la stampa
-      mesh.geometry.computeVertexNormals();
-      const g = mesh.geometry.clone().rotateX(Math.PI / 2); g.scale(50, 50, 50);
-      const dati = new STLExporter().parse(new THREE.Mesh(g), { binary: true });
-      g.dispose();
-      const r = await fetch('/api/mani/salva', { method: 'POST', body: dati.buffer || dati });
-      return r.json();
-    },
-    ferma() { vivo = false; osserva.disconnect(); renderer.dispose(); mesh?.geometry.dispose(); renderer.domElement.remove(); avvisa?.(null); },
-    _mesh: () => mesh, _gruppo: gruppo,  // per le prove
-  };
 }

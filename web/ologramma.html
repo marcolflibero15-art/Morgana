@@ -132,10 +132,11 @@
     #k-quanto:not([hidden]) ~ #scheda:not([hidden]) ~ #aiuto { bottom: calc(246px + var(--basso)); }
     #scheda.con-funzione:not([hidden]) ~ #aiuto { bottom: calc(238px + var(--basso)); }
     #k-quanto:not([hidden]) ~ #scheda.con-funzione:not([hidden]) ~ #aiuto { bottom: calc(268px + var(--basso)); }
-    #gesto { position: absolute; top: calc(64px + env(safe-area-inset-top)); left: 50%; transform: translateX(-50%);
+    .lm.olo, .lm-apri.olo { top: calc(62px + env(safe-area-inset-top)); }
+    #gesto { position: absolute; top: calc(64px + var(--legge, 0px) + env(safe-area-inset-top)); left: 50%; transform: translateX(-50%);
              font-size: 13px; letter-spacing: .2em; color: var(--ciano); text-shadow: 0 0 10px rgba(34, 211, 238, .9); white-space: nowrap; }
     /* la scheda del pezzo guardato: nome, a cosa serve, misure vere */
-    #info-pezzo { position: absolute; top: calc(62px + env(safe-area-inset-top)); left: 12px; max-width: min(320px, 58vw);
+    #info-pezzo { position: absolute; top: calc(62px + var(--legge, 0px) + env(safe-area-inset-top)); left: 12px; max-width: min(320px, 58vw);
                   display: flex; flex-direction: column; gap: 3px; padding: 9px 12px; border-radius: 14px; background: var(--vetro);
                   border: 1px solid rgba(103, 232, 249, .3); border-left: 3px solid var(--ciano); backdrop-filter: blur(8px);
                   pointer-events: none; animation: entra .35s ease-out; }
@@ -147,7 +148,7 @@
     @keyframes entra { from { opacity: 0; transform: translateY(-6px); } to { opacity: 1; transform: none; } }
     input[type=file] { display: none; }
     /* i fogli che salgono dal basso */
-    .foglio { position: absolute; left: 50%; bottom: 0; width: min(560px, 100vw); max-height: 66vh; overflow-y: auto;
+    .foglio { position: absolute; z-index: 8; left: 50%; bottom: 0; width: min(560px, 100vw); max-height: 66vh; overflow-y: auto;
               transform: translate(-50%, 104%); transition: transform .28s cubic-bezier(.2, .8, .2, 1); pointer-events: auto;
               background: rgba(16, 4, 38, .94); border: 1px solid rgba(103, 232, 249, .3); border-bottom: 0;
               border-radius: 22px 22px 0 0; padding: 10px 16px calc(16px + var(--basso)); backdrop-filter: blur(14px);

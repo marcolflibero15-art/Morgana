@@ -262,7 +262,30 @@ button { font: inherit; color: inherit; cursor: pointer; }
 #pannello-corpo .mani-aiuto.corto { max-height: 2.9em; opacity: .6; cursor: help; }
 #pannello-corpo .mani-aiuto.corto:hover { max-height: 20em; opacity: 1; }
 #pannello-corpo .mani.senza .mani-aiuto { top: 50%; bottom: auto; transform: translateY(-50%); font-size: 15px; }
-#pannello-corpo .mani.modella { box-shadow: inset 0 0 0 2px rgba(var(--rgb-rosa), .6); }
+#pannello-corpo .mani-aiuto:empty { display: none; }
+/* Modella con le mani: la leggenda sta in alto (leggenda_mani.js), gli attrezzi in basso, grandi perché si premono anche in aria */
+#pannello-corpo .mani.\33 d .mani-stato { top: auto; bottom: calc(var(--barra, 80px) + 10px); }
+#pannello-corpo .mani.\33 d .mani-tela { opacity: .8; }
+.arg-barra { position: absolute; left: 10px; right: 10px; bottom: 10px; z-index: 5; display: flex; flex-wrap: wrap; justify-content: center; gap: 6px 10px; pointer-events: none; }
+.arg-gruppo { display: flex; align-items: center; gap: 4px; padding: 5px; border-radius: 18px; pointer-events: auto; background: rgba(16, 5, 34, .76); border: 1px solid rgba(var(--rgb-chiaro), .18); backdrop-filter: blur(9px); }
+.arg-gruppo button { display: grid; justify-items: center; align-content: center; gap: 2px; min-width: 62px; height: 56px; padding: 4px 7px; border: 1px solid transparent; border-radius: 14px;
+          background: rgba(255, 255, 255, .06); color: inherit; font: inherit; cursor: pointer; transition: background .15s, transform .15s; }
+.arg-gruppo button:active { transform: scale(.95); }
+.arg-gruppo button i { font-style: normal; font-size: 21px; line-height: 1; }
+.arg-gruppo button span { font-size: 11.5px; }
+.arg-gruppo button.attivo { background: rgba(var(--rgb-rosa), .32); border-color: rgba(var(--rgb-rosa), .9); }
+.arg-gruppo button:disabled { opacity: .38; cursor: default; }
+.arg-gruppo button.mirato { outline: 3px solid #fde68a; outline-offset: 2px; }
+.arg-gruppo button:focus-visible { outline: 2px solid #67e8f9; outline-offset: 2px; }
+.arg-misura { display: grid; place-items: center; width: 42px; height: 42px; }
+.arg-misura u { display: block; border-radius: 50%; background: rgba(103, 232, 249, .35); border: 1.5px solid #67e8f9; box-sizing: border-box; transition: width .15s, height .15s; }
+/* riquadro basso: attrezzi su una riga sola, così al modello resta il posto */
+#pannello-corpo .mani.\33 d { container: mani / size; }
+@container mani (max-height: 560px) or (max-width: 620px) { .arg-barra { flex-wrap: nowrap; justify-content: safe center; gap: 6px; overflow-x: auto; scrollbar-width: none; bottom: 6px; } .arg-gruppo { padding: 3px; flex: none; border-radius: 14px; }
+  .arg-gruppo button { min-width: 46px; height: 44px; padding: 2px 5px; border-radius: 11px; } .arg-gruppo button i { font-size: 18px; } .arg-gruppo button span { font-size: 10px; } .arg-misura { width: 28px; height: 34px; overflow: hidden; } }
+@container mani (max-width: 640px) { .arg-gruppo { gap: 1px; } .arg-gruppo button { min-width: 41px; } .arg-gruppo button span { display: none; } }
+/* finestra piccola: mentre si modella il riquadro la prende tutta (✕, o «chiudi», torna com'era) */
+@media (max-width: 900px), (max-height: 720px) { body:not(.visore) #centro #pannello:has(.mani.\33 d) { position: fixed; inset: 6px 6px 52px; z-index: 60; } body:not(.visore) #centro #pannello:has(.mani.\33 d) header { padding-left: 14px; } }
 body.visore #pannello-corpo .mani-aiuto { font-size: 11px; }
 /* Canzoni create da Morgana */
 #pannello-corpo .ologramma { position: relative; padding: 0; overflow: hidden; height: 100%; min-height: max(420px, 62vh); }
