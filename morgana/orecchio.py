@@ -70,7 +70,36 @@ class Eco:
         return False
 
 
-VIRTUALI = ("vb-audio", "cable output", "cable input", "voicemeeter", "virtual")  # cavi audio, non microfoni
+VIRTUALI = ("vb-audio", "cable output", "cable input", "voicemeeter", "virtual", "steam streaming")  # non microfoni
+SENZA_MICROFONO = "Al PC non è collegato nessun microfono"
+
+
+def virtuale(nome: str, tutti=()) -> bool:
+    """Un cavo audio o un microfono di programma. Certi elenchi di Windows tagliano i nomi a 31 lettere: si guarda anche
+    il nome intero, se c'è tra `tutti`."""
+    interi = [nome] + [t for t in tutti if len(nome) >= 30 and t.startswith(nome)]
+    return any(v in n.lower() for v in VIRTUALI for n in interi)
+
+
+def ingressi() -> tuple[str, ...]:
+    """I microfoni che Windows vede in questo momento (la libreria audio conserva l'elenco di quando è partita)."""
+    import ctypes
+    from ctypes import wintypes as w
+
+    class Dati(ctypes.Structure):
+        _fields_ = [("mid", w.WORD), ("pid", w.WORD), ("versione", w.UINT), ("nome", w.WCHAR * 32),
+                    ("formati", w.DWORD), ("canali", w.WORD), ("riservato", w.WORD)]
+
+    try:
+        mm, nomi = ctypes.WinDLL("winmm"), []
+        mm.waveInGetDevCapsW.argtypes = [ctypes.c_size_t, ctypes.POINTER(Dati), w.UINT]
+        for i in range(mm.waveInGetNumDevs()):
+            d = Dati()
+            if mm.waveInGetDevCapsW(i, ctypes.byref(d), ctypes.sizeof(d)) == 0:
+                nomi.append(d.nome)
+        return tuple(nomi)
+    except (OSError, AttributeError, ValueError):
+        return ()
 
 
 def microfono_vero() -> int | None:
@@ -79,12 +108,13 @@ def microfono_vero() -> int | None:
     import sounddevice as sd
 
     predefinito = sd.query_devices(sd.default.device[0])
-    if not any(v in predefinito["name"].lower() for v in VIRTUALI):
+    nomi = [d["name"] for d in sd.query_devices()]
+    if not virtuale(predefinito["name"], nomi):
         return None
     mme = sd.query_hostapis(predefinito["hostapi"])
     for i, d in enumerate(sd.query_devices()):  # lo stesso tipo di driver del predefinito, il primo microfono vero
         if (d["max_input_channels"] > 0 and d["hostapi"] == predefinito["hostapi"]
-                and not any(v in d["name"].lower() for v in VIRTUALI) and "mapper" not in d["name"].lower()
+                and not virtuale(d["name"], nomi) and "mapper" not in d["name"].lower()
                 and "mappatore" not in d["name"].lower()):
             log.info("Il microfono predefinito è un cavo virtuale (%s): uso %s (%s)", predefinito["name"], d["name"],
                      mme["name"])
@@ -104,8 +134,14 @@ class Orecchio:
         self.mani = lambda: ""          # lo imposta main: le mani comandano un modello (voce_mani.dove)
         self._numero = 0                # la frase in corso: chi la riceve sa se è la stessa già ubbidita in anticipo
         self.microfono = ""
+        self.finto = False              # l'unico microfono è di un programma (Steam, un cavo virtuale)…
+        self.suono_da = 0.0             # …e l'ultima volta che da lì è arrivato un suono vero
         self._coda: asyncio.Queue | None = None
         self._loop = None
+
+    def sente(self) -> bool:
+        """C'è un microfono da cui arriva davvero qualcosa."""
+        return bool(self.microfono) and (not self.finto or time.time() - self.suono_da < 60)
 
     def in_conversazione(self) -> bool:
         return time.time() < self.conversazione_fino
@@ -125,31 +161,55 @@ class Orecchio:
 
         vad = webrtcvad.Vad(2)
         arrivi: queue.Queue = queue.Queue()
+        prima, detto = None, ""
         while True:
             try:
+                visti = ingressi()
+                if prima is not None and visti != prima:  # collegato o staccato qualcosa: la libreria audio rifà l'elenco
+                    sd._terminate()
+                    sd._initialize()
+                prima = visti
                 dispositivo = microfono_vero()
                 with sd.RawInputStream(samplerate=FREQUENZA, channels=1, dtype="int16", blocksize=BLOCCO,
                                        device=dispositivo, callback=lambda dati, *_: arrivi.put(bytes(dati))):
                     self.microfono = sd.query_devices(dispositivo if dispositivo is not None else sd.default.device[0])["name"]
-                    log.info("Microfono del PC in ascolto: %s", self.microfono)
-                    self._ascolta(arrivi, vad)
+                    self.finto = virtuale(self.microfono, [d["name"] for d in sd.query_devices()])
+                    log.info("Microfono del PC in ascolto: %s%s", self.microfono,
+                             " (non è un microfono vero: appena ne colleghi uno lo uso)" if self.finto else "")
+                    detto = ""
+                    self._ascolta(arrivi, vad, visti)
             except Exception as e:
-                log.warning("Microfono non disponibile (%s): riprovo tra 5 secondi", e)
+                if str(e) != detto:  # una riga sola, finché il motivo resta quello
+                    log.warning("Microfono non disponibile (%s): riprovo ogni 5 secondi", e)
+                detto, self.microfono, self.finto = str(e), "", False
+                if ingressi() == prima:
+                    prima = ()  # lo stesso elenco, ma non va: la prossima volta si ricomincia da capo
                 time.sleep(5)
 
     def _manda(self, frase: list[bytes], durante):
         audio = np.frombuffer(b"".join(frase), dtype=np.int16).astype(np.float32) / 32768
         self._loop.call_soon_threadsafe(self._coda.put_nowait, (audio, durante, self._numero))
 
-    def _ascolta(self, arrivi: queue.Queue, vad):
+    def _ascolta(self, arrivi: queue.Queue, vad, visti: tuple = ()):
+        """Finché il microfono dà suono. Torna quando conviene riaprirlo: collegato uno nuovo, o staccato questo."""
         prima = collections.deque(maxlen=12)  # 0,36 s prima dell'inizio: la prima sillaba non si perde
         ultimi = collections.deque(maxlen=10)  # 0,3 s: l'inizio di chi le parla sopra
         frase: list[bytes] = []
         registrando, parlato_di_fila, silenzio, durante = False, 0, 0, False
         sopra, sotto = False, 0  # una richiesta detta sopra di lei; blocchi di fila più bassi della sua eco
         eco, parlava = Eco(), False
+        blocchi = 0
         while True:
-            dati = arrivi.get()
+            try:
+                dati = arrivi.get(timeout=4)
+            except queue.Empty:
+                raise OSError("il microfono non manda più niente, forse è stato staccato") from None
+            blocchi += 1
+            if self.finto:
+                if livello(dati) > 0.0004:  # il microfono finto dà silenzio puro, finché nessun programma ci parla
+                    self.suono_da = time.time()
+                if blocchi % 130 == 0 and ingressi() != visti:  # circa ogni 4 secondi: ne è arrivato uno vero?
+                    return
             if not self.attivo and not self.mani():  # spento: solo i comandi del modello, finché le mani lavorano
                 registrando, frase, parlato_di_fila, sopra = False, [], 0, False
                 prima.clear()

@@ -35,7 +35,10 @@ def _microfono() -> tuple[str, str]:
     if not o.orecchio.attivo:
         return ATTENZIONE, "L'ascolto continuo è spento: riaccendilo con il pulsante «Ascolto continuo»."
     in_uso = o.orecchio.microfono or predefinito
-    if any(v in predefinito.lower() for v in o.VIRTUALI):
+    if o.orecchio.finto and not o.orecchio.sente():
+        return PROBLEMA, (f"{o.SENZA_MICROFONO}: c'è solo «{in_uso}», che è di un programma e dà silenzio. Collega il tuo: "
+                          "lo uso da sola in pochi secondi. Intanto puoi parlarmi dal telefono.")
+    if o.virtuale(predefinito):
         return ATTENZIONE, (f"Il microfono predefinito di Windows è un cavo virtuale («{predefinito}»): io ascolto "
                             f"comunque «{in_uso}», ma gli altri programmi no. Rimetti il tuo in Impostazioni → "
                             "Sistema → Audio → Input.")

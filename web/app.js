@@ -1618,13 +1618,16 @@ function vocePerMani(dove, suStato) {
     const r = await post('/api/mani', { azione, dove }).catch(() => null);
     if (!vivo) return;
     if (r && r.voce === undefined) suStato(false, 'La voce arriva dopo il prossimo riavvio di Morgana');
+    else if (r?.perche) suStato(false, r.perche);
     else if (!r?.voce && continuo) suStato(true);  // ascolta la pagina, non il programma
     else suStato(!!r?.voce, 'Non sento il microfono');
   };
   batti('attiva');
+  ribattiVoce = () => batti('viva');  // il telefono che fa da fotocamera ha acceso o spento il suo microfono
   const timer = setInterval(() => batti('viva'), 20000);
-  return () => { vivo = false; clearInterval(timer); post('/api/mani', { azione: 'spegni' }).catch(() => {}); };
+  return () => { vivo = false; clearInterval(timer); ribattiVoce = null; post('/api/mani', { azione: 'spegni' }).catch(() => {}); };
 }
+let ribattiVoce = null;
 let fraseMani = null;  // chi esegue le frasi adesso: l'argilla o l'ologramma aperto
 function voceMani(d) {
   if (!fraseMani) return;
@@ -3386,6 +3389,7 @@ function collegaWS() {
       return;
     }
     if (d.tipo === 'mani_voce') { voceMani(d); return; }  // un comando detto mentre le mani lavorano
+  if (d.tipo === 'mani_sente') { ribattiVoce?.(); return; }
     if (d.tipo === 'ascolto' && orecchioPc) {  // il PC ha sentito una frase: sta elaborando
       // non la zittiamo qui: se arriva una risposta nuova, quella sì la interrompe (risposta_vocale)
       if (inRiproduzione) return;
@@ -3589,7 +3593,7 @@ async function avvioVisore() {
     const ws = new WebSocket(`ws://${location.host}/ws`);
     let ping;
     ws.onopen = () => { ping = setInterval(() => ws.readyState === 1 && ws.send('ping'), 25000); };
-    ws.onmessage = (e) => { const d = JSON.parse(e.data); if (d.tipo === 'visore') mostra(d.ui); else if (d.tipo === 'mani_voce') voceMani(d); };
+    ws.onmessage = (e) => { const d = JSON.parse(e.data); if (d.tipo === 'visore') mostra(d.ui); else if (d.tipo === 'mani_voce') voceMani(d); else if (d.tipo === 'mani_sente') ribattiVoce?.(); };
     ws.onclose = () => { clearInterval(ping); setTimeout(collega, 3000); };
   };
   collega();

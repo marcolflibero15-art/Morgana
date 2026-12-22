@@ -57,6 +57,8 @@
     #rivedi button { min-height: 48px; padding: 0 22px; border-radius: 24px; border: 1px solid rgba(168, 85, 247, .5); font: inherit;
                      font-size: 15px; color: #fff; background: rgba(60, 40, 100, .55); }
     #rivedi #vabene { background: linear-gradient(135deg, #7c3aed, #c026d3); border-color: transparent; }
+    .basso:has(#riprova:not([hidden])) #voce { display: none; }  /* cinque tasti non ci stanno */
+    #voce.acceso { border-color: #67e8f9; box-shadow: 0 0 16px rgba(103, 232, 249, .35); }
     [hidden] { display: none !important; }
   </style>
 </head>
@@ -80,6 +82,7 @@
   <div class="basso">
     <button class="tasto" id="cambia" title="Usa l'altra fotocamera"><i>🔄</i><span>Cambia</span></button>
     <button class="tasto forte" id="foto3d" title="Scatta una foto di un oggetto o di una persona: il PC ne fa un modello 3D"><i>📸</i><span>Fanne un 3D</span></button>
+    <button class="tasto" id="voce" aria-pressed="true"><i>🎙️</i><span>Voce</span></button>
     <button class="tasto" id="riprova" title="Ricollegati al PC" hidden><i>🔁</i><span>Riprova</span></button>
     <button class="tasto" id="smetti" title="Spegni e torna indietro"><i>⏹</i><span>Smetti</span></button>
   </div>

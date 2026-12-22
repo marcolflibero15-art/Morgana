@@ -1490,8 +1490,18 @@ async def _comando_mani(audio, durante=False) -> bool:
         return False
     testo = await asyncio.to_thread(ascolto.trascrivi_comando, audio, voce_mani.suggerimento(dove))
     comando = voce_mani.capisci(testo, dove) or voce_mani.capisci_male(testo, dove)
-    if not comando:
-        return False
+    return bool(comando) and await _comanda_modello(testo, comando, dove, durante)
+
+
+_ultimo_comando_mani = {"id": "", "quando": 0.0, "da": ""}
+_orecchio_telefono = {"fino": 0.0}  # il telefono che fa da fotocamera sta ascoltando i comandi
+
+
+async def _comanda_modello(testo: str, comando: dict, dove: str, durante=False, da: str = "pc") -> bool:
+    """La frase capita va alla pagina del modello. False: non era per lui."""
+    ultimo = _ultimo_comando_mani
+    if comando.get("id") and comando["id"] == ultimo["id"] and da != ultimo["da"] and time.time() - ultimo["quando"] < 3:
+        return True  # la stessa frase sentita da tutti e due i microfoni: vale una volta
     parla = durante not in (False, "mani") or time.time() < orecchio.parla_fino + 1
     if parla and voce_mani.normale(testo) in voce_mani.normale(_parole_dette_di_recente(20)):
         return False  # l'ha appena detto lei: è la sua voce dalle casse
@@ -1500,8 +1510,20 @@ async def _comando_mani(audio, durante=False) -> bool:
     await avvisi.invia_al_pc({"tipo": "mani_voce", "dove": dove, "frase": voce_mani.normale(testo), **comando})
     if "id" not in comando:
         return False  # solo «forse volevi dire»: la frase continua per la sua strada
-    log.info("Comando per il modello: «%s» (%s)", testo, comando["id"])
+    ultimo.update(id=comando["id"], quando=time.time(), da=da)
+    log.info("Comando per il modello%s: «%s» (%s)", " dal telefono" if da != "pc" else "", testo, comando["id"])
     return True
+
+
+def _voce_per_mani() -> dict:
+    """Se qualcuno sente i comandi a voce per il modello e, se no, perché."""
+    from .orecchio import SENZA_MICROFONO
+
+    if not ascolto.disponibile():
+        return {"voce": False, "perche": "Il riconoscimento della voce non è pronto"}
+    if (config.ASCOLTO_PC and orecchio.sente()) or time.time() < _orecchio_telefono["fino"]:
+        return {"voce": True}
+    return {"voce": False, "perche": SENZA_MICROFONO if config.ASCOLTO_PC else ""}
 
 
 async def _lavora(audio, per_me: bool = False):
@@ -1636,20 +1658,27 @@ async def api_mani(request: Request, dati: dict):
         voce_mani.attiva(dove)
         if azione == "attiva":
             await asyncio.to_thread(mani.esegui, azione)
-        sente = config.ASCOLTO_PC and bool(orecchio.microfono) and ascolto.disponibile()
-        return {"ok": True, "voce": sente}
+        return {"ok": True, **_voce_per_mani()}
     return await asyncio.to_thread(mani.esegui, azione, x, y, bool(dati.get("prova")), valore)
 
 
 @app.get("/api/mani/frase")
-async def api_mani_frase_pronta():
-    return {"ok": ascolto.disponibile()}
+async def api_mani_frase_pronta(sento: int = -1):
+    """Il telefono chiede se i comandi si possono dire. Quando fa da fotocamera al PC lo ripete ogni pochi secondi: `dove`
+    dice se c'è un modello tra le mani, `sento` se il suo microfono è acceso."""
+    if sento >= 0:
+        prima = time.time() < _orecchio_telefono["fino"]
+        _orecchio_telefono["fino"] = time.time() + 12 if sento else 0.0
+        if prima != bool(sento):
+            await avvisi.invia_al_pc({"tipo": "mani_sente"})
+    return {"ok": ascolto.disponibile(), "dove": voce_mani.dove()}
 
 
 @app.post("/api/mani/frase")
 async def api_mani_frase(request: Request, dove: str = "o"):
     """Una frase breve sentita dal telefono mentre le mani comandano l'ologramma davanti alla sua fotocamera: si capisce
-    qui sul PC, senza mandare niente online, e torna il comando (o niente)."""
+    qui sul PC, senza mandare niente online, e torna il comando (o niente). `dove` = "pc": il telefono fa da fotocamera e
+    il modello è sullo schermo del PC, quindi il comando va lì."""
     import io
 
     import numpy as np
@@ -1670,9 +1699,17 @@ async def api_mani_frase(request: Request, dove: str = "o"):
     if frequenza != 16000:
         campioni = np.interp(np.arange(0, len(campioni), frequenza / 16000), np.arange(len(campioni)), campioni)
         campioni = campioni.astype(np.float32)
-    dove = "a" if dove == "a" else "o"
+    sul_pc = dove == "pc"
+    dove = voce_mani.dove() if sul_pc else "a" if dove == "a" else "o"
+    if not dove:
+        return {}
     testo = await asyncio.to_thread(ascolto.trascrivi_comando, campioni, voce_mani.suggerimento(dove))
     comando = voce_mani.capisci(testo, dove) or voce_mani.capisci_male(testo, dove)
+    if comando and sul_pc and not await _comanda_modello(testo, comando, dove, da="telefono"):
+        if comando.get("id") == "fermo":
+            await _ferma_tutto("stop dal telefono")  # stava parlando: «fermo» è per lei
+        elif "id" in comando:
+            return {}  # la sua voce, sentita dal telefono
     return {"frase": voce_mani.normale(testo), **comando} if comando else {}
 
 

@@ -139,6 +139,7 @@
     dalVivo = true;
     $('#riprova').hidden = true;
     stato('Il PC vede la fotocamera: muovi le mani davanti al telefono.', 'dal-vivo');
+    setTimeout(seguiVoce, 1200);
   }
   // La finestra sul PC si è chiusa: la fotocamera resta pronta per la prossima, come una webcam collegata
   function finita() {
@@ -350,12 +351,53 @@
     }
   }
 
+  // --- 🎙️ I comandi a voce ------------------------------------------------------------------------------------------------
+  // Le mani lavorano davanti al telefono, che è la cosa più vicina a chi parla: finché sul PC c'è un modello tra le mani,
+  // sente lui «più grande», «gonfia», «annulla»… Le frasi vanno solo al PC, che le capisce da sé. Il tasto lo spegne.
+  const VOCE = 'fotocamera_voce';
+  const leggi = () => { try { return localStorage.getItem(VOCE) !== 'no'; } catch { return true; } };
+  let vuoleVoce = leggi(), orecchio = null, apre = false, detta = false;
+  function tastoVoce(perche = '') {
+    const b = $('#voce'), acceso = !!orecchio;
+    b.setAttribute('aria-pressed', String(vuoleVoce));
+    b.classList.toggle('acceso', acceso);
+    b.querySelector('i').textContent = vuoleVoce ? '🎙️' : '🔇';
+    b.querySelector('span').textContent = !vuoleVoce ? 'Voce spenta' : acceso ? 'Ti sento' : 'Voce';
+    b.title = perche || (vuoleVoce ? 'Sento i comandi a voce mentre modelli: tocca per spegnere' : 'Tocca per comandare anche a voce');
+  }
+  function zitto() { orecchio?.ferma(); orecchio = null; tastoVoce(); }
+  async function seguiVoce() {
+    let r = null;
+    if (dalVivo && !chiusa) r = await json(`/api/mani/frase?sento=${orecchio ? 1 : 0}`).catch(() => null);
+    const serve = !!(r?.ok && r.dove && vuoleVoce && dalVivo && !chiusa);
+    if (!serve) { if (orecchio) { zitto(); json('/api/mani/frase?sento=0').catch(() => {}); } return; }
+    if (orecchio || apre) return;
+    apre = true;
+    try {
+      const { orecchioMani } = await import('/static/orecchio_mani.js');
+      const o = await orecchioMani({ dove: 'pc', suFrase: (d) => {
+        if (d.id) { nota(`🎙️ «${d.frase}»`, 2); try { navigator.vibrate?.(12); } catch { /* niente vibrazione */ } } else if (d.forse) nota(`🎙️ Forse volevi dire «${d.forse}»?`, 3);
+      } });
+      if (chiusa || !dalVivo || !vuoleVoce) { o.ferma(); return; }
+      orecchio = o; tastoVoce();
+      if (!detta) { detta = true; nota('🎙️ Con le mani occupate dillo: «più grande», «gira a destra», «annulla»…', 6); }
+      json('/api/mani/frase?sento=1').catch(() => {});
+    } catch (e) { vuoleVoce = false; tastoVoce(e?.message || ''); nota(`🎙️ ${e?.message || 'Non riesco a sentirti'}.`, 6); } finally { apre = false; }
+  }
+  $('#voce').onclick = () => {
+    vuoleVoce = !vuoleVoce;
+    try { localStorage.setItem(VOCE, vuoleVoce ? 'si' : 'no'); } catch { /* vale per questa volta */ }
+    if (!vuoleVoce) { zitto(); json('/api/mani/frase?sento=0').catch(() => {}); } else { tastoVoce(); seguiVoce(); }
+  };
+  tastoVoce();
+  setInterval(seguiVoce, 4000);
+
   async function tieniAcceso() {
     try { blocco = await navigator.wakeLock?.request('screen'); } catch { /* lo schermo si spegnerà da solo */ }
   }
   function smetti() {
     allaFinestra({ fine: true });
-    chiusa = true; giro++;
+    chiusa = true; giro++; zitto();
     chiudiCollegamento();
     flusso?.getTracks().forEach((t) => t.stop());
     blocco?.release?.().catch(() => {});
@@ -380,7 +422,7 @@
   $('#riprova').onclick = () => (flusso ? collega() : avvia());
   $('#smetti').onclick = () => smetti();
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && !chiusa) tieniAcceso(); });
-  addEventListener('pagehide', () => { if (!chiusa) { allaFinestra({ fine: true }); chiusa = true; chiudiCollegamento(); } });
+  addEventListener('pagehide', () => { if (!chiusa) { allaFinestra({ fine: true }); chiusa = true; zitto(); chiudiCollegamento(); } });
   addEventListener('orientationchange', () => setTimeout(girato, 800));
 
   async function avvia() {
@@ -395,6 +437,6 @@
     if (video.videoWidth >= video.videoHeight) nota('Appoggia il telefono davanti a te: sul PC vedi quello che vede lui e le tue mani comandano il modello.', 9);
     collega();
   }
-  window.__fotocamera = { riserva, MISURE, scatta, girata, comeIlVideo, get gira() { return gira; }, get dalVivo() { return dalVivo; }, get ws() { return ws; }, get pc() { return pc; } };  // per le prove
+  window.__fotocamera = { riserva, MISURE, scatta, girata, comeIlVideo, get gira() { return gira; }, get dalVivo() { return dalVivo; }, get ws() { return ws; }, get pc() { return pc; }, get orecchio() { return orecchio; } };  // per le prove
   avvia();
 })();
