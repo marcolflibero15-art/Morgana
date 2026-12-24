@@ -8,7 +8,7 @@ export async function prepara() {
   const tutta = (x) => new RegExp(`^(?:${x})$`), testa = (x) => new RegExp(`^(?:${x})`), coda = (x) => new RegExp(`(?:${x})$`);
   regole = { prima: testa(r.prima), dopo: coda(r.dopo), poco: testa(r.poco), pocoDopo: coda(r.poco_dopo), molto: testa(r.molto), moltoDopo: coda(r.molto_dopo),
     questo: new RegExp(r.pezzo.questo), pezzo: new RegExp(`^${r.pezzo.articoli}(.+?)${r.pezzo.coda}$`), verbi: r.pezzo.verbi.map((v) => ({ id: v.id, re: new RegExp(`^(?:${v.re}) (.+)$`) })),
-    pocoDentro: new RegExp(r.poco_dentro), moltoDentro: new RegExp(r.molto_dentro),
+    attese: r.attese, pocoDentro: new RegExp(r.poco_dentro), moltoDentro: new RegExp(r.molto_dentro),
     comandi: r.comandi.map((c) => ({ ...c, tutta: tutta(c.re) })) };
   return regole;
 }

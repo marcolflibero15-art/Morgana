@@ -3414,7 +3414,7 @@ function suMani(risultato, quando = performance.now()) {  // quando: l'istante d
   if (!maniAccese || document.visibilityState !== 'visible') disegnaMani(mani);  // (senza il ciclo dello schermo)
   const tracce = lettoreMani.leggi(mani, adesso);
   for (const m of mani) m.pinza = m.stato === 'pinza';
-  vive = intesa.leggi(tracce, adesso);
+  vive = intesa.leggi(tracce, adesso); if (vive.some((h) => h.vista)) ultimaMano = adesso;
   for (const m of mani) if (m.gesto === 'Pointing_Up') Object.assign(ultimoDito, { x: m.indice.x, y: m.indice.y, t: adesso });
   const fanno = intesa.fanno(), prese = [...intesa.opere.values()].some((o) => !['riposo', 'tocca'].includes(o.tipo));
   if (!fanno.length && premiTasto(mani.find((m) => !m.pinza && m.gesto === 'Pointing_Up') || mani[0], adesso)) { segnaGesti('dito'); nomeInVolo(null); return; }
@@ -3443,7 +3443,7 @@ function nelVerso(w) {
 // e lui gira; chiusa, ce l'ha in mano (lo sposta, col polso lo inclina); due mani ai lati lo fanno grande e piccolo, chiuse lo
 // aprono nei suoi pezzi; due dita (o la mano intera, quando sono staccati) prendono un pezzo. Qui c'è solo che cosa succede
 const lettoreMani = lettoreGesti();
-let vive = [], due = null;
+let vive = [], due = null, ultimaMano = -1e9;
 const comandabile = () => !robot && !indossa && vista !== 'parete' && !renderer.xr.isPresenting;
 const centroVisto = new THREE.Vector3();
 function cerchioFigura() {  // dove sta la figura sullo schermo (r = 0: adesso le mani fanno altro)
@@ -3817,7 +3817,7 @@ function sentita(d) {  // una frase capita (o quasi)
   if (d.id === 'no') { if (comandoVoce(d)) suggerisci('↩️ Come non detto.', 2); return; }
   if (d.id) { leggenda?.detta(d.frase || ''); suggerisci(`🎙️ «${d.frase}»`, 1.6); comandoVoce(d); } else if (d.forse) suggerisci(`🎙️ Forse volevi dire «${d.forse}»?`, 2.5);
 }
-function statoVoce(si, perche) { voceDi = [si, perche]; leggenda?.microfono(si, perche); }
+function statoVoce(si, perche, azione) { voceDi = [si, perche, azione]; leggenda?.microfono(si, perche, azione); }
 
 // indossato: dal gomito (stimato: il braccio continua oltre il polso) alla punta del medio, oppure solo sulla mano
 function aggiornaIndossa(m) {
@@ -3992,14 +3992,16 @@ function diciPezzi() {
   const nomi = nomiPezzi(), k = nomi.join('|');
   if (k !== pezziDettiAlPc) { pezziDettiAlPc = k; parent.postMessage({ tipo: 'pezzi_ologramma', pezzi: nomi }, location.origin); }
 }
-async function ascoltaQui() {  // dal telefono: le frasi le sente lui e le capisce il PC (niente esce dai tuoi dispositivi)
+function accendiVoceSola(voceSola, si) { voceSola(si); orecchioQui?.ferma(); orecchioQui = null; if (maniAccese) ascoltaQui(); }
+async function ascoltaQui() {  // dal telefono: le frasi le sente lui e le capisce il PC (niente esce dai tuoi dispositivi); senza PC, vedi orecchio_mani.js
   statoVoce(false, 'Tra un attimo ti sento');
+  let voceSola;
   try {
-    const { orecchioMani } = await import('./orecchio_mani.js');
-    const o = await orecchioMani({ dove: 'o', suFrase: sentita, pezzi: nomiPezzi });
+    const m = await import('./orecchio_mani.js'); voceSola = m.voceSola;
+    const o = await m.orecchioMani({ dove: 'o', suFrase: sentita, pezzi: nomiPezzi, vede: () => performance.now() - ultimaMano < 6000, avvisa: suggerisci });
     if (!maniAccese || orecchioQui) { o.ferma(); return; }
-    orecchioQui = o; statoVoce(true);
-  } catch (e) { statoVoce(false, e?.message || 'Non ti sento'); }
+    orecchioQui = o; statoVoce(true, o.sola ? 'con Groq' : '', o.sola ? { testo: 'Spegni', fai: () => accendiVoceSola(voceSola, false) } : null);
+  } catch (e) { statoVoce(false, e?.message || 'Non ti sento', e?.accendi ? { testo: '🎙️ Accendi', fai: () => accendiVoceSola(voceSola, true) } : null); }
 }
 function fermaMani() {
   clearInterval(timerMani); maniAccese = false; segna('#b-mani', false); $('#gesto').textContent = '';
@@ -4496,6 +4498,18 @@ function mostraPezzoDiNome(nome) {  // «fammi vedere il palmo»: lo trova (anch
 // I file STL non hanno nomi («Pezzo 1, 2…»). La pagina fa un'immagine sola, nel riquadro 0 il modello intero e negli
 // altri lo stesso modello con un pezzo alla volta in arancione (i pezzi piccoli da vicino); il PC la fa guardare a un
 // cervello che vede e conserva la risposta, così la volta dopo arriva subito. Senza PC restano i nomi del file.
+// le schede dei suoi componenti: è un modello di Morgana, quindi si conoscono già (anche senza PC)
+const SCHEDE_BRACCIO = {
+  'Attacco del gomito': { materiale: 'Alluminio anodizzato', funzionamento: 'Scarica sul gomito il peso di tutto il braccio; l\'anello lo tiene centrato mentre ruota.', smontaggio: 'Si toglie per ultimo: prima si alleggerisce il braccio, poi si allentano le viti dell\'anello.', fissaggio: 'Anello con sei viti M4', attenzione: 'Sostieni il braccio con l\'altra mano mentre lo sviti.' },
+  'Struttura': { materiale: 'Alluminio, profilo cavo', funzionamento: 'È il telaio: gli altri pezzi si fissano a lei e dentro passano i cavi.', smontaggio: 'Prima si staccano i pistoni e gli anelli, poi si sfila dall\'attacco tenendola dritta.', fissaggio: 'Quattro viti a brugola M5 sull\'attacco', attenzione: 'Dentro ci sono i cavi dei motori: scollegali prima di tirare.' },
+  'Anelli': { materiale: 'Acciaio inossidabile', funzionamento: 'Tengono i pistoni alla stessa distanza dal centro, così spingono tutti allo stesso modo.', smontaggio: 'Si apre la fascetta di lato e si fanno scorrere lungo la struttura.', fissaggio: 'Fascetta con una vite ciascuno' },
+  'Pistoni': { materiale: 'Acciaio cromato', funzionamento: 'Sono tre e lavorano insieme: allungandosi in modo diverso piegano il polso in ogni direzione.', smontaggio: 'Si toglie il perno in basso, poi quello in alto, uno alla volta.', fissaggio: 'Un perno con copiglia per ogni estremità', attenzione: 'Scarica la pressione prima di toccarli: possono scattare.', curiosita: 'Tre pistoni bastano per orientare un piano in qualunque verso, come il tavolo di un simulatore di volo.' },
+  'Snodo del polso': { materiale: 'Acciaio temprato', funzionamento: 'Una sfera nella sua sede: lascia inclinare il polso ma non lo fa sfilare.', smontaggio: 'Si svita la ghiera e la sfera esce dalla sede con una leggera pressione.', fissaggio: 'Ghiera filettata', attenzione: 'Rimettilo con un velo di grasso, se no si consuma.' },
+  'Polso': { materiale: 'Alluminio', funzionamento: 'Fa ruotare la mano su sé stessa con un motore e un riduttore.', smontaggio: 'Si tolgono le viti attorno al bordo e si sfila verso l\'alto.', fissaggio: 'Sei viti M3 attorno al bordo', attenzione: 'Non girarlo a forza a motore spento: il riduttore si rovina.' },
+  'Palmo': { materiale: 'Fibra di carbonio con telaio in alluminio', funzionamento: 'Contiene i motorini delle dita, uno per dito, e la scheda che li comanda.', smontaggio: 'Si apre il guscio, si scollega il cavo piatto e si sfila dal polso.', fissaggio: 'Quattro viti M3 sul dorso', attenzione: 'Il cavo piatto è delicato: si tira dal connettore, non dal filo.' },
+  'Dita': { materiale: 'Nylon rinforzato, con punte in gomma', funzionamento: 'Ogni dito ha tre falangi tirate da un cavetto, come un tendine: tirando si chiude, la molla lo riapre.', smontaggio: 'Si allenta il cavetto nel palmo, poi si toglie il perno alla base del dito.', fissaggio: 'Un perno per dito, alla base', attenzione: 'Tieni le tue dita lontane mentre si chiudono.', curiosita: 'Anche nella tua mano i muscoli che chiudono le dita stanno quasi tutti nell\'avambraccio, e tirano dei tendini.' },
+};
+const TUTTO_BRACCIO = { materiale: 'Soprattutto alluminio e acciaio, dita in nylon', funzionamento: 'I tre pistoni inclinano il polso, un motore lo fa ruotare e cinque cavetti chiudono le dita.', attrezzi: 'Chiavi a brugola da 2,5 a 4 mm, pinza per copiglie', consiglio: 'Si smonta dall\'alto: prima dita e palmo, poi polso e pistoni, per ultimo l\'attacco', attenzione: 'Togli corrente e pressione prima di cominciare.', parti: [] };
 const FUNZIONI_BRACCIO = {
   'Attacco del gomito': "Si aggancia all'avambraccio e regge il peso di tutto il braccio.",
   'Struttura': 'La spina dorsale del braccio: tiene insieme tutti gli altri pezzi.',
@@ -4646,7 +4660,9 @@ async function riconosciPezzi(url) {
   if (url === 'braccio') {  // il braccio robotico è di Morgana: i suoi pezzi li conosce già
     applicaPezzi({ oggetto: { nome: NOME_BRACCIO, funzione: 'Un braccio robotico da indossare, con la mano che copia la tua.' },
                    pezzi: modello.pezzi.map((p, i) => ({ n: i + 1, nome: p.nome, funzione: FUNZIONI_BRACCIO[p.nome] || '' })) });
-    return;
+    modello.schede = new Map(Object.entries(SCHEDE_BRACCIO).map(([n, s]) => [n.toLowerCase(), s])); modello.schedaTutto = TUTTO_BRACCIO;
+    if (scelto) riempiScheda(scelto); else if (guida) scriviGuida();
+    aggiornaInfo(); return;
   }
   if (modello.componenti) {  // progettato a componenti: nomi, funzioni e schede sono nel file
     const o = modello.componenti;

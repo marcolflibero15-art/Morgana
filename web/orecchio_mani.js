@@ -1,5 +1,6 @@
 // L'orecchio della pagina mentre le mani lavorano davanti alla fotocamera del telefono: sente le frasi brevi e le fa capire
 // al PC (il primo ascolto, quello che non manda niente online). Le frasi lunghe si buttano: non sono comandi.
+// Sul telefono senza PC le scrive Groq, come i vocali: solo se l'utente l'ha acceso, e solo mentre si vedono le mani.
 const ONDA = 16000, BLOCCO = 1024, PRIMA = 5, SILENZIO = 6, MASSIMO = 5;  // blocchi da 64 ms; secondi
 
 export function inWav(pezzi, frequenza) {
@@ -30,9 +31,39 @@ export function divisore({ suFrase, blocchiMassimi }) {
   };
 }
 
-export async function orecchioMani({ dove, suFrase, pezzi: nomi = () => [] }) {  // nomi(): come si chiamano i pezzi del modello, adesso
+const SOLA = 'mani_voce_sola', AL_MINUTO = 15;
+export function voceSola(si) { try { if (si === undefined) return localStorage.getItem(SOLA) === 'si'; localStorage.setItem(SOLA, si ? 'si' : 'no'); } catch { /* niente memoria */ } return !!si; }
+const chiaveSola = () => { try { return JSON.parse(localStorage.getItem('morgana_chiavi') || 'null')?.groq || ''; } catch { return ''; } };
+// chi capisce la frase quando non c'è il PC: Groq la scrive, le regole della pagina dicono che comando è
+async function senzaPc({ dove, nomi, vede, avvisa }) {
+  const chiave = chiaveSola();
+  if (!chiave) throw new Error('Per la voce qui serve il PC acceso');
+  if (!voceSola()) throw Object.assign(new Error('Senza PC la voce va a Groq'), { accendi: true });
+  const v = await import('./voce_mani.js'), regole = await v.prepara(), mandate = [];
+  let fermo = 0;
+  return async (audio) => {
+    const adesso = Date.now(); while (mandate.length && adesso - mandate[0] > 60000) mandate.shift();
+    if (!vede() || adesso < fermo || mandate.length >= AL_MINUTO) return null;  // nessuna mano davanti: non sta parlando al modello
+    mandate.push(adesso);
+    const pezzi = nomi(), modulo = new FormData();
+    modulo.append('file', new Blob([audio], { type: 'audio/wav' }), 'frase.wav'); modulo.append('model', 'whisper-large-v3'); modulo.append('language', 'it'); modulo.append('temperature', '0'); modulo.append('response_format', 'verbose_json');
+    modulo.append('prompt', regole.attese[dove] + (pezzi.length ? ` Pezzi: ${[...new Set(pezzi.map((n) => n.replace(/\s+\d+(-\d+)?$/, '').toLowerCase()))].slice(0, 14).join(', ')}.` : ''));
+    const r = await fetch('https://api.groq.com/openai/v1/audio/transcriptions', { method: 'POST', headers: { Authorization: `Bearer ${chiave}` }, body: modulo, signal: AbortSignal.timeout(8000) });
+    if (r.status === 429) { fermo = Date.now() + 30000; avvisa('🎙️ Troppe frasi di fila: ti risento tra mezzo minuto.'); return null; }
+    if (r.status === 401) { fermo = Infinity; avvisa('🎙️ La chiave di Groq non va più: la voce qui è spenta.'); return null; }
+    if (!r.ok) return null;
+    const d = await r.json(), incerta = (d.segments || []).some((s) => s.no_speech_prob > 0.5 || s.avg_logprob < -1);
+    const c = incerta ? null : v.capisci(d.text, dove, pezzi);
+    return c && { ...c, frase: v.normale(d.text) };
+  };
+}
+
+// pezzi(): come si chiamano i pezzi del modello, adesso; vede(): si vedono le mani? (dove non c'è, senza PC non si ascolta)
+export async function orecchioMani({ dove, suFrase, pezzi: nomi = () => [], vede = null, avvisa = () => {} }) {
   const pronto = await fetch('/api/mani/frase').then((r) => (r.ok ? r.json() : null)).catch(() => null);
-  if (!pronto?.ok) throw new Error('Per la voce qui serve il PC acceso');
+  if (!pronto?.ok && !vede) throw new Error('Per la voce qui serve il PC acceso');
+  const capita = pronto?.ok ? (audio) => fetch(`/api/mani/frase?dove=${dove}&pezzi=${encodeURIComponent(nomi().slice(0, 40).join('|'))}`, { method: 'POST', headers: { 'Content-Type': 'audio/wav' }, body: audio }).then((r) => r.json())
+    : await senzaPc({ dove, nomi, vede, avvisa });
   let flusso;
   try { flusso = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true } }); } catch { throw new Error('Il microfono non è permesso'); }
   let ctx; try { ctx = new AudioContext({ sampleRate: ONDA }); } catch { ctx = new AudioContext(); }
@@ -45,11 +76,11 @@ export async function orecchioMani({ dove, suFrase, pezzi: nomi = () => [] }) { 
     async suFrase(pezzi) {
       if (occupato || !vivo) return;
       occupato = true;
-      const d = await fetch(`/api/mani/frase?dove=${dove}&pezzi=${encodeURIComponent(nomi().slice(0, 40).join('|'))}`, { method: 'POST', headers: { 'Content-Type': 'audio/wav' }, body: inWav(pezzi, ctx.sampleRate) }).then((r) => r.json()).catch(() => null);
+      const d = await capita(inWav(pezzi, ctx.sampleRate)).catch(() => null);
       occupato = false;
       if (vivo && d && (d.id || d.forse)) suFrase(d);
     },
   });
   nodo.onaudioprocess = (e) => { if (vivo) dividi(new Float32Array(e.inputBuffer.getChannelData(0))); };
-  return { ferma() { vivo = false; nodo.onaudioprocess = null; flusso.getTracks().forEach((t) => t.stop()); ctx.close().catch(() => {}); } };
+  return { sola: !pronto?.ok, ferma() { vivo = false; nodo.onaudioprocess = null; flusso.getTracks().forEach((t) => t.stop()); ctx.close().catch(() => {}); } };
 }

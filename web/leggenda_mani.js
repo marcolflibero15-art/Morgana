@@ -9,7 +9,7 @@ const STILE = `
 @keyframes lm-giu { from { transform: translateY(-14px); opacity: 0; } }
 .lm[hidden], .lm-apri[hidden] { display: none !important; }
 .lm button { font: inherit; color: inherit; cursor: pointer; }
-.lm-riga { display: flex; align-items: center; gap: 4px 12px; margin-right: 38px; min-height: 30px; flex-wrap: wrap; } .lm-titolo { margin: 0 0 0 2px; font-weight: 600; font-size: 13.5px; flex: 1 1 240px; }
+.lm-riga { display: flex; align-items: center; gap: 4px 9px; margin-right: 38px; min-height: 30px; flex-wrap: wrap; } .lm-titolo { margin: 0 0 0 2px; font-weight: 600; font-size: 13.5px; flex: 1 1 240px; }
 .lm-riga small { color: #cdbcf0; font-size: 12px; } .lm-riga.muta small { color: #fbbf24; }
 .lm-riga button { min-height: 30px; padding: 3px 12px; border-radius: 999px; border: 1px solid rgba(168, 130, 255, .4); background: rgba(255, 255, 255, .06); font-size: 12.5px; }
 .lm-piu { display: grid; gap: 7px; } .lm-piu[hidden] { display: none; }
@@ -51,7 +51,7 @@ export function leggendaMani({ contenitore, gesti, voci, tutte = [], chiave, tit
   el.className = `lm ${classe}`; el.setAttribute('aria-label', 'Le mani e la voce');
   apri.className = `lm-apri ${classe}`; apri.type = 'button'; apri.textContent = '❔ Esempi'; apri.title = 'Qualche idea di cosa fare con le mani e con la voce';
   const carta = (g) => `<div class="lm-g${imparati.has(g.id) ? ' fatto' : ''}" data-g="${g.id}"><i aria-hidden="true">${g.icona}</i><b>${testo(g.nome)}</b><small>${testo(g.cosa)}</small></div>`;
-  el.innerHTML = `<div class="lm-riga"><p class="lm-titolo">${testo(titolo)}</p><small></small><button type="button" class="lm-esempi" aria-expanded="false">Esempi</button></div>
+  el.innerHTML = `<div class="lm-riga"><p class="lm-titolo">${testo(titolo)}</p><small></small><button type="button" class="lm-voce" hidden></button><button type="button" class="lm-esempi" aria-expanded="false">Esempi</button></div>
     <div class="lm-piu" hidden><div class="lm-gesti">${gesti.map(carta).join('')}</div>
     <div class="lm-voci"><span>🎙️ Dillo:</span>${voci.map((v) => `<button type="button" data-frase="${testo(v)}">«${testo(v)}»</button>`).join('')}
       ${tutte.length ? '<button type="button" class="lm-tutte" aria-expanded="false">tutte le frasi</button>' : ''}</div>
@@ -95,10 +95,11 @@ export function leggendaMani({ contenitore, gesti, voci, tutte = [], chiave, tit
       const b = [...el.querySelectorAll('[data-frase]')].find((x) => x.dataset.frase === frase);
       b?.classList.add('ora'); clearTimeout(spegni); spegni = setTimeout(() => b?.classList.remove('ora'), 1200);
     },
-    microfono(si, perche = '') {
+    microfono(si, perche = '', azione = null) {  // azione: { testo, fai }, un tasto accanto (accendere o spegnere la voce)
+      const t = $('.lm-voce'); t.hidden = !azione; t.textContent = azione?.testo || ''; t.onclick = azione ? () => azione.fai() : null;
       $('.lm-voci').classList.toggle('muta', !si);
       $('.lm-voci > span').textContent = si ? '🎙️ Dillo:' : '🔇 Puoi toccare:';
-      $('.lm-riga').classList.toggle('muta', !si); $('.lm-riga small').textContent = si ? '🎙️ ti sento' : `🔇 ${perche || 'Non ti sento'}`;
+      $('.lm-riga').classList.toggle('muta', !si); $('.lm-riga small').textContent = si ? `🎙️ ti sento${perche ? ` ${perche}` : ''}` : `🔇 ${perche || 'Non ti sento'}`;
     },
     togli() { misura.disconnect(); el.remove(); apri.remove(); },
   };
