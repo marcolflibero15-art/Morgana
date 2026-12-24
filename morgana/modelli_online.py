@@ -139,17 +139,26 @@ def bordo_pulito(immagine) -> float:
     return vicini / len(cornice) + (0.1 if chiaro else 0.0)
 
 
-def _candidate_sync(cosa: str) -> list[dict]:
+def cerca_immagini(domanda: str, quante: int = 10) -> list[dict]:
+    """Le immagini trovate online (vuoto se non si riesce). I motori si provano uno alla volta: quello di prima ogni tanto rifiuta
+    la domanda, e un modello senza foto vere viene molto peggio."""
     from ddgs import DDGS
 
+    for motore in ("bing", "google", "brave", "duckduckgo"):
+        try:
+            trovate = DDGS(timeout=10).images(domanda, region="wt-wt", safesearch="moderate", max_results=quante, backend=motore)
+        except Exception as e:  # noqa: BLE001
+            log.info("Ricerca immagini «%s» su %s non riuscita: %s", domanda, motore, str(e)[:120])
+            continue
+        if trovate:
+            return trovate
+    return []
+
+
+def _candidate_sync(cosa: str) -> list[dict]:
     visti, candidate = set(), []
     for domanda in (f"{cosa} statue figure", f"{cosa} full body 3d render", f"{cosa} full body"):
-        try:
-            risultati = DDGS(timeout=10).images(domanda, region="wt-wt", safesearch="moderate", max_results=10)
-        except Exception as e:  # noqa: BLE001
-            log.info("Ricerca immagini «%s» non riuscita: %s", domanda, e)
-            continue
-        for r in risultati:
+        for r in cerca_immagini(domanda, 10):
             larghezza, altezza = int(r.get("width") or 0), int(r.get("height") or 0)
             if not r.get("image") or r["image"] in visti or min(larghezza, altezza) < 400:
                 continue
@@ -189,6 +198,43 @@ def _foglio(miniature: list) -> bytes:
         disegno.text((x + 9, y + 7), str(i + 1), fill="white", font_size=20)
     buffer = io.BytesIO()
     foglio.save(buffer, "JPEG", quality=85)
+    return buffer.getvalue()
+
+
+async def foglio_foto(cosa: str, quante: int = 8) -> bytes | None:
+    """Foto vere dell'oggetto (com'è fuori, da più lati, e smontato) in un foglio solo, per chi lo deve ricostruire in 3D."""
+    from PIL import Image
+
+    from . import rete_sicura
+
+    cosa = " ".join(re.sub(r"[_\n]+", " ", cosa or "").split())[:80]
+    if not cosa:
+        return None
+    esiti = await asyncio.gather(*(asyncio.to_thread(cerca_immagini, d, 8) for d in
+                                   (f"{cosa} product photo white background", f"{cosa} side view", f"{cosa} exploded view parts")), return_exceptions=True)
+    liste = [e for e in esiti if isinstance(e, list)]
+    scelte, viste = [], set()
+    for giro in range(8):  # un po' di ognuna: prima le foto pulite
+        for lista in liste:
+            if giro < len(lista) and lista[giro].get("image") and lista[giro]["image"] not in viste:
+                viste.add(lista[giro]["image"])
+                scelte.append(lista[giro])
+    if not scelte:
+        return None
+    async with rete_sicura.client(timeout=10, follow_redirects=True) as c:
+        prese = await asyncio.gather(*(_scarica_immagine(c, x.get("thumbnail") or x["image"], 4_000_000) for x in scelte[:quante + 6]), return_exceptions=True)
+    buone = [m.convert("RGB") for m in prese if not isinstance(m, BaseException) and min(m.size) >= 90][:quante]
+    if len(buone) < 2:
+        return None
+    lato, colonne = 340, 4
+    foglio = Image.new("RGB", (colonne * lato, math.ceil(len(buone) / colonne) * lato), "white")
+    for i, m in enumerate(buone):
+        k = (lato - 10) / max(m.size)
+        m = m.resize((max(1, round(m.width * k)), max(1, round(m.height * k))))
+        foglio.paste(m, ((i % colonne) * lato + (lato - m.width) // 2, (i // colonne) * lato + (lato - m.height) // 2))
+    buffer = io.BytesIO()
+    foglio.save(buffer, "JPEG", quality=84)
+    log.info("Foto vere per «%s»: %d", cosa, len(buone))
     return buffer.getvalue()
 
 

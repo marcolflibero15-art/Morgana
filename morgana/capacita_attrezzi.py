@@ -503,6 +503,16 @@ def _normali(v, f):
     return n / np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-12)
 
 
+# quanto è metallo, quanto è ruvido e quanto si vede attraverso
+FINITURE = {"metallo": (0.85, 0.3, 1), "lucido": (0.0, 0.18, 1), "satinato": (0.0, 0.45, 1), "opaco": (0.0, 0.8, 1), "gomma": (0.0, 0.95, 1),
+            "legno": (0.0, 0.7, 1), "vetro": (0.0, 0.06, 0.35), "luce": (0.0, 0.5, 1)}
+
+
+def _finitura(p):
+    detta = str(p.get("finitura") or "").lower().strip()
+    return next(((k, v) for k, v in FINITURE.items() if k in detta), ("", (0.1, 0.5, 1)))
+
+
 def glb(pezzi, oggetto=None):
     """I byte di un file 3D (GLB) con i pezzi separati, ognuno con il suo nome, a cosa serve e il suo colore. `oggetto`: le notizie
     sull'insieme, per i modelli in millimetri da smontare (vedi modello_a_pezzi.py); la «scheda» di un pezzo va con lui."""
@@ -524,16 +534,23 @@ def glb(pezzi, oggetto=None):
             continue
         n = _normali(v, f)
         v, n, f = v.astype("<f4"), n.astype("<f4"), f.astype("<u4")
-        a = len(accessi)
+        a, attributi = len(accessi), {}
+        tinte = p.get("tinte")  # un colore per ogni punto: un pezzo con scritte o particolari di un altro colore
         accessi += [{"bufferView": aggiungi(v, 34962), "componentType": 5126, "count": len(v), "type": "VEC3",
                      "min": v.min(0).tolist(), "max": v.max(0).tolist()},
                     {"bufferView": aggiungi(n, 34962), "componentType": 5126, "count": len(n), "type": "VEC3"},
                     {"bufferView": aggiungi(f.reshape(-1), 34963), "componentType": 5125, "count": f.size, "type": "SCALAR"}]
         colore = _colore(p.get("colore"))
         lineare = [round((int(colore[k:k + 2], 16) / 255) ** 2.2, 4) for k in (1, 3, 5)]
-        materiali.append({"pbrMetallicRoughness": {"baseColorFactor": lineare + [1], "metallicFactor": 0.1, "roughnessFactor": 0.5},
-                          "doubleSided": True})
-        maglie.append({"primitives": [{"attributes": {"POSITION": a, "NORMAL": a + 1}, "indices": a + 2,
+        if tinte is not None and len(tinte) == len(v):
+            accessi.append({"bufferView": aggiungi((np.asarray(tinte, float).clip(0, 1) ** 2.2).astype("<f4"), 34962), "componentType": 5126,
+                            "count": len(v), "type": "VEC3"})
+            attributi, lineare = {"COLOR_0": a + 3}, [1, 1, 1]
+        quale, (metallo, ruvido, pieno) = _finitura(p)
+        materiali.append({"pbrMetallicRoughness": {"baseColorFactor": lineare + [pieno], "metallicFactor": metallo, "roughnessFactor": ruvido},
+                          "doubleSided": True, **({"alphaMode": "BLEND"} if pieno < 1 else {}),
+                          **({"emissiveFactor": [min(1, x * 0.8) for x in lineare]} if quale == "luce" else {})})
+        maglie.append({"primitives": [{"attributes": {"POSITION": a, "NORMAL": a + 1, **attributi}, "indices": a + 2,
                                        "material": len(materiali) - 1}]})
         titolo = str(p.get("nome") or f"Pezzo {i + 1}").strip()[:40]
         nodi.append({"mesh": len(maglie) - 1, "name": titolo,

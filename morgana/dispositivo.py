@@ -208,6 +208,23 @@ def _disco() -> float:
     return round(shutil.disk_usage(cartella).free / 1024 ** 3)
 
 
+def finestra_sulla_potente() -> bool:
+    """La finestra di Morgana va disegnata dalla scheda video potente? Con lo schermo attaccato alla scheda madre Windows usa quella
+    piccola del processore: gli ologrammi andavano a scatti con una scheda grande ferma lì accanto. Non sui portatili (batteria)
+    e non se la scheda grande è già piena con la voce del PC."""
+    try:
+        schede = _schede_video()
+        grandi = [s for s in schede if not s["integrata"]]
+        if _portatile() or not grandi or len(grandi) == len(schede):
+            return False
+        from . import voce
+
+        return grandi[0]["gb"] >= (6 if voce.qwen_installata() else 4)
+    except Exception as e:  # noqa: BLE001 - non si sa: decide Windows, come prima
+        log.info("Schede video non lette: %s", e)
+        return False
+
+
 def _portatile() -> bool:
     import psutil
 

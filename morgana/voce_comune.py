@@ -241,6 +241,24 @@ def chiamata_di_morgana(intestazioni) -> bool:
     return ospite in ("127.0.0.1", "localhost", "::1")
 
 
+def server_unico(tipo, porta: int, gestore, attesa: float = 30):
+    """Il server sulla sua porta, uno solo per volta. Su Windows due programmi uguali possono prendersi la stessa porta senza
+    errori: la voce partiva due volte e riempiva la scheda video, e rallentava tutto. Se la porta è occupata si aspetta un poco
+    (quello di prima si sta chiudendo), poi questo si toglie di mezzo. Va chiamato prima di caricare i modelli."""
+    import time
+
+    tipo.allow_reuse_address = False
+    fine = time.time() + attesa
+    while True:
+        try:
+            return tipo(("127.0.0.1", porta), gestore)
+        except OSError:
+            if time.time() > fine:
+                print(f"la porta {porta} è già di un altro programma uguale: questo si chiude", flush=True)
+                os._exit(0)
+            time.sleep(0.5)
+
+
 def sorveglia_morgana(pid: int):
     """Quando Morgana si chiude, si chiude anche la voce (e libera la scheda video)."""
     kernel32 = ctypes.windll.kernel32

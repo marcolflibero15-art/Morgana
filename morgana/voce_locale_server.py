@@ -14,7 +14,7 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from voce_comune import (chiamata_di_morgana, codifica_utf8, niente_rallentamenti, precedenza_alla_voce,
-                         sorveglia_morgana)
+                         server_unico, sorveglia_morgana)
 
 codifica_utf8()
 parser = argparse.ArgumentParser()
@@ -750,7 +750,8 @@ if __name__ == "__main__":
     niente_rallentamenti()
     if args.genitore:
         threading.Thread(target=sorveglia_morgana, args=(args.genitore,), daemon=True).start()
+    server = server_unico(ThreadingHTTPServer, args.porta, Gestore)
     threading.Thread(target=libera_scheda_video, daemon=True).start()
     threading.Thread(target=chiudi_se_inutile, daemon=True).start()
     threading.Thread(target=scarica_mancanti, daemon=True).start()  # 3D e video, se mancano
-    ThreadingHTTPServer(("127.0.0.1", args.porta), Gestore).serve_forever()
+    server.serve_forever()

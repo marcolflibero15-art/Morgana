@@ -100,7 +100,7 @@ async def _chiedi(messaggi: list, solo: str = "", pazienza: float = PAZIENZA, **
                 return sul_pc
             if not _paziente.get() or time.time() - inizio > pazienza:
                 raise
-        libero = min((p.pausa_fino for n, p in llm.PROVIDERS.items() if n != "ollama" and (not solo or n in solo.split(","))), default=0)
+        libero = min((p.pausa_fino for n, p in llm.PROVIDERS.items() if n != "ollama" and (n in solo.split(",") if solo else not p.lento)), default=0)
         pausa = min(max(libero - time.time() + 1, 45), 900)
         log.info("Capacità: cervelli online occupati, riprovo tra %.0f s", pausa)
         if lavoro and not lavoro.get("aspetta"):

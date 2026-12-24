@@ -316,6 +316,6 @@ def rimanda(nome: str, argomenti: dict, ctx, motivo: str = "gioco") -> str:
     log.info("%s in sottofondo", cosa)
     in_fila = " (prima finisco quello che sto già facendo)" if _fila.locked() else ""
     return (f"IN CORSO: stai preparando {cosa} in sottofondo{in_fila}, ci vuole "
-            f"{'circa un minuto' if solo_testa(nome, argomenti) else LUNGHI.get(nome, 'qualche minuto')}. "
+            f"{'2-5 minuti' if solo_testa(nome, argomenti) else LUNGHI.get(nome, 'qualche minuto')}. "
             f"Intanto l'utente può chiederti altro e tu gli rispondi a voce come sempre; quando è pronto glielo mostri "
             f"con un avviso. Diglielo in una frase breve e naturale.")

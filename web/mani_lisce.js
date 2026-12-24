@@ -104,6 +104,36 @@ export function previsore() {
   };
 }
 
+// Quello che le mani muovono (il modello, un pezzo) segue la mano come fa il suo disegno: tra una lettura e l'altra continua dove
+// stava andando, e un pizzico più avanti, perché fotocamera, riconoscimento e lisciatura arrivano sempre un po' dopo la mano vera.
+// valori: { nome: numero }. letto() dopo ogni lettura delle mani; dove() a ogni fotogramma: di quanto anticipare ogni valore
+export function scia({ avanti = 45, salto = 0.7 } = {}) {
+  let prima = null, t0 = 0, vel = {}, passo = 33;
+  return {
+    avanti,
+    letto(valori, t) {
+      const dt = t - t0;
+      if (!prima || dt > 220) { prima = { ...valori }; t0 = t; vel = {}; return; }
+      if (dt < 4) { prima = { ...valori }; return; }
+      passo = passo * 0.7 + dt * 0.3;
+      for (const k in valori) {
+        const d = valori[k] - prima[k], v = Math.abs(d) > salto ? 0 : d / dt, era = vel[k] || 0;
+        // frena in fretta, parte con calma: chi si ferma di colpo non deve passare oltre
+        vel[k] = Math.abs(v) < Math.abs(era) || v * era < 0 ? era * 0.25 + v * 0.75 : era * 0.5 + v * 0.5;
+      }
+      prima = { ...valori }; t0 = t;
+    },
+    dove(k, t) {
+      const v = vel[k]; if (!v) return 0;
+      const da = t - t0; if (da > 260) return 0;
+      // si spegne da sola se le letture non arrivano più; con letture rade (un PC lento) si anticipa meno, se no passa oltre
+      const spinta = passo > 60 ? 62 : 90;
+      return v * spinta * (1 - Math.exp(-(da + this.avanti) / spinta)) * (da > 150 ? 1 - (da - 150) / 110 : 1);
+    },
+    ferma() { prima = null; vel = {}; },
+  };
+}
+
 // Il ritmo del riconoscimento: si guarda ogni immagine nuova della telecamera, ma se il riconoscimento costa troppo
 // (computer lento, scheda video occupata dalla voce) si salta qualche immagine invece di rallentare tutto il resto
 export function ritmo() {

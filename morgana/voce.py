@@ -10,6 +10,7 @@ import hashlib
 import logging
 import os
 import re
+import threading
 import time
 import uuid
 import wave
@@ -198,7 +199,20 @@ def _url_pc(motore: str, percorso: str) -> str:
     return f"http://127.0.0.1:{config.VOCE_QWEN_PORTA}{percorso}" if motore == "qwen" else _url_locale(percorso)
 
 
+_accendo_qwen = threading.Lock()
+
+
 def avvia_qwen(riferimento: str = "") -> bool:
+    """Accende la voce del PC (o le dice quale voce preparare). Lo chiedono in tanti insieme all'avvio: uno solo l'accende."""
+    if not _accendo_qwen.acquire(blocking=False):
+        return True  # la sta già accendendo qualcun altro
+    try:
+        return _avvia_qwen(riferimento)
+    finally:
+        _accendo_qwen.release()
+
+
+def _avvia_qwen(riferimento: str) -> bool:
     import subprocess
 
     global _processo_qwen, _qwen_preparata

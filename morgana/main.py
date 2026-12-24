@@ -2223,7 +2223,11 @@ async def api_fotocamera_offerta(dati: dict):
             not _fotocamera["aspettano"] and time.time() - _fotocamera["chiesta"] > 3)):
         _mostra_finestra()
         await avvisi.invia_al_pc({"tipo": "fotocamera_telefono", "per": per})
-    log.info("Fotocamera del telefono offerta al PC (giro %d)", _fotocamera["giro"])
+    # quanti modi il telefono propone per arrivare dritto (mai quali): se sono tutti nascosti si capisce perché il video fa il giro lungo
+    candidati = re.findall(r"^a=candidate:\S+ \d+ \S+ \d+ (\S+) \d+ typ (\w+)", sdp, re.M)
+    log.info("Fotocamera del telefono offerta al PC (giro %d; strade: %d di casa, %d nascoste, %d da fuori)", _fotocamera["giro"],
+             sum(t == "host" and not a.endswith(".local") for a, t in candidati), sum(a.endswith(".local") for a, _ in candidati),
+             sum(t != "host" for _, t in candidati))
     return {"ok": True, "id": _fotocamera["giro"]}
 
 
@@ -2268,6 +2272,9 @@ async def api_fotocamera_via(dati: dict, request: Request):
     strada = {"diretta": "dritto dal telefono", "pc": "passando dal PC"}.get(str(dati.get("via")), "non arrivato")
     log.info("Fotocamera del telefono: video %s (giro %s, dopo %.1f s)", strada, int(dati.get("id") or 0),
              min(float(dati.get("secondi") or 0), 999))
+    if dati.get("alsecondo"):  # dopo un po' di video: quanto corre davvero
+        log.info("Fotocamera del telefono: %.0f immagini al secondo, vecchie di %.0f ms (%s)", min(float(dati["alsecondo"]), 999),
+                 min(float(dati.get("ritardo") or 0), 9999), re.sub(r"[^\w .-]", "", str(dati.get("modo") or "?"))[:20])
     return {"ok": True}
 
 

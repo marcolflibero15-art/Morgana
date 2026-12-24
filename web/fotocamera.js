@@ -76,15 +76,49 @@
     if (ora - giraDa > 500) { gira = nuovo; giraDa = 0; allaFinestra({ gira }); }
   });
 
-  // --- La strada che passa dal PC: un'immagine alla volta ---------------------------------------------------------------
-  // Quante ne sono in viaggio e quanto ci mettono dice quanto regge il collegamento: se rallenta le immagini si fanno più
-  // piccole, se va bene più nitide. Se una conferma si perde, dopo un secondo si riparte lo stesso.
-  const MISURE = [[416, 0.45], [544, 0.5], [640, 0.55], [800, 0.6], [960, 0.66]];
-  const riserva = { attiva: false, livello: 2, viaggio: [], ritardo: 0, cambiato: 0, occupato: false, tela: null, ultima: -1 };
+  // --- La strada che passa dal PC ------------------------------------------------------------------------------------------
+  // Un video compresso (dieci volte più leggero delle foto), oppure, se questo telefono non sa farlo, un'immagine alla volta.
+  // Quanto ci mettono le conferme dice quanto regge il collegamento: `minimo` è il viaggio a strada libera; se ci mettono
+  // molto di più c'è la coda e si rimpicciolisce, se no si fa più nitido. In viaggio ne stanno quanti ne servono per non
+  // aspettare le conferme, mai di più: il ritardo non cresce. Se una conferma si perde, dopo un secondo si riparte lo stesso.
+  const MISURE = [[416, 0.45, 350e3], [544, 0.5, 600e3], [640, 0.55, 900e3], [800, 0.6, 1.4e6], [960, 0.66, 2e6]];
+  const riserva = { attiva: false, livello: 2, viaggio: [], ritardo: 0, minimo: 0, cambiato: 0, occupato: false, tela: null, ultima: -1, modo: 'jpeg', detto: 0 };
+  const inViaggio = () => Math.min(8, Math.max(2, Math.ceil(((riserva.minimo || 60) + 40) / 33)));
+
+  const video1 = { enc: null, codec: '', misura: '', intero: true, via: 0 };
+  async function scegliVideo(leggibili) {  // il formato che questo telefono sa fare in fretta e il PC sa leggere
+    if (!window.VideoEncoder || !window.VideoFrame || !Array.isArray(leggibili)) return '';
+    for (const codec of leggibili) {
+      try { if ((await VideoEncoder.isConfigSupported(formatoVideo(codec, 640, 360, 900e3))).supported) return codec; } catch { /* il prossimo */ }
+    }
+    return '';
+  }
+  const formatoVideo = (codec, width, height, bitrate) => ({ codec, width, height, bitrate, framerate: 30, latencyMode: 'realtime', bitrateMode: 'variable', ...(codec.startsWith('avc') ? { avc: { format: 'annexb' } } : {}) });
+  function spegniVideo() { const e = video1.enc; video1.enc = null; video1.misura = ''; try { e?.close(); } catch { /* già chiuso */ } }
+  function senzaVideo() { spegniVideo(); video1.codec = ''; riserva.modo = 'jpeg'; riserva.viaggio = []; }
+  function mandaPezzo(pezzo) {
+    if (!riserva.attiva || ws?.readyState !== 1) return;
+    const dati = new Uint8Array(pezzo.byteLength + 5), v = new DataView(dati.buffer);
+    v.setUint8(0, pezzo.type === 'key' ? 1 : 0); v.setUint32(1, Math.round(pezzo.timestamp / 1000) >>> 0);
+    pezzo.copyTo(dati.subarray(5)); ws.send(dati);
+  }
+  function fotogrammaVideo(ora) {
+    const r = riserva, [largo, , bit] = MISURE[r.livello], s = Math.min(1, largo / Math.max(video.videoWidth, video.videoHeight));
+    const W = Math.round(video.videoWidth * s / 16) * 16, H = Math.round(video.videoHeight * s / 2) * 2, misura = `${W}x${H}`;
+    if (!video1.enc || video1.enc.state === 'closed') {
+      video1.enc = new VideoEncoder({ output: mandaPezzo, error: () => senzaVideo() });
+      video1.misura = ''; video1.intero = true;
+    }
+    if (video1.misura !== misura) { video1.enc.configure(formatoVideo(video1.codec, W, H, bit)); video1.misura = misura; video1.intero = true; }
+    if (video1.enc.encodeQueueSize > 1) return;
+    const f = new VideoFrame(video, { timestamp: Math.round(ora * 1000) });  // a rimpicciolirlo ci pensa chi lo comprime
+    video1.enc.encode(f, { keyFrame: video1.intero }); f.close(); video1.intero = false;
+    r.viaggio.push(ora);
+  }
   function ancora(si) {
     if (si === riserva.attiva) return;
-    riserva.attiva = si; riserva.viaggio = []; riserva.occupato = false;
-    if (si) prossima();
+    riserva.attiva = si; riserva.viaggio = []; riserva.occupato = false; riserva.minimo = 0; riserva.ritardo = 0; riserva.cambiato = performance.now();
+    if (si) prossima(); else spegniVideo();
   }
   function prossima() {
     if (!riserva.attiva || chiusa) return;
@@ -96,8 +130,10 @@
   async function fotogramma() {
     const ora = performance.now(), r = riserva;
     if (r.viaggio.length && ora - r.viaggio[0] > 1000) { r.viaggio = []; r.livello = Math.max(0, r.livello - 1); }
-    if (r.occupato || r.viaggio.length >= 2 || ws?.readyState !== 1 || !video.videoWidth || video.currentTime === r.ultima) return;
-    r.occupato = true; r.ultima = video.currentTime;
+    if (r.occupato || r.viaggio.length >= inViaggio() || ws?.readyState !== 1 || !video.videoWidth || video.currentTime === r.ultima) return;
+    r.ultima = video.currentTime;
+    if (video1.codec) { try { fotogrammaVideo(ora); return; } catch { senzaVideo(); } }  // non ci riesce: si va avanti con le immagini
+    r.occupato = true;
     try {
       const [largo, qualita] = MISURE[r.livello], s = Math.min(1, largo / Math.max(video.videoWidth, video.videoHeight));
       const W = Math.round(video.videoWidth * s / 2) * 2, H = Math.round(video.videoHeight * s / 2) * 2;
@@ -114,9 +150,12 @@
     const r = riserva, da = r.viaggio.shift(), ora = performance.now();
     if (!da) return;
     r.ritardo = r.ritardo ? r.ritardo * 0.8 + (ora - da) * 0.2 : ora - da;
+    r.minimo = r.minimo ? Math.min(r.minimo + 0.15, ora - da) : ora - da;  // la rete può cambiare: risale piano
+    if (ora - r.detto > 5000) { r.detto = ora; allaFinestra({ misura: { ritardo: Math.round(r.ritardo), modo: r.modo } }); }
     if (ora - r.cambiato < 1500) return;
-    if (r.ritardo > 190 && r.livello > 0) { r.livello--; r.cambiato = ora; r.ritardo = 0; }
-    else if (r.ritardo < 85 && r.livello < MISURE.length - 1) { r.livello++; r.cambiato = ora; r.ritardo = 0; }
+    const coda = r.ritardo - r.minimo;
+    if ((coda > 70 || r.ritardo > 420) && r.livello > 0) { r.livello--; r.cambiato = ora; r.ritardo = 0; r.salito = 0; }
+    else if (coda < 28 && r.livello < MISURE.length - 1 && ora - r.cambiato > (r.salito ? 6000 : 2500)) { r.livello++; r.salito = 1; r.cambiato = ora; r.ritardo = 0; }
   }
 
   function apriFilo(id, mio) {
@@ -128,7 +167,13 @@
       let d;
       try { d = JSON.parse(data); } catch { return; }
       if (d.insieme) w.send(JSON.stringify({ lato, gira }));
-      if (d.vai) { ancora(true); vivo(mio); }
+      if (d.vai) scegliVideo(d.video).then((codec) => {
+        if (w !== ws) return;
+        video1.codec = codec; video1.intero = true; riserva.modo = codec || 'jpeg';
+        if (codec) w.send(JSON.stringify({ formato: codec }));
+        ancora(true); vivo(mio);
+      });
+      if (d.intero) video1.intero = true;
       if (d.basta) ancora(false);
       if (d.solo) { ancora(false); if (dalVivo && mio === giro) finita(); }  // la finestra del PC si è chiusa
     };

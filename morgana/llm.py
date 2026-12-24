@@ -20,6 +20,7 @@ class Provider:
         self.modello = modello
         self.visione = visione
         self.usa_strumenti = usa_strumenti
+        self.lento = bool(config.PROVIDER.get(nome, {}).get("lento"))  # bravo ma lento: solo per chi lo chiede per nome
         # online di solito rispondono in un paio di secondi: se uno ci mette di più, meglio passare al successivo
         # (Gemini gratuito a volte impiega 20 secondi: si aspetta poco e poi lo si lascia riposare)
         attesa = 90 if nome == "ollama" else 12 if nome.startswith("gemini") else 20 if nome == "openrouter" else 15
@@ -250,7 +251,7 @@ def disponibili(visione: bool = False, preferisci: str = "") -> list:
 
 
 # Per cliccare dove dice lui un cervello deve mirare giusto: groq3 legge bene le immagini, ma su quelle non quadrate sbaglia l'altezza
-PRECISI = ",".join(n for n in config.PROVIDER if n != "groq3")
+PRECISI = ",".join(n for n, p in config.PROVIDER.items() if n != "groq3" and not p.get("lento"))
 
 
 class NessunCervello(Exception):
@@ -334,7 +335,7 @@ async def chat(messaggi, strumenti=None, visione=False, max_token=1500, temperat
     come «l'utente ha un problema con la RAM»).
     `solo`: soltanto questi cervelli (per scrivere un programma quelli piccoli sbagliano troppo: meglio aspettare)."""
     errori = []
-    coda = [p for p in disponibili(visione, preferisci) if not solo or p.nome in solo.split(",")]
+    coda = [p for p in disponibili(visione, preferisci) if (p.nome in solo.split(",") if solo else not p.lento)]
 
     def prima_i_veloci():
         """Dopo un limite al minuto di Groq: gli altri modelli Groq (ognuno ha il suo limite e rispondono in un attimo)
@@ -364,10 +365,10 @@ async def chat(messaggi, strumenti=None, visione=False, max_token=1500, temperat
             "max_tokens": min(max_token, 900) if p.nome == "groq3" else max_token,
             "temperature": temperatura,
         }
-        if "gpt-oss" in args["model"] or args["model"].startswith("gemini-3"):
+        if "gpt-oss" in args["model"] or args["model"].startswith(("gemini-3", "gemini-4")):
             # ragiona meno a lungo: risposte molto più rapide (i Gemini 3 senza questo a volte «pensano» per tutta
             # la lunghezza della risposta e non scrivono niente)
-            args["extra_body"] = {"reasoning_effort": "medium" if ragiona else "low"}
+            args["extra_body"] = {"reasoning_effort": "medium" if ragiona and not p.lento else "low"}
         elif "qwen3" in args["model"] and "groq.com" in str(p.client.base_url) and (visione or not ragiona):
             args["extra_body"] = {"reasoning_effort": "none"}  # risponde subito, senza "pensare ad alta voce"
         elif "qwen3" in args["model"] and p.nome == "ollama":

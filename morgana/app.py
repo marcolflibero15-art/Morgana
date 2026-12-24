@@ -39,8 +39,10 @@ import httpx  # noqa: E402
 import uvicorn  # noqa: E402
 import webview  # noqa: E402
 
-from . import config, hud  # noqa: E402
+from . import config, dispositivo, hud  # noqa: E402
 
+if dispositivo.finestra_sulla_potente():
+    os.environ["WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"] += " --force_high_performance_gpu"
 config.APRI_FINESTRA = False  # la finestra la apriamo noi, non il browser
 config.ASCOLTO_PC = True      # il microfono lo ascolta il PC, anche con la finestra nascosta
 from . import main  # noqa: E402

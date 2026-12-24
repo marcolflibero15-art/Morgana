@@ -238,25 +238,24 @@ SCHEMI = [
            {"descrizione": {**S, "description": "IN INGLESE: la scena di partenza (soggetti, luogo, stile, luce)"},
             "scene": {"type": "array", "items": S, "description": "facoltativo: da 2 a 6 scene in inglese, in ordine"},
             "secondi": {"type": "integer", "description": "durata, da 4 a 40"}}, ["descrizione"])),
-    (1, _f("crea_modello_3d", "Modello 3D stampabile (STL, rifinito con Blender). modo 'ia' (il più usato): personaggi, "
-                              "animali, statuine, oggetti dalla forma complessa, trasformati dalla scheda video in un "
-                              "modello 3D vero e dettagliato. Se è una cosa che ESISTE (personaggio di un gioco/film, "
+    (1, _f("crea_modello_3d", "Modello 3D stampabile. modo 'pezzi': per TUTTI gli OGGETTI "
+                              "costruiti dall'uomo (attrezzi, apparecchi, mobili, veicoli, contenitori, giochi, dispositivi, "
+                              "un mazzo di carte, una lampada, un motore, una tazza): guarda foto vere, lo progetta "
+                              "in millimetri con i suoi componenti, i particolari e i colori, lo controlla e lo corregge; "
+                              "esce già da smontare, ogni pezzo con nome, a cosa serve, materiale e come si toglie. "
+                              "modo 'ia': SOLO figure (persone, personaggi, animali, piante, cibi, statue, forme "
+                              "artistiche), trasformate dalla scheda video in un modello vero e dettagliato. Se è una cosa che ESISTE (personaggio di un gioco/film, "
                               "oggetto famoso, prodotto) metti nome_inglese: prima cerco gratis su Printables e "
                               "MakerWorld un modello già fatto, e se non c'è lo creo da un'immagine VERA di riferimento "
                               "trovata online, non da un disegno inventato. modo 'foto': dall'ultima immagine o foto. "
                               "modo 'codice': SOLO pezzi tecnici con misure precise (scatole, supporti, staffe, "
-                              "ingranaggi): scrivi tu il codice OpenSCAD completo in mm. modo 'pezzi': oggetti fatti di "
-                              "PIÙ COMPONENTI, da smontare, studiare o guardare dentro (un mazzo di carte nella sua "
-                              "scatola, una lampada, un motore, un orologio, una penna, un computer): esce già diviso nei "
-                              "suoi pezzi veri, ognuno con nome, a cosa serve, materiale e come si smonta; usalo sempre se "
-                              "l'oggetto contiene altre cose o se dice smontare, componenti, pezzi, com'è fatto dentro (non per "
-                              "personaggi e animali). modo 'rilievo': litofania o "
+                              "ingranaggi): scrivi tu il codice OpenSCAD completo in mm. modo 'rilievo': litofania o "
                               "bassorilievo dall'ultima immagine. Le statuine escono chiuse e stampabili; base=true "
                               "aggiunge un piedistallo rotondo (consigliato per personaggi in piedi). Case ed edifici: "
                               "usa progetta_edificio.",
-           {"modo": {"type": "string", "enum": ["ia", "foto", "codice", "pezzi", "rilievo"]},
+           {"modo": {"type": "string", "enum": ["pezzi", "ia", "foto", "codice", "rilievo"]},
             "nome": {**S, "description": "nome breve dell'oggetto"},
-            "nome_inglese": {**S, "description": "per ia: se esiste davvero, il suo nome per cercarlo online, IN "
+            "nome_inglese": {**S, "description": "se esiste davvero, il suo nome per cercarne foto e modelli online, IN "
                                                  "INGLESE, prima il nome e poi da dove viene (es. 'Morgana League of "
                                                  "Legends', 'Pikachu', 'Eiffel Tower'). Vuoto se è un'invenzione."},
             "nuovo": {"type": "boolean", "description": "true SOLO se l'utente vuole che lo crei comunque nuovo, "
@@ -1213,9 +1212,8 @@ async def _esegui_strumento(nome: str, a: dict, ctx: Contesto) -> str:
     memoria.registra_uso(nome + (f":{a['azione']}" if a.get("azione") else ""))
     from . import giochi_attivi
 
-    if nome == "crea_modello_3d" and (a.get("modo") or "ia") == "ia" and DA_SMONTARE.search(ctx.richiesta or "") \
-            and not UNA_FIGURA.search(ctx.richiesta or ""):
-        a = {**a, "modo": "pezzi"}  # «che si possa smontare», «con dentro le carte»: un blocco unico non gli serve
+    if nome == "crea_modello_3d" and (a.get("modo") or "ia") == "ia" and not getattr(ctx, "da_rimandato", False):
+        a = {**a, "modo": await _strada_modello(a, ctx)}  # un oggetto costruito viene molto meglio progettato che indovinato da un'immagine
     if nome == "crea_modello_3d" and not getattr(ctx, "da_rimandato", False):
         gia_fatti = await _modelli_gia_fatti(a, ctx)  # pochi secondi: subito, prima di mettersi a crearlo
         if gia_fatti:
@@ -1412,6 +1410,21 @@ DA_SMONTARE = re.compile(r"\b(ri)?smont|\bcomponent|\bpezzo per pezzo|\b(pezzi|p
 UNA_FIGURA = re.compile(r"\b(statu|figurin|action figure|miniatur|personagg|busto|pupazz|animal|drago|gatt|can[ei]\b)", re.I)
 
 
+async def _strada_modello(a, ctx) -> str:
+    """'pezzi' per le cose costruite dall'uomo, 'ia' per persone, personaggi, animali e forme artistiche."""
+    from . import modello_a_pezzi
+
+    detto = ctx.richiesta or ""
+    if UNA_FIGURA.search(f"{detto} {a.get('nome') or ''}"):
+        return "ia"
+    if DA_SMONTARE.search(detto):  # «che si possa smontare», «con dentro le carte»
+        return "pezzi"
+    if re.search(r"\bblocco unico\b|\bda un.?(immagine|foto)\b", detto, re.I):
+        return "ia"
+    cosa = await modello_a_pezzi.che_cosa_e(" ".join(x for x in ((a.get("nome") or "").replace("_", " "), a.get("nome_inglese") or "") if x), detto)
+    return "pezzi" if cosa["tipo"] == "oggetto" else "ia"
+
+
 async def _modello_a_pezzi(a, ctx, nome: str) -> str:
     """Un oggetto progettato componente per componente: si apre nel banco dell'ologramma, già da smontare."""
     from . import modello_a_pezzi
@@ -1419,7 +1432,8 @@ async def _modello_a_pezzi(a, ctx, nome: str) -> str:
     descrizione = (a.get("descrizione") or "").strip()
     richiesta = (ctx.richiesta or "").strip()
     try:
-        fatto = await modello_a_pezzi.crea(nome.replace("_", " "), "\n".join(x for x in (richiesta, descrizione) if x))
+        fatto = await modello_a_pezzi.crea(nome.replace("_", " "), "\n".join(x for x in (richiesta, descrizione) if x),
+                                           (a.get("nome_inglese") or "").strip())
     except Exception as e:  # noqa: BLE001 - i cervelli sono occupati o il progetto non viene: meglio un blocco unico che niente
         log.warning("Modello a pezzi «%s» non riuscito: %s", nome, e)
         esito = await _crea_modello_3d({**a, "modo": "ia", "descrizione": descrizione or richiesta or nome}, ctx)
@@ -1430,9 +1444,12 @@ async def _modello_a_pezzi(a, ctx, nome: str) -> str:
                    "pezzi": len(fatto["pezzi"])})
     ctx.allegati.append({"tipo": "documento", "percorso": str(fatto["glb"])})
     l, p, h = fatto["misure_mm"]
-    ctx.annuncio = f"🧩 Ecco «{fatto['nome']}» diviso nei suoi {len(fatto['pezzi'])} pezzi: toccane uno per sapere cos'è, o prova «Passo passo» per smontarlo."
+    # senza chi guarda le foto (crediti gratuiti del giorno finiti) il risultato è più grossolano: glielo si dice
+    memoria_sola = (" L'ho fatto a memoria, perché per ora i crediti gratuiti per guardare le foto sono finiti: se non ti convince, richiedimelo più tardi."
+                    if fatto.get("a_memoria") else "")
+    ctx.annuncio = f"🧩 Ecco «{fatto['nome']}» diviso nei suoi {len(fatto['pezzi'])} pezzi: toccane uno per sapere cos'è, o prova «Passo passo» per smontarlo.{memoria_sola}"
     return (f"Modello 3D pronto e aperto nell'ologramma, diviso in {len(fatto['pezzi'])} componenti veri ({', '.join(fatto['pezzi'][:14])}), "
-            f"{l:.0f} x {p:.0f} x {h:.0f} mm. {fatto['funzione']} Toccando un pezzo compaiono a cosa serve, materiale, peso e come si toglie; "
+            f"{l:.0f} x {p:.0f} x {h:.0f} mm. {fatto['funzione']}{memoria_sola} Toccando un pezzo compaiono a cosa serve, materiale, peso e come si toglie; "
             "«🪜 Passo passo» lo smonta nell'ordine giusto; «💾 Salva» ne fa un file da stampare.")
 
 

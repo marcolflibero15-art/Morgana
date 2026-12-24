@@ -181,6 +181,27 @@ PROVIDER = {
         "modello": env("GEMINI_MODELLO_4", "gemini-3.5-flash-lite"),
         "visione": env("GEMINI_MODELLO_4", "gemini-3.5-flash-lite"),
     },
+    "gemini5": {  # bravi ma lenti (un minuto o due), ognuno coi suoi crediti del giorno: solo per i lavori lunghi che li chiedono per nome
+        "url": "https://generativelanguage.googleapis.com/v1beta/openai/",
+        "chiave": "GEMINI_API_KEY",
+        "modello": env("GEMINI_MODELLO_5", "gemini-4-hydrogen"),
+        "visione": env("GEMINI_MODELLO_5", "gemini-4-hydrogen"),
+        "lento": True,
+    },
+    "gemini6": {
+        "url": "https://generativelanguage.googleapis.com/v1beta/openai/",
+        "chiave": "GEMINI_API_KEY",
+        "modello": env("GEMINI_MODELLO_6", "gemini-3.8-flash"),
+        "visione": env("GEMINI_MODELLO_6", "gemini-3.8-flash"),
+        "lento": True,
+    },
+    "gemini7": {
+        "url": "https://generativelanguage.googleapis.com/v1beta/openai/",
+        "chiave": "GEMINI_API_KEY",
+        "modello": env("GEMINI_MODELLO_7", "gemini-3.7-flash"),
+        "visione": env("GEMINI_MODELLO_7", "gemini-3.7-flash"),
+        "lento": True,
+    },
     "openrouter": {
         "url": "https://openrouter.ai/api/v1",
         "chiave": "OPENROUTER_API_KEY",

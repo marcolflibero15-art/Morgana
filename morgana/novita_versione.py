@@ -16,4 +16,5 @@ NOVITA = (
     (12, "🙌", "Con le mani niente più comandi da imparare", "muovile come con una cosa vera e intanto parlami: «giralo», «aprilo», «togli il coperchio», «prendi questo»; se capisco male basta «no»"),
     (13, "🧩", "Modelli che si smontano davvero", "passo passo e nell'ordine giusto, con la scheda di ogni componente: a cosa serve, materiale, peso, come si toglie. Un modello tutto d'un pezzo si separa con «🪄 Dividi»"),
     (14, "📲", "L'ologramma nell'app anche a computer spento", "dalla 1.39 mani, pezzi, passo passo e schede funzionano nel telefono da solo; la voce si accende con «🎙️ Accendi» e le frasi le scrive Groq"),
+    (15, "⚡", "Ologramma più scattante e modelli fatti meglio", "il modello segue le mani subito, anche con il telefono come fotocamera; gli oggetti nascono dalle foto vere, a colori e già divisi nei loro componenti, e li ricontrollo prima di darteli"),
 )

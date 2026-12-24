@@ -11,7 +11,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { OBJLoader } from 'three/addons/loaders/OBJLoader.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { saldaVertici, spigoliVivi, leggiLeggero } from './maglia.js';
-import { lisciatoreMani, previsore, ritmo, VIDEO_MANI, VIDEO_TELEFONO } from './mani_lisce.js';
+import { lisciatoreMani, previsore, ritmo, scia, VIDEO_MANI, VIDEO_TELEFONO } from './mani_lisce.js';
 import { lettoreGesti } from './gesti_mani.js';
 import { capisciMani, giroDelPolso, scriviParole } from './intenzioni_mani.js';
 import { leggendaMani } from './leggenda_mani.js';
@@ -105,7 +105,7 @@ const metriPerPixel = (p) => 2 * camera.position.distanceTo(p) * Math.tan(THREE.
 
 // --- La scena ------------------------------------------------------------------------------------------------------
 const tela = $('#scena');
-const renderer = new THREE.WebGLRenderer({ canvas: tela, alpha: true, antialias: true });
+const renderer = new THREE.WebGLRenderer({ canvas: tela, alpha: true, antialias: true, powerPreference: 'high-performance' });
 renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
 const DPR_MANI = Math.min(devicePixelRatio, TELEFONO ? 1.5 : 2);  // la tela delle mani: linee e dita, più di così non si vede
 renderer.xr.enabled = true;
@@ -1401,7 +1401,11 @@ function animaBanco(dt, t) {
     // in fila il pezzo ha un posto, una misura e un giro suoi (quelli della composizione restano com'erano)
     const inFila = fila && pz.postoFila && !pz.nascosto;
     if (inFila) pz.giroFila = pz === centro ? pz.giroFila + dt * 0.7 : pz.giroFila + (0.55 - pz.giroFila) * Math.min(1, dt * 3);
-    if (pz.mano) pz.gruppo.position.lerp(pz.mano.meta, Math.min(1, dt * 26));  // tenuto davanti alla telecamera: va dove va la mano
+    if (pz.mano) {  // tenuto davanti alla telecamera: va dove sta andando la mano
+      const s = pz.mano.scia, ora = performance.now(); tmpB.copy(pz.mano.meta);
+      if (s && !pz.mano.sfila) { tmpB.x += s.dove('x', ora); tmpB.y += s.dove('y', ora); tmpB.z += s.dove('z', ora); }
+      pz.gruppo.position.lerp(tmpB, 1 - Math.exp(-dt * 34));
+    }
     else if (pz !== trascinato?.pz) pz.gruppo.position.lerp(inFila ? pz.postoFila : tmpB.copy(pz.posto).add(spostamentoEsploso(pz)), k);
     const kp = pz.mano || pz === trascinato?.pz ? Math.min(1, dt * 24) : k;  // il pezzo in mano segue subito le dita
     pz.gruppo.quaternion.slerp(inFila ? tmpQ.copy(pz.rot).premultiply(tmpQ2.setFromAxisAngle(SU, pz.giroFila)) : pz.rot, kp);
@@ -3339,7 +3343,7 @@ function disegnaMani(mani) {
 // Le mani si disegnano a ogni fotogramma dello schermo (nel ciclo dell'ologramma), non solo quando arriva un'immagine
 // della telecamera: tra un'immagine e l'altra le dita vanno dove stavano andando (vedi mani_lisce.js), così si
 // muovono morbide anche a 144 Hz
-const lisciaMani = lisciatoreMani(), passoMani = ritmo();
+const lisciaMani = lisciatoreMani({ minimo: 2, beta: 10 }), passoMani = ritmo();
 const previsti = new Map();  // lato della mano → dove sta andando
 let ultimeMani = [], ultimaVista = 0, maniDisegnate = false;
 function maniPreviste(t) {
@@ -3417,6 +3421,7 @@ function suMani(risultato, quando = performance.now()) {  // quando: l'istante d
   vive = intesa.leggi(tracce, adesso); if (vive.some((h) => h.vista)) ultimaMano = adesso;
   for (const m of mani) if (m.gesto === 'Pointing_Up') Object.assign(ultimoDito, { x: m.indice.x, y: m.indice.y, t: adesso });
   const fanno = intesa.fanno(), prese = [...intesa.opere.values()].some((o) => !['riposo', 'tocca'].includes(o.tipo));
+  aggiornaScia([...intesa.opere.values()].some((o) => ['gira', 'tieni', 'doppia'].includes(o.tipo)), adesso);
   if (!fanno.length && premiTasto(mani.find((m) => !m.pinza && m.gesto === 'Pointing_Up') || mani[0], adesso)) { segnaGesti('dito'); nomeInVolo(null); return; }
   if (robot) { aggiornaRobot(mani[0]); return; }
   if (indossa) { aggiornaIndossa(mani[0]); return; }
@@ -3445,6 +3450,20 @@ function nelVerso(w) {
 const lettoreMani = lettoreGesti();
 let vive = [], due = null, ultimaMano = -1e9;
 const comandabile = () => !robot && !indossa && vista !== 'parete' && !renderer.xr.isPresenting;
+// dove sta andando il modello che le mani muovono (vedi scia in mani_lisce.js); con la fotocamera del telefono il video arriva
+// da più lontano, e si anticipa un po' di più
+const SEGUITI = ['rx', 'ry', 'rz', 'x', 'y', 'zoom', 'px', 'py', 'esploso'], sciaModello = scia();
+function aggiornaScia(tiene, t) {
+  if (!tiene) { sciaModello.ferma(); return; }
+  sciaModello.avanti = remota ? 70 : 45;
+  const v = {}; for (const k of SEGUITI) v[k] = obiettivo[k];
+  sciaModello.letto(v, t);
+}
+const LIMITI_SCIA = { zoom: [ZOOM_MIN, ZOOM_MAX], esploso: [0, 1], x: [-2, 2], y: [-1.5, 1.5] };
+function anticipo(k, t) {  // il valore a cui tendere in questo fotogramma
+  const d = sciaModello.dove(k, t); if (!d) return obiettivo[k];
+  const l = LIMITI_SCIA[k]; return l ? tra(obiettivo[k] + d, l[0], l[1]) : obiettivo[k] + d;
+}
 const centroVisto = new THREE.Vector3();
 function cerchioFigura() {  // dove sta la figura sullo schermo (r = 0: adesso le mani fanno altro)
   const g = vista !== 'pezzo' && modello?.geometria;
@@ -3574,7 +3593,7 @@ function muoviInMano(h, o) {
     else qui.copy(o.origine).addScaledVector(o.sfila, lungo * 0.95);
   } else if (giro) girato(pz, giro);
   if (o.molla) { qui.add(o.molla.multiplyScalar(Math.exp(-(h.dt || 16) / 90))); if (o.molla.length() < 0.004) o.molla = null; }  // sfilato: raggiunge la mano senza scatti
-  o.meta.copy(qui);
+  o.meta.copy(qui); (o.scia ||= scia({ salto: 0.5 })).avanti = remota ? 70 : 45; o.scia.letto({ x: qui.x, y: qui.y, z: qui.z }, ora);
   segnaVicino({ pz, get vicino() { return o.vicino; }, set vicino(x) { o.vicino = x; } });
   o.parole = o.sfila ? '🤏 tira: lo sfili' : performance.now() < o.detto ? '⇱ sfilato!' : o.vicino && !pz.aggiunto ? '🧲 lascia: va al suo posto' : `🤏 ${pz.nome}`;
 }
@@ -3937,7 +3956,7 @@ async function preparaOcchio() {
   try {
     const { occhioMani } = await import('./occhio_mani.js');
     occhio = await occhioMani({ base: MP, modello: MODELLO_MANI, prima: TELEFONO ? 'CPU' : 'GPU',
-      suRisultato: (ris, t) => { if (maniAccese) { try { suMani(lisciaMani.liscia(ris, t), t); } catch (e) { console.warn(e); } } },
+      suRisultato: (ris, t) => { nitidezza.lettura(occhio?.costo); if (maniAccese) { try { suMani(lisciaMani.liscia(ris, t), t); } catch (e) { console.warn(e); } } },
       suScelta: (s) => { if (s.mani === 1 && maniAccese) suggerisci('✋ Per andare fluida seguo una mano alla volta: per ingrandire usa due dita sullo schermo.', 7); } });
     occhio.seSiRompe = () => {
       occhio?.chiudi(); occhio = null; occhioRotto = true;
@@ -4210,6 +4229,7 @@ function posizionaMondo(dt) {  // indossato: segue il braccio; se no torna al su
   }
   mondo.position.z = 0;
 }
+const SEGUE = { rx: 34, ry: 34, rz: 34, x: 34, y: 34, zoom: 26, px: 26, py: 26 };  // mentre lo si tiene o lo si gira
 const VELOCITA = { sospeso: 7, esplosione: 2.2, sciame: 2.2, esploso: 3.5, zoom: 12, px: 12, py: 12 };  // quanto in fretta segue l'obiettivo
 const orologio = new THREE.Clock();
 
@@ -4264,10 +4284,10 @@ $('#b-realismo').onclick = () => {
 const nitidezza = (() => {
   const GRADI = [1, 0.8, 0.64, 0.5], piena = Math.min(devicePixelRatio, 2);
   const minimo = GRADI.findLastIndex((g) => piena * g >= 0.6);
-  let grado = tra(Number(leggiL('ologramma_nitidezza')) || 0, 0, minimo), conMani = false, messo = -1;
+  let grado = tra(Number(leggiL('ologramma_nitidezza')) || 0, 0, minimo), conMani = false, messo = -1, leggero = tra(Number(leggiL('ologramma_leggero')) || 0, 0, 3), lente = 0;
   let somma = 0, n = 0, bene = 0, soffitto = 0, provato = 0;
   const applica = () => {
-    const g = Math.min(Math.max(grado, conMani && TELEFONO ? 1 : 0), minimo);
+    const g = Math.min(Math.max(grado, conMani && TELEFONO ? 1 : 0, conMani ? leggero : 0), minimo);
     if (g === messo) return;
     messo = g;
     renderer.setPixelRatio(piena * GRADI[g]);
@@ -4277,6 +4297,15 @@ const nitidezza = (() => {
   return {
     get grado() { return messo; }, get alMinimo() { return messo >= minimo; },
     mani(si) { conMani = si; applica(); this.ricomincia(); },
+    // le mani si leggono piano (la scheda video è la stessa, e non basta per tutti e due): l'ologramma cede qualche pixel, un
+    // gradino alla volta, finché le mani tornano svelte. Il gradino giusto resta ricordato
+    lettura(costo) {
+      if (!conMani || !costo) return;
+      lente = costo > 45 ? lente + 1 : costo < 20 ? Math.max(0, lente - 1) : lente;
+      if (lente < 14 || leggero >= 3) return;
+      lente = 0; leggero++; salvaL('ologramma_leggero', String(leggero)); applica(); this.ricomincia();
+    },
+    get povero() { return conMani && leggero > 0; },
     ricomincia() { somma = 0; n = 0; },  // dopo un caricamento: i fotogrammi persi lì non contano
     controlla(dt) {
       if (document.visibilityState !== 'visible' || renderer.xr.isPresenting) return;
@@ -4389,8 +4418,11 @@ renderer.setAnimationLoop((_, fotogrammaXR) => {
   const passato = orologio.getDelta(), dt = Math.min(passato, 0.05), t = orologio.elapsedTime;
   if (giro && !indossa && !robot) obiettivo.ry += dt * 0.35;
   if (lancio.attivo) frenaLancio(dt);
-  const presto = performance.now() - maneggiato < 260 ? 18 : 6;
-  for (const k of Object.keys(stato)) stato[k] += (obiettivo[k] - stato[k]) * Math.min(1, dt * (VELOCITA[k] || presto));
+  const ora = performance.now(), inMano = ora - maneggiato < 260, conMani = maniAccese && ora - ultimaMano < 400;
+  for (const k of Object.keys(stato)) {
+    const v = inMano && SEGUE[k] ? SEGUE[k] : conMani && k === 'esploso' && due?.apre ? 16 : VELOCITA[k] || 6;
+    stato[k] += ((conMani ? anticipo(k, ora) : obiettivo[k]) - stato[k]) * (1 - Math.exp(-dt * v));
+  }
   posaFigura(stato, figura.quaternion, figura.position);
   if (finestra) {  // l'occhio della scena segue la testa, morbido (niente tremolii del riconoscimento)
     const kt = Math.min(1, dt * 12);
@@ -4424,7 +4456,7 @@ renderer.setAnimationLoop((_, fotogrammaXR) => {
     if (posa) mirino.matrix.fromArray(posa.transform.matrix);
   }
   renderer.render(scena, camera);
-  if (bagliore.acceso && !renderer.xr.isPresenting) { bagliore.disegna(t); bagliore.controlla(dt); }
+  if (bagliore.acceso && !nitidezza.povero && !renderer.xr.isPresenting) { bagliore.disegna(t); bagliore.controlla(dt); }
   nitidezza.controlla(passato);
   disegnaManiOra(performance.now());
   aggiornaEtichette(t);
@@ -4714,7 +4746,7 @@ window.__ologramma = {  // per le prove
   studiaIlBanco, apriGuida, chiudiGuida, vaiAlPasso, dividiDaSola, chiediSchede, datiDi, raccontaPezzo, etichette, impostaNomi, toccato, altroPezzo,
   get guida() { return guida; }, get smontaggio() { return smontaggio; },
   get maniDavanti() { return maniDavanti; }, get ultimeMani() { return ultimeMani; },
-  accendiMani, fermaMani, nitidezza, pezzoSottoMano,
+  accendiMani, fermaMani, nitidezza, pezzoSottoMano, sciaModello, maniPreviste,
   misuraMani: () => ({ n: risultatiMani, costo: Math.round(occhio ? occhio.costo : passoMani.costo), aParte: !!occhio, ...occhio?.info }),
 };
 window.__ologramma.maneggio = {  // per le prove: le mani sui pezzi del banco

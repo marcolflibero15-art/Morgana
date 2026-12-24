@@ -19,7 +19,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 from voce_comune import (INTESTAZIONE_WAV_INFINITA, chiamata_di_morgana, codifica_utf8, niente_rallentamenti,
-                         normalizza, sorveglia_morgana, voce_attiva)
+                         normalizza, server_unico, sorveglia_morgana, voce_attiva)
 
 codifica_utf8()
 parser = argparse.ArgumentParser()
@@ -563,5 +563,6 @@ if __name__ == "__main__":
     niente_rallentamenti()
     if args.genitore:
         threading.Thread(target=sorveglia_morgana, args=(args.genitore,), daemon=True).start()
+    server = server_unico(Server, args.porta, Gestore)
     threading.Thread(target=prepara, args=(args.riferimento,), daemon=True).start()
-    Server(("127.0.0.1", args.porta), Gestore).serve_forever()
+    server.serve_forever()
