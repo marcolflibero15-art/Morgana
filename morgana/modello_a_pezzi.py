@@ -279,9 +279,43 @@ def controlla(pezzi: list[dict], celle: int = 56) -> list[str]:
                 coda.append(j)
         gruppo.append(insieme)
     gruppo.sort(key=len, reverse=True)
+    for k in range(len(pezzi)):
+        pezzi[k]["vola"] = k not in gruppo[0]
     for g in gruppo[1:]:
         problemi.append(f"{', '.join('«' + pezzi[k]['nome'] + '»' for k in g[:4])}: nel vuoto, non tocca il resto")
     return problemi[:12]
+
+
+def _senza_volanti(pezzi: list[dict]) -> list[dict]:
+    """Toglie le copie di minuteria (viti, piedini…) rimaste a mezz'aria, quando le sorelle sono al loro posto."""
+    tutti = np.vstack([v for p in pezzi for v, _, _ in p["solidi"]])
+    intero = float(np.linalg.norm(np.ptp(tutti, axis=0)))
+    grande = lambda p: float(np.linalg.norm(np.ptp(np.vstack([v for v, _, _ in p["solidi"]]), axis=0)))  # noqa: E731
+    a_posto = {id(p["dati"]) for p in pezzi if not p.get("vola")}
+    return [p for p in pezzi if not (p.get("vola") and id(p["dati"]) in a_posto and grande(p) < 0.15 * intero)]
+
+
+def _senza_schegge(pezzi: list[dict]) -> int:
+    """Toglie dai pezzi le forme piccole che non toccano niente (una colonnina finita fuori dal guscio). Quante ne ha tolte."""
+    tutti = [(i, k, s) for i, p in enumerate(pezzi) for k, s in enumerate(p["solidi"])]
+    basso, alto = (np.array([f(s[0], axis=0) for _, _, s in tutti]) for f in (np.min, np.max))
+    intero = float(np.linalg.norm(alto.max(0) - basso.min(0)))
+    aria, via = 0.015 * intero, set()
+    for n, (i, k, s) in enumerate(tutti):
+        if np.linalg.norm(alto[n] - basso[n]) > 0.12 * intero:
+            continue
+        accanto = [m for m in np.flatnonzero(np.all((basso <= alto[n] + aria) & (alto >= basso[n] - aria), axis=1)) if m != n]
+        punti = np.vstack([_sotto_pelle([s], -aria * q, 60) for q in (0.02, 0.3, 0.65, 1)]) if accanto else None
+        # tocca se la sua pelle, un po' allargata, entra in un'altra forma; o se è un'altra a entrare in lei
+        if not any(tutti[m][2][2](punti).any() or s[2](tutti[m][2][0]).any() for m in accanto):
+            via.add((i, k))
+    tolte = 0
+    for i, p in enumerate(pezzi):
+        resta = [k for k in range(len(p["solidi"])) if (i, k) not in via]
+        if resta and len(resta) < len(p["solidi"]):
+            tolte += len(p["solidi"]) - len(resta)
+            p["solidi"], p["tinte"] = [p["solidi"][k] for k in resta], [p["tinte"][k] for k in resta]
+    return tolte
 
 
 def _leggi(testo: str, serve: str = "pezzi") -> dict | None:
@@ -322,7 +356,7 @@ async def _il_primo(nomi: list[str], domanda: list, errori: list, **comuni):
     return None
 
 
-async def _chiedi(testo: str, immagini: list[bytes], fila: str = CERVELLI, riprovato: bool = False, **k):
+async def _chiedi(testo: str, immagini: list[bytes], fila: str = CERVELLI, riprovato: bool = False, fine: float = 0, **k):
     """La domanda con le immagini, se c'è un cervello che le vede; se no solo le parole. (risposta, chi, le ha viste)"""
     comuni = {"max_token": 24000, "temperatura": 0.3, "attesa": 100, "ragiona": True, "locale": False, **k}
     if immagini:
@@ -330,16 +364,17 @@ async def _chiedi(testo: str, immagini: list[bytes], fila: str = CERVELLI, ripro
             {"type": "image_url", "image_url": {"url": "data:image/jpeg;base64," + base64.b64encode(x).decode()}} for x in immagini]}]
         errori, ci_sono = [], [n for n in fila.split(",") if n in llm.PROVIDERS]
         lenti = [n for n in ci_sono if llm.PROVIDERS[n].lento]
+        lunga = min(max(fine - time.time(), 40), 170) if fine else 170  # i lenti si aspettano finché c'è tempo
         gruppi = [lenti if n in lenti else [n] for n in ci_sono if n not in lenti[1:]]
         for insieme in gruppi:
-            risposta = await _il_primo(insieme, domanda, errori, **{**comuni, "attesa": 170 if insieme is lenti else comuni["attesa"]})
+            risposta = await _il_primo(insieme, domanda, errori, **{**comuni, "attesa": lunga if insieme is lenti else comuni["attesa"]})
             if risposta:
                 return risposta[0].content, risposta[1], True
         attesa = min((llm.PROVIDERS[n].pausa_fino - time.time() for n in ci_sono), default=999)
         if attesa < 75 and not riprovato:  # il limite al minuto: è un lavoro in sottofondo, si aspetta il proprio turno
             log.info("Modello a pezzi: aspetto %.0f s chi può guardare le immagini", max(attesa, 1))
             await asyncio.sleep(max(attesa, 1) + 1)
-            return await _chiedi(testo, immagini, fila, riprovato=True, **k)
+            return await _chiedi(testo, immagini, fila, riprovato=True, fine=fine, **k)
         log.info("Modello a pezzi: nessuno può guardare le immagini (%s)", "; ".join(errori)[:300])
         return "", "", False
     msg, chi = await llm.chat([{"role": "user", "content": testo}], preferisci=CERVELLI, **comuni)
@@ -449,7 +484,7 @@ async def progetta(oggetto: str, dettagli: str = "", foto: bytes | None = None) 
         domanda = (RIVEDI.replace("@OGGETTO@", oggetto).replace("@IMMAGINI@", come)
                    .replace("@PROBLEMI@", "Dai conti risultano questi problemi, da sistemare per primi:\n" + "\n".join("- " + x for x in problemi) if problemi else "")
                    .replace("@PROGETTO@", json.dumps(progetto, ensure_ascii=False, separators=(",", ":"))))
-        risposta, chi, guardato = await _chiedi(domanda, viste)
+        risposta, chi, guardato = await _chiedi(domanda, viste, fine=inizio + MASSIMO_TEMPO)
         guardato_da_qualcuno = guardato_da_qualcuno or guardato
         if viste and not guardato:
             if not problemi:
@@ -488,6 +523,13 @@ async def progetta(oggetto: str, dettagli: str = "", foto: bytes | None = None) 
         quale = await _giudizio(oggetto, [p["pezzi"] for p in ultime], foto if visto else None)
         scelta = ultime[quale] if quale is not None else scelta
     progetto, pezzi, problemi = scelta["progetto"], scelta["pezzi"], scelta["problemi"]
+    buoni = _senza_volanti(pezzi) if problemi else pezzi
+    if len(buoni) < len(pezzi):
+        log.info("Modello a pezzi «%s»: tolte %d copie rimaste a mezz'aria", oggetto[:50], len(pezzi) - len(buoni))
+        pezzi, problemi = buoni, await asyncio.to_thread(controlla, buoni)
+    schegge = await asyncio.to_thread(_senza_schegge, pezzi)
+    if schegge:
+        log.info("Modello a pezzi «%s»: tolte %d schegge staccate", oggetto[:50], schegge)
     if problemi:
         log.info("Modello a pezzi «%s»: resta da sistemare %s", oggetto[:50], "; ".join(problemi)[:300])
     return progetto, pezzi, guardato_da_qualcuno
