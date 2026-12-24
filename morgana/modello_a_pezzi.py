@@ -24,6 +24,7 @@ log = logging.getLogger("morgana.modello_a_pezzi")
 # quelli che vedono le foto e modellano bene. Ognuno ha una ventina di domande gratuite al giorno: prima i veloci, e quando i loro crediti
 # sono finiti quelli lenti, che nelle chiacchiere non si usano mai. In fondo il più leggero: modelli semplici, ma guardando le foto
 CERVELLI = "gemini2,gemini,gemini3,gemini6,gemini5,gemini7,gemini4"
+GIUDICI = "gemini4,gemini3,gemini2,gemini"  # dire quale versione somiglia di più è facile: basta il più svelto
 MASSIMO_PEZZI = 44
 MASSIMO_TEMPO = 270  # secondi: dopo, il modello migliore fatto fin lì va bene così
 
@@ -295,7 +296,7 @@ def _leggi(testo: str, serve: str = "pezzi") -> dict | None:
     for prova in (grezzo, re.sub(r",\s*([}\]])", r"\1", pulito)):
         try:
             d = json.loads(prova)
-            return d if isinstance(d, dict) and (isinstance(d.get(serve), list) or serve == "voto" and "voto" in d) else None
+            return d if isinstance(d, dict) and (isinstance(d.get(serve), list) or serve != "pezzi" and serve in d) else None
         except ValueError as e:
             perche = f"{e}: …{prova[max(getattr(e, 'pos', 0) - 40, 0):getattr(e, 'pos', 0) + 40]!r}"
     log.info("Progetto non leggibile: %s", perche)
@@ -359,6 +360,27 @@ async def che_cosa_e(oggetto: str, dettagli: str = "") -> dict:
     except Exception as e:  # noqa: BLE001 - senza risposta si va avanti con quello che si sa
         log.info("Che cos'è «%s»: %s", oggetto[:40], str(e)[:120] or type(e).__name__)
         return {"tipo": "", "inglese": ""}
+
+
+async def _giudizio(oggetto: str, versioni: list[list[dict]], foto: bytes | None) -> int | None:
+    """Quale versione somiglia di più all'oggetto vero (la posizione). Una correzione ogni tanto ne rovina un'altra: prima di consegnare si
+    guardano fianco a fianco. None se nessuno può guardare."""
+    from . import ritratto_3d
+
+    try:
+        fianco = ritratto_3d.jpeg(await asyncio.to_thread(ritratto_3d.confronto, versioni))
+        domanda = (("La prima immagine sono foto vere, la seconda" if foto else "L'immagine") + f" mostra {len(versioni)} versioni dello stesso modello 3D di «{oggetto}», una per riga. "
+                   "Quale somiglia di più all'oggetto vero, vista da ogni lato? Una versione con qualcosa di assurdo (una lastra o una punta che spunta, un pezzo che vola, "
+                   'un buco dove non c\'è) perde sempre contro una che non ce l\'ha. Rispondi solo con questo JSON: {"assurdo":["cosa c\'è di strano nella 1","nella 2"],"migliore":1}')
+        risposta, chi, visto = await _chiedi(domanda, [x for x in (foto, fianco) if x], GIUDICI, riprovato=True, max_token=3000, temperatura=0, attesa=35, ragiona=False)
+        d = _leggi(risposta, "migliore") if visto else None
+        scelta = int(d["migliore"]) - 1 if d else -1
+        if 0 <= scelta < len(versioni):
+            log.info("Modello a pezzi «%s» (%s): tra %d versioni la migliore è la %d (%s)", oggetto[:50], chi, len(versioni), scelta + 1, str(d.get("assurdo") or "")[:260])
+            return scelta
+    except Exception as e:  # noqa: BLE001 - senza giudizio decidono voti e conti
+        log.info("Giudizio finale non riuscito: %s", str(e)[:120] or type(e).__name__)
+    return None
 
 
 def _applica(progetto: dict, cambi: dict) -> dict | None:
@@ -461,6 +483,10 @@ async def progetta(oggetto: str, dettagli: str = "", foto: bytes | None = None) 
     # la versione che somiglia di più, con meno cose fuori posto (l'ultima, che nessuno ha ancora guardato, vale quanto quella di prima)
     punti = [(p["voto"] if p["voto"] is not None else (prove[i - 1]["voto"] or 0) + 0.4 if i else 0) - 0.7 * len(p["problemi"]) for i, p in enumerate(prove)]
     scelta = prove[max(range(len(prove)), key=lambda i: (punti[i], i))]
+    if len(prove) > 1:
+        ultime = prove[-3:]
+        quale = await _giudizio(oggetto, [p["pezzi"] for p in ultime], foto if visto else None)
+        scelta = ultime[quale] if quale is not None else scelta
     progetto, pezzi, problemi = scelta["progetto"], scelta["pezzi"], scelta["problemi"]
     if problemi:
         log.info("Modello a pezzi «%s»: resta da sistemare %s", oggetto[:50], "; ".join(problemi)[:300])

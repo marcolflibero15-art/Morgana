@@ -187,6 +187,21 @@ def foglio(pezzi, lato=390):
     return tela
 
 
+def confronto(versioni, lato=300):
+    """Più versioni dello stesso modello, una riga ciascuna con lo stesso nome della scelta («VERSIONE 1», …)."""
+    from PIL import Image
+
+    viste = list(VISTE.items())
+    tela = Image.new("RGB", (lato * len(viste), (lato + 26) * len(versioni)), "white")
+    for r, pezzi in enumerate(versioni):
+        maglie, y = _maglie(pezzi), r * (lato + 26)
+        for k, (nome, v) in enumerate(viste):
+            q = disegna(maglie, *v, lato)
+            tela.paste(Image.fromarray((np.clip(q, 0, 1) * 255).astype(np.uint8)), (k * lato, y + 26))
+            _scrivi(tela, k * lato + 8, y + 4, f"VERSIONE {r + 1}, {nome}" if k == 0 else nome)
+    return tela
+
+
 def jpeg(tela, qualita=86) -> bytes:
     b = io.BytesIO()
     tela.convert("RGB").save(b, "JPEG", quality=qualita)
