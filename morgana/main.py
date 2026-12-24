@@ -1,5 +1,6 @@
 """Avvio di Morgana: server locale (solo su questo PC), interfaccia, attività in sottofondo."""
 import asyncio
+import hashlib
 import json
 import logging
 import os
@@ -622,8 +623,6 @@ _versione = {"valore": "", "quando": 0.0}
 def versione_web() -> str:
     """Un'impronta dei file dell'interfaccia: cambia quando Morgana viene aggiornata (le finestre si ricaricano)."""
     if time.time() - _versione["quando"] > 10:
-        import hashlib
-
         h = hashlib.sha1()
         for f in sorted(config.WEB.rglob("*")):
             # anche il modello VRoid (.vrm): quando l'utente lo mette in web/volto le finestre lo mostrano da sole
@@ -1493,24 +1492,27 @@ async def _comando_mani(audio, durante=False) -> bool:
     return bool(comando) and await _comanda_modello(testo, comando, dove, durante)
 
 
-_ultimo_comando_mani = {"id": "", "quando": 0.0, "da": ""}
+_ultimo_comando_mani = {"id": "", "pezzo": "", "quando": 0.0, "da": ""}
 _orecchio_telefono = {"fino": 0.0}  # il telefono che fa da fotocamera sta ascoltando i comandi
 
 
 async def _comanda_modello(testo: str, comando: dict, dove: str, durante=False, da: str = "pc") -> bool:
     """La frase capita va alla pagina del modello. False: non era per lui."""
     ultimo = _ultimo_comando_mani
-    if comando.get("id") and comando["id"] == ultimo["id"] and da != ultimo["da"] and time.time() - ultimo["quando"] < 3:
+    stesso = comando.get("id") == ultimo["id"] and comando.get("pezzo", "") == ultimo["pezzo"]
+    if comando.get("id") and stesso and da != ultimo["da"] and time.time() - ultimo["quando"] < 3:
         return True  # la stessa frase sentita da tutti e due i microfoni: vale una volta
     parla = durante not in (False, "mani") or time.time() < orecchio.parla_fino + 1
     if parla and voce_mani.normale(testo) in voce_mani.normale(_parole_dette_di_recente(20)):
         return False  # l'ha appena detto lei: è la sua voce dalle casse
     if comando.get("id") == "fermo" and (parla or _occupata()):
         return False  # «fermo» mentre parla o lavora è per lei
+    if comando.get("id") == "no" and (parla or time.time() < orecchio.conversazione_fino):
+        return False  # le sta rispondendo: «no» è per lei
     await avvisi.invia_al_pc({"tipo": "mani_voce", "dove": dove, "frase": voce_mani.normale(testo), **comando})
     if "id" not in comando:
         return False  # solo «forse volevi dire»: la frase continua per la sua strada
-    ultimo.update(id=comando["id"], quando=time.time(), da=da)
+    ultimo.update(id=comando["id"], pezzo=comando.get("pezzo", ""), quando=time.time(), da=da)
     log.info("Comando per il modello%s: «%s» (%s)", " dal telefono" if da != "pc" else "", testo, comando["id"])
     return True
 
@@ -1655,7 +1657,7 @@ async def api_mani(request: Request, dati: dict):
     if azione == "spegni":
         voce_mani.spegni()
     elif azione in ("attiva", "viva") and dove:  # le mani lavorano su un modello: la voce lo comanda senza «Morgana»
-        voce_mani.attiva(dove)
+        voce_mani.attiva(dove, dati.get("pezzi"))
         if azione == "attiva":
             await asyncio.to_thread(mani.esegui, azione)
         return {"ok": True, **_voce_per_mani()}
@@ -1675,10 +1677,10 @@ async def api_mani_frase_pronta(sento: int = -1):
 
 
 @app.post("/api/mani/frase")
-async def api_mani_frase(request: Request, dove: str = "o"):
+async def api_mani_frase(request: Request, dove: str = "o", pezzi: str = ""):
     """Una frase breve sentita dal telefono mentre le mani comandano l'ologramma davanti alla sua fotocamera: si capisce
     qui sul PC, senza mandare niente online, e torna il comando (o niente). `dove` = "pc": il telefono fa da fotocamera e
-    il modello è sullo schermo del PC, quindi il comando va lì."""
+    il modello è sullo schermo del PC, quindi il comando va lì. `pezzi`: i nomi dei pezzi del modello, divisi da |."""
     import io
 
     import numpy as np
@@ -1703,8 +1705,9 @@ async def api_mani_frase(request: Request, dove: str = "o"):
     dove = voce_mani.dove() if sul_pc else "a" if dove == "a" else "o"
     if not dove:
         return {}
-    testo = await asyncio.to_thread(ascolto.trascrivi_comando, campioni, voce_mani.suggerimento(dove))
-    comando = voce_mani.capisci(testo, dove) or voce_mani.capisci_male(testo, dove)
+    nomi = None if sul_pc else voce_mani.pezzi_puliti(pezzi.split("|"))  # sul PC li ha già detti la pagina
+    testo = await asyncio.to_thread(ascolto.trascrivi_comando, campioni, voce_mani.suggerimento(dove, nomi))
+    comando = voce_mani.capisci(testo, dove, nomi) or voce_mani.capisci_male(testo, dove, nomi)
     if comando and sul_pc and not await _comanda_modello(testo, comando, dove, da="telefono"):
         if comando.get("id") == "fermo":
             await _ferma_tutto("stop dal telefono")  # stava parlando: «fermo» è per lei
@@ -2068,6 +2071,44 @@ async def api_ologramma_pezzi_riconosci(request: Request):
 async def _riconosci_e_salva(chiave: str, immagine_b64: str, nome: str, nomi: list[str]) -> dict | None:
     try:
         esito = await creativita.riconosci_pezzi(immagine_b64, nome, nomi)
+        if esito:
+            await asyncio.to_thread(creativita.salva_pezzi, chiave, esito)
+        return esito
+    finally:
+        _pezzi_in_corso.pop(chiave, None)
+
+
+@app.post("/api/ologramma/schede")
+async def api_ologramma_schede(request: Request):
+    """Materiale, fissaggio, come si toglie, come funziona ogni componente: dai nomi dei pezzi, una volta sola per modello
+    (la chiave è quella dei pezzi più i nomi: cambiano i nomi, si riscrivono)."""
+    corpo = await request.body()
+    if len(corpo) > 60_000:
+        return JSONResponse({"ok": False, "errore": "Richiesta troppo grande."}, status_code=413)
+    try:
+        dati = json.loads(corpo)
+        pezzi = [{"nome": str(p["nome"])[:60], "funzione": str(p.get("funzione") or "")[:160], "quanti": max(1, min(99, int(p.get("quanti") or 1))),
+                  "misure": [round(float(m), 1) for m in (p.get("misure") or [])[:3]]} for p in (dati.get("pezzi") or [])[:24]]
+        oggetto, funzione, chiave = str(dati.get("oggetto") or "")[:80], str(dati.get("funzione") or "")[:160], str(dati.get("chiave") or "")[:500]
+    except (ValueError, AttributeError, TypeError, KeyError):
+        return JSONResponse({"ok": False, "errore": "Richiesta non valida."}, status_code=400)
+    if not pezzi:
+        return JSONResponse({"ok": False, "errore": "Richiesta non valida."}, status_code=400)
+    nomi = hashlib.sha1("|".join([oggetto, *(p["nome"].lower() for p in pezzi)]).encode()).hexdigest()[:12]
+    chiave = f"schede|{chiave}|{nomi}"
+    salvato = await asyncio.to_thread(creativita.pezzi_salvati, chiave)
+    if salvato:
+        return {"ok": True, **salvato}
+    lavoro = _pezzi_in_corso.get(chiave)
+    if lavoro is None:
+        lavoro = _pezzi_in_corso[chiave] = asyncio.create_task(_schede_e_salva(chiave, oggetto, funzione, pezzi))
+    esito = await asyncio.shield(lavoro)
+    return {"ok": True, **esito} if esito else {"ok": False, "errore": "Non sono riuscita a scrivere le schede dei componenti."}
+
+
+async def _schede_e_salva(chiave: str, oggetto: str, funzione: str, pezzi: list[dict]) -> dict | None:
+    try:
+        esito = await creativita.schede_pezzi(oggetto, funzione, pezzi)
         if esito:
             await asyncio.to_thread(creativita.salva_pezzi, chiave, esito)
         return esito

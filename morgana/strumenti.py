@@ -185,7 +185,7 @@ def _f(nome, descrizione, proprieta, richiesti=()):
 S = {"type": "string"}
 # le cose che l'ologramma sa fare a comando (la pagina web/ologramma.html, sul PC e sul telefono)
 OPZIONI_OLOGRAMMA = ("laboratorio", "pezzi", "braccio", "indossa", "mano_robotica", "componi", "esploso", "smonta",
-                     "rimonta", "avvicina", "allontana", "intero", "telefono", "taglia", "vetrina", "fila")
+                     "rimonta", "avvicina", "allontana", "intero", "telefono", "taglia", "vetrina", "fila", "passo", "dividi", "nomi")
 SCHEMI = [
     (0, _f("meteo", "Meteo attuale e previsioni di una città. Aggiorna anche il riquadro meteo a schermo. Le ore "
                     "dette senza «di notte» o «di mattina» («dalle 2 alle 5», «verso le 4») sono del pomeriggio.",
@@ -245,11 +245,16 @@ SCHEMI = [
                               "MakerWorld un modello già fatto, e se non c'è lo creo da un'immagine VERA di riferimento "
                               "trovata online, non da un disegno inventato. modo 'foto': dall'ultima immagine o foto. "
                               "modo 'codice': SOLO pezzi tecnici con misure precise (scatole, supporti, staffe, "
-                              "ingranaggi): scrivi tu il codice OpenSCAD completo in mm. modo 'rilievo': litofania o "
+                              "ingranaggi): scrivi tu il codice OpenSCAD completo in mm. modo 'pezzi': oggetti fatti di "
+                              "PIÙ COMPONENTI, da smontare, studiare o guardare dentro (un mazzo di carte nella sua "
+                              "scatola, una lampada, un motore, un orologio, una penna, un computer): esce già diviso nei "
+                              "suoi pezzi veri, ognuno con nome, a cosa serve, materiale e come si smonta; usalo sempre se "
+                              "l'oggetto contiene altre cose o se dice smontare, componenti, pezzi, com'è fatto dentro (non per "
+                              "personaggi e animali). modo 'rilievo': litofania o "
                               "bassorilievo dall'ultima immagine. Le statuine escono chiuse e stampabili; base=true "
                               "aggiunge un piedistallo rotondo (consigliato per personaggi in piedi). Case ed edifici: "
                               "usa progetta_edificio.",
-           {"modo": {"type": "string", "enum": ["ia", "foto", "codice", "rilievo"]},
+           {"modo": {"type": "string", "enum": ["ia", "foto", "codice", "pezzi", "rilievo"]},
             "nome": {**S, "description": "nome breve dell'oggetto"},
             "nome_inglese": {**S, "description": "per ia: se esiste davvero, il suo nome per cercarlo online, IN "
                                                  "INGLESE, prima il nome e poi da dove viene (es. 'Morgana League of "
@@ -258,7 +263,8 @@ SCHEMI = [
                                                         "anche se esiste già gratis online (es. dopo averglieli "
                                                         "mostrati: «no, crealo tu»)"},
             "descrizione": {**S, "description": "per ia: com'è fatto l'oggetto, IN INGLESE (per personaggi: corpo, "
-                                                "vestiti, capelli, posa)"},
+                                                "vestiti, capelli, posa). Per pezzi: che cosa deve avere (tipo, "
+                                                "misure, cosa contiene), in italiano"},
             "altezza_mm": {"type": "number", "description": "per ia e foto: quanto alto stampato (di solito 100)"},
             "base": {"type": "boolean", "description": "per ia e foto: piedistallo rotondo sotto la statuina"},
             "codice_openscad": S,
@@ -577,7 +583,10 @@ SCHEMI = [
                    "vetrina = lo schermo diventa la teca di un ologramma vero: fondo nero, la webcam segue la sua "
                    "testa e il modello si vede da ogni lato come se fosse lì, le mani lo comandano («mettilo in "
                    "vetrina», «fammelo vedere come un ologramma vero»); fila = i pezzi in fila, ognuno sulla sua base "
-                   "luminosa, da scorrere uno a uno («mettimi i pezzi in fila», «fammeli vedere uno per uno»). pezzo = "
+                   "luminosa, da scorrere uno a uno («mettimi i pezzi in fila», «fammeli vedere uno per uno»); passo = lo "
+                   "smonta passo passo nell'ordine giusto, spiegando ogni pezzo («smontalo passo passo», «come si smonta?», "
+                   "«come si apre?»); dividi = un modello in un blocco unico si divide da solo nelle sue parti («dividilo», "
+                   "«separa la testa dal corpo»); nomi = i nomi accanto ai pezzi («che pezzi sono?», «mettimi i nomi»). pezzo = "
                    "il nome di un pezzo da far vedere da vicino («fammi vedere il palmo»). Se l'ologramma è già aperto "
                    "il comando va lì (non riparte da capo). Senza webcam sul PC, finestre e modella usano da sole la "
                    "fotocamera del telefono. ferma = spegne la telecamera.",
@@ -1097,6 +1106,7 @@ SUGGERIMENTI = {
     "crea_immagine": ["Rifalla più realistica", "Fanne un video", "Fanne un modello 3D da stampare"],
     "crea_video": ["Rifallo più lungo", "Cambia lo stile"],
     "crea_modello_3d": ["Aggiungi il piedistallo", "Fallo alto 15 cm"],
+    "crea_modello_3d a pezzi": ["Smontalo passo passo", "Mettimi i pezzi in fila", "Fammi vedere i nomi dei pezzi"],
     "progetta_edificio": ["Aggiungi un bagno", "Metti il tetto piano", "Fai il soggiorno più grande"],
     "mappa": ["Quanto ci metto in macchina?", "Mostrami il satellite"],
     "percorso": ["E con i mezzi pubblici?", "Quanto ci metto a piedi?"],
@@ -1203,11 +1213,14 @@ async def _esegui_strumento(nome: str, a: dict, ctx: Contesto) -> str:
     memoria.registra_uso(nome + (f":{a['azione']}" if a.get("azione") else ""))
     from . import giochi_attivi
 
+    if nome == "crea_modello_3d" and (a.get("modo") or "ia") == "ia" and DA_SMONTARE.search(ctx.richiesta or "") \
+            and not UNA_FIGURA.search(ctx.richiesta or ""):
+        a = {**a, "modo": "pezzi"}  # «che si possa smontare», «con dentro le carte»: un blocco unico non gli serve
     if nome == "crea_modello_3d" and not getattr(ctx, "da_rimandato", False):
         gia_fatti = await _modelli_gia_fatti(a, ctx)  # pochi secondi: subito, prima di mettersi a crearlo
         if gia_fatti:
             return gia_fatti
-    pesante = nome in giochi_attivi.STRUMENTI_PESANTI
+    pesante = nome in giochi_attivi.STRUMENTI_PESANTI and not giochi_attivi.solo_testa(nome, a)
     if pesante and giochi_attivi.in_pausa():  # L'utente sta giocando: la scheda video è del gioco
         return "PAUSA_GIOCO" if getattr(ctx, "da_rimandato", False) else giochi_attivi.rimanda(nome, a, ctx)
     if nome in giochi_attivi.LUNGHI and not getattr(ctx, "da_rimandato", False):
@@ -1392,9 +1405,42 @@ async def _modelli_gia_fatti(a, ctx) -> str | None:
             "con il suo indirizzo.")
 
 
+# le parole di chi vuole un oggetto fatto di componenti, e quelle di chi vuole una figura (che è un pezzo solo)
+DA_SMONTARE = re.compile(r"\b(ri)?smont|\bcomponent|\bpezzo per pezzo|\b(pezzi|parti) (separat|divis|ver[ie]|intern|singol|stacca)|"
+                         r"\b(a|in|nei suoi|con i suoi|tutti i) pezzi\b|\bcom.? ?è fatt[oa] (dentro|all.interno)|\bcon dentro\b|\b\w+ dentro\b|"
+                         r"\besplos[oa]\b|\bmeccanism", re.I)
+UNA_FIGURA = re.compile(r"\b(statu|figurin|action figure|miniatur|personagg|busto|pupazz|animal|drago|gatt|can[ei]\b)", re.I)
+
+
+async def _modello_a_pezzi(a, ctx, nome: str) -> str:
+    """Un oggetto progettato componente per componente: si apre nel banco dell'ologramma, già da smontare."""
+    from . import modello_a_pezzi
+
+    descrizione = (a.get("descrizione") or "").strip()
+    richiesta = (ctx.richiesta or "").strip()
+    try:
+        fatto = await modello_a_pezzi.crea(nome.replace("_", " "), "\n".join(x for x in (richiesta, descrizione) if x))
+    except Exception as e:  # noqa: BLE001 - i cervelli sono occupati o il progetto non viene: meglio un blocco unico che niente
+        log.warning("Modello a pezzi «%s» non riuscito: %s", nome, e)
+        esito = await _crea_modello_3d({**a, "modo": "ia", "descrizione": descrizione or richiesta or nome}, ctx)
+        return ("Diviso nei componenti questa volta non è venuto, quindi l'ho fatto in un blocco unico: nell'ologramma «🪄 Dividi» lo "
+                f"separa nelle sue parti. {esito}")
+    memoria.imposta("ultimo_modello3d", str(fatto["glb"]))
+    ctx.ui.append({"tipo": "modello3d", "url": url_media(fatto["glb"]), "nome": fatto["nome"], "percorso": str(fatto["glb"]),
+                   "pezzi": len(fatto["pezzi"])})
+    ctx.allegati.append({"tipo": "documento", "percorso": str(fatto["glb"])})
+    l, p, h = fatto["misure_mm"]
+    ctx.annuncio = f"🧩 Ecco «{fatto['nome']}» diviso nei suoi {len(fatto['pezzi'])} pezzi: toccane uno per sapere cos'è, o prova «Passo passo» per smontarlo."
+    return (f"Modello 3D pronto e aperto nell'ologramma, diviso in {len(fatto['pezzi'])} componenti veri ({', '.join(fatto['pezzi'][:14])}), "
+            f"{l:.0f} x {p:.0f} x {h:.0f} mm. {fatto['funzione']} Toccando un pezzo compaiono a cosa serve, materiale, peso e come si toglie; "
+            "«🪜 Passo passo» lo smonta nell'ordine giusto; «💾 Salva» ne fa un file da stampare.")
+
+
 async def _crea_modello_3d(a, ctx):
     nome = a.get("nome") or "modello"
     modo = a.get("modo") or "ia"
+    if modo == "pezzi":
+        return await _modello_a_pezzi(a, ctx, nome)
     if modo == "codice" and not (a.get("codice_openscad") or "").strip() and a.get("descrizione"):
         modo = "ia"  # niente codice ma una descrizione: meglio la forma vera
     if modo in ("ia", "foto"):
@@ -3434,6 +3480,14 @@ async def _mani(a, ctx):
                     "ne mancano.")
         if opzione == "rimonta":
             return "Rimontato: tutti i pezzi di nuovo al loro posto."
+        if opzione == "passo":
+            return ("Lo smontiamo passo passo 🪜: ti faccio vedere quale pezzo si toglie, da che parte esce e perché. «Togli» va "
+                    "avanti, «Rimetti» torna indietro, ▶ fa tutto da solo e 🔊 te lo racconto.")
+        if opzione == "dividi":
+            return ("Lo divido nelle sue parti 🪄 seguendo la forma: la testa, le braccia, le ruote, il manico... Dopo qualche secondo "
+                    "provo a dare un nome a ognuna. ↶ annulla.")
+        if opzione == "nomi":
+            return "Ecco i nomi accanto ai pezzi 🏷️: toccane uno per la sua scheda."
         if opzione in ("avvicina", "allontana"):
             return "Fatto. Per avvicinarti a un punto preciso: due dita sul telefono, la rotellina sul PC."
         if opzione == "intero":
@@ -3452,7 +3506,7 @@ async def _mani(a, ctx):
         if opzione == "vetrina":
             return ("Ecco la vetrina 🪟: lo schermo è il vetro di una teca. Stai a mezzo metro col viso nella webcam e "
                     "muovi la testa: vedi il modello di lato, da sopra, più da vicino, come se fosse lì dentro. Le mani "
-                    "lo comandano: ☝ punta un pezzo per sceglierlo, 🤏 prendilo e tiralo fuori.")
+                    "lo smontano come una cosa vera: indica un pezzo, prendilo e tiralo fuori, e intanto parlami.")
         if opzione == "fila":
             return ("Ecco i pezzi in fila 💠, ognuno sulla sua base: scorri di lato (col dito, con le frecce o con la "
                     "mano aperta davanti alla webcam) e quello al centro gira e ha la sua scheda; da lì «🖨 Stampa» lo "
@@ -3466,9 +3520,10 @@ async def _mani(a, ctx):
         return ("Ecco il progetto come ologramma. Trascina per girarlo; rotellina o due dita per avvicinarti al punto "
                 "che indichi, doppio clic per guardare da vicino. «🧩 Componi» apre il banco di montaggio: prendi i "
                 "pezzi, smontalo e rimontalo, aggiungi pezzi di altri modelli e salva. Con «✋ Gesti» lo comandi davanti "
-                "alla telecamera: un pugno lo gira, due pugni lo avvicinano e lo spostano, due dita tenute lo fanno "
-                "esplodere, nel banco le dita a pinza prendono un pezzo; la leggenda è in alto, e con le mani occupate "
-                "puoi dire «più grande», «gira a destra», «separa i pezzi» senza chiamarmi. In «⋯ Altro» lo stile, l'esplosione in "
+                "alla telecamera come una cosa vera: la mano aperta che gli passa sopra lo gira, la mano che si chiude lo "
+                "prende e lo sposta, due mani ai lati lo ingrandiscono, tirandolo ai lati si apre, due dita sfilano un pezzo. "
+                "Intanto parlami, senza chiamarmi: «giralo», «prendi questo», «cos'è questo?», «smontalo passo passo»; "
+                "se capisco male basta «no». In «⋯ Altro» lo stile, l'esplosione in "
                 "particelle e lo sciame; dal telefono anche «Sul tavolo».")
     if azione == "finestre":
         ctx.ui.append({"tipo": "mani", "modo": "finestre", **({"telefono": True} if a.get("telefono") else {})})
@@ -3487,9 +3542,9 @@ async def _mani(a, ctx):
         if modelli:
             ui["url"] = url_media(modelli[0])
     ctx.ui.append(ui)
-    return ("Ecco l'argilla. Pizzica un punto e tira; con un pugno la giri, con due pugni la ingrandisci e la sposti; "
-            "la mano aperta riposa. In alto c'è la leggenda. Con le mani occupate dillo, senza chiamarmi: «gonfia», "
-            "«scava», «liscia», «più grande», «annulla», «salva».")
+    return ("Ecco l'argilla. Fai come con una cosa vera: la mano aperta che le passa sopra la gira, la mano che si chiude la "
+            "prende e la sposta, due mani ai lati la ingrandiscono, due dita pizzicano e tirano. "
+            "Intanto parlami, senza chiamarmi: «scava», «gonfia», «giralo», «più grande», «salva»; se capisco male basta «no».")
 
 
 async def _controllo(a, ctx):

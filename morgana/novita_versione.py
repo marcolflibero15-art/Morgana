@@ -12,5 +12,7 @@ NOVITA = (
     (8, "🔎", "Ricerca sul web più solida", "se un motore non risponde provo gli altri, e uso solo pagine che si aprono davvero"),
     (9, "🔄", "L'app del telefono si aggiorna con un tasto, e si adatta a te", "nel menu ☰, «Aggiorna Morgana»: cerca la versione nuova e ti costruisce tasti e piccole funzioni"),
     (10, "🏠", "Casa intelligente più completa", "luci con colore e luminosità, clima, porte e sensori, molte più marche e automazioni come «al tramonto chiudi le tapparelle»: premi 🏠 Casa, c'è anche una casa di prova"),
-    (11, "🖐️", "Modellare con le mani è più facile", "pizzichi e tiri, un pugno lo gira, due lo ingrandiscono; la leggenda è in alto e con le mani occupate basta dirlo: «più grande», «gonfia», «annulla». Vale anche per l'ologramma"),
+    (11, "🖐️", "Modellare con le mani è più facile", "fai come con dell'argilla vera, e con le mani occupate basta dirlo: «più grande», «gonfia», «annulla». Vale anche per l'ologramma"),
+    (12, "🙌", "Con le mani niente più comandi da imparare", "muovile come con una cosa vera e intanto parlami: «giralo», «aprilo», «togli il coperchio», «prendi questo»; se capisco male basta «no»"),
+    (13, "🧩", "Modelli che si smontano davvero", "passo passo e nell'ordine giusto, con la scheda di ogni componente: a cosa serve, materiale, peso, come si toglie. Un modello tutto d'un pezzo si separa con «🪄 Dividi»"),
 )

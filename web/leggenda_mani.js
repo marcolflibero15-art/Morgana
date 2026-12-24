@@ -1,5 +1,6 @@
-// La leggenda dei comandi, in alto sopra il modello: i gesti e le cose da dire. Serve a impararli: quello che si sta facendo si
-// illumina, e la prima volta che un gesto riesce prende la spunta. Si chiude (e lo ricorda) con ✕ o a voce, si riapre con «❔ Comandi».
+// La riga in alto sopra il modello: non c'è niente da imparare, le mani e le parole si capiscono da sole. Chi vuole qualche idea
+// apre gli esempi: quello che si sta facendo si illumina, e quello già riuscito prende la spunta. Si chiude (e lo ricorda) con ✕
+// o a voce, si riapre con «❔ Esempi».
 // La usano «Modella con le mani» e l'ologramma.
 const STILE = `
 .lm { position: absolute; left: 10px; right: 10px; top: 10px; z-index: 6; display: grid; gap: 7px; padding: 9px 10px; border-radius: 16px; pointer-events: auto;
@@ -8,7 +9,11 @@ const STILE = `
 @keyframes lm-giu { from { transform: translateY(-14px); opacity: 0; } }
 .lm[hidden], .lm-apri[hidden] { display: none !important; }
 .lm button { font: inherit; color: inherit; cursor: pointer; }
-.lm-gesti { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(max-content, 1fr); gap: 6px; margin-right: 38px; overflow-x: auto; scrollbar-width: none; }
+.lm-riga { display: flex; align-items: center; gap: 4px 12px; margin-right: 38px; min-height: 30px; flex-wrap: wrap; } .lm-titolo { margin: 0 0 0 2px; font-weight: 600; font-size: 13.5px; flex: 1 1 240px; }
+.lm-riga small { color: #cdbcf0; font-size: 12px; } .lm-riga.muta small { color: #fbbf24; }
+.lm-riga button { min-height: 30px; padding: 3px 12px; border-radius: 999px; border: 1px solid rgba(168, 130, 255, .4); background: rgba(255, 255, 255, .06); font-size: 12.5px; }
+.lm-piu { display: grid; gap: 7px; } .lm-piu[hidden] { display: none; }
+.lm-gesti { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(max-content, 1fr); gap: 6px; overflow-x: auto; scrollbar-width: none; }
 .lm-g { display: grid; grid-template-columns: auto 1fr; gap: 0 8px; align-items: center; min-width: 0; padding: 6px 9px; border-radius: 12px; background: rgba(255, 255, 255, .05);
   border: 1px solid transparent; transition: background .2s, border-color .2s, box-shadow .2s; }
 .lm-g i { grid-row: 1 / 3; font-style: normal; font-size: 23px; line-height: 1; letter-spacing: -5px; padding-right: 5px; }
@@ -22,7 +27,7 @@ const STILE = `
 .lm-voci .lm-tutte { border-color: transparent; background: none; text-decoration: underline; text-underline-offset: 3px; }
 .lm-lista { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 6px 16px; max-height: 34vh; overflow: auto; padding-top: 7px; border-top: 1px solid rgba(168, 130, 255, .22); }
 .lm-lista[hidden] { display: none; } .lm-lista b { color: #67e8f9; font-size: 12px; font-weight: 600; } .lm-lista p { margin: 0; font-size: 12.5px; color: #e9dcff; }
-.lm > .lm-chiudi { position: absolute; top: 7px; right: 7px; width: 34px; height: 34px; border-radius: 50%; border: 0; background: rgba(255, 255, 255, .1); font-size: 14px; }
+.lm > .lm-chiudi { position: absolute; top: 5px; right: 7px; width: 34px; height: 34px; border-radius: 50%; border: 0; background: rgba(255, 255, 255, .1); font-size: 14px; }
 .lm-apri { position: absolute; right: 10px; top: 10px; z-index: 6; min-height: 38px; padding: 6px 14px; border-radius: 999px; pointer-events: auto; cursor: pointer; font: 600 13px system-ui, sans-serif;
   color: #f3e8ff; background: rgba(16, 5, 34, .8); border: 1px solid rgba(168, 130, 255, .4); backdrop-filter: blur(8px); }
 .lm :focus-visible, .lm-apri:focus-visible { outline: 2px solid #67e8f9; outline-offset: 2px; }
@@ -37,20 +42,21 @@ const scrivi = (k, v) => { try { localStorage.setItem(k, v); } catch { /* vale p
 const testo = (s) => String(s).replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`);
 
 // gesti: [{ id, icona, nome, cosa }]; voci: le frasi in vista; tutte: [[titolo, 'frase · frase'], …]; suFrase(frase): il tocco su una frase
-export function leggendaMani({ contenitore, gesti, voci, tutte = [], chiave, suFrase = () => {}, suCambio = () => {}, classe = '' }) {
+export function leggendaMani({ contenitore, gesti, voci, tutte = [], chiave, titolo = '', suFrase = () => {}, suCambio = () => {}, classe = '' }) {
   if (!document.getElementById('lm-stile')) {
     const s = document.createElement('style'); s.id = 'lm-stile'; s.textContent = STILE; document.head.append(s);
   }
   const K = `leggenda_${chiave}`, imparati = new Set((leggi(K + '_fatti') || '').split(',').filter(Boolean));
   const el = document.createElement('section'), apri = document.createElement('button');
-  el.className = `lm ${classe}`; el.setAttribute('aria-label', 'I comandi con le mani e a voce');
-  apri.className = `lm-apri ${classe}`; apri.type = 'button'; apri.textContent = '❔ Comandi'; apri.title = 'Mostra i comandi con le mani e a voce';
+  el.className = `lm ${classe}`; el.setAttribute('aria-label', 'Le mani e la voce');
+  apri.className = `lm-apri ${classe}`; apri.type = 'button'; apri.textContent = '❔ Esempi'; apri.title = 'Qualche idea di cosa fare con le mani e con la voce';
   const carta = (g) => `<div class="lm-g${imparati.has(g.id) ? ' fatto' : ''}" data-g="${g.id}"><i aria-hidden="true">${g.icona}</i><b>${testo(g.nome)}</b><small>${testo(g.cosa)}</small></div>`;
-  el.innerHTML = `<div class="lm-gesti">${gesti.map(carta).join('')}</div>
-    <div class="lm-voci"><span>🎙️ Oppure dillo:</span>${voci.map((v) => `<button type="button" data-frase="${testo(v)}">«${testo(v)}»</button>`).join('')}
+  el.innerHTML = `<div class="lm-riga"><p class="lm-titolo">${testo(titolo)}</p><small></small><button type="button" class="lm-esempi" aria-expanded="false">Esempi</button></div>
+    <div class="lm-piu" hidden><div class="lm-gesti">${gesti.map(carta).join('')}</div>
+    <div class="lm-voci"><span>🎙️ Dillo:</span>${voci.map((v) => `<button type="button" data-frase="${testo(v)}">«${testo(v)}»</button>`).join('')}
       ${tutte.length ? '<button type="button" class="lm-tutte" aria-expanded="false">tutte le frasi</button>' : ''}</div>
-    <div class="lm-lista" hidden>${tutte.map(([t, f]) => `<div><b>${testo(t)}</b><p>${testo(f)}</p></div>`).join('')}</div>
-    <button type="button" class="lm-chiudi" aria-label="Chiudi la leggenda" title="Chiudi (si riapre con ❔ Comandi)">✕</button>`;
+    <div class="lm-lista" hidden>${tutte.map(([t, f]) => `<div><b>${testo(t)}</b><p>${testo(f)}</p></div>`).join('')}</div></div>
+    <button type="button" class="lm-chiudi" aria-label="Chiudi questa riga" title="Chiudi (si riapre con ❔ Esempi)">✕</button>`;
   contenitore.append(el, apri);
   const misura = new ResizeObserver(() => el.classList.toggle('lm-compatta', contenitore.clientHeight < 760));  // nel riquadro piccolo lascia più posto al modello
   misura.observe(contenitore);
@@ -64,7 +70,8 @@ export function leggendaMani({ contenitore, gesti, voci, tutte = [], chiave, suF
       if (ricorda) scrivi(K, si ? 'aperta' : 'chiusa');
       suCambio(!!si);
     },
-    elenco(si = $('.lm-lista').hidden) { $('.lm-lista').hidden = !si; $('.lm-tutte')?.setAttribute('aria-expanded', !!si); },
+    esempi(si = $('.lm-piu').hidden) { $('.lm-piu').hidden = !si; $('.lm-esempi').textContent = si ? 'Meno' : 'Esempi'; $('.lm-esempi').setAttribute('aria-expanded', !!si); suCambio(!el.hidden); },
+    elenco(si = $('.lm-lista').hidden) { if (si) L.esempi(true); $('.lm-lista').hidden = !si; $('.lm-tutte')?.setAttribute('aria-expanded', !!si); },
     gesti(nuovi) {  // si è passati a un'altra vista, dove le mani fanno altre cose
       const q = nuovi.map((g) => g.id + g.cosa).join();
       if (q === quali) return;
@@ -90,12 +97,14 @@ export function leggendaMani({ contenitore, gesti, voci, tutte = [], chiave, suF
     },
     microfono(si, perche = '') {
       $('.lm-voci').classList.toggle('muta', !si);
-      $('.lm-voci > span').textContent = si ? '🎙️ Oppure dillo:' : `🔇 ${perche || 'Non ti sento'}. Puoi toccare:`;
+      $('.lm-voci > span').textContent = si ? '🎙️ Dillo:' : '🔇 Puoi toccare:';
+      $('.lm-riga').classList.toggle('muta', !si); $('.lm-riga small').textContent = si ? '🎙️ ti sento' : `🔇 ${perche || 'Non ti sento'}`;
     },
     togli() { misura.disconnect(); el.remove(); apri.remove(); },
   };
   $('.lm-chiudi').onclick = () => L.mostra(false);
-  apri.onclick = () => L.mostra(true);
+  apri.onclick = () => { L.mostra(true); L.esempi(true); };
+  $('.lm-esempi').onclick = () => L.esempi();
   el.addEventListener('click', (e) => {
     const f = e.target.closest('[data-frase]');
     if (f) { L.detta(f.dataset.frase); suFrase(f.dataset.frase); } else if (e.target.closest('.lm-tutte')) L.elenco();

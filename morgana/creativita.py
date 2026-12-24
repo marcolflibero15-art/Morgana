@@ -858,7 +858,7 @@ PEZZI_3D = (
     '"funzione": what it does or what it is for, at most 12 plain words. If unsure, give the most likely answer and '
     'start the function with «Probabilmente». No brands.')
 PEZZI_FILE = config.DATI / "pezzi_ologrammi.json"
-MAX_PEZZI_SALVATI = 300
+MAX_PEZZI_SALVATI = 600
 
 
 def _pulisci_testo(testo, massimo: int) -> str:
@@ -906,6 +906,98 @@ async def riconosci_pezzi(immagine_b64: str, nome_modello: str, nomi: list[str])
         return None
     log.info("Pezzi del modello «%s» riconosciuti (%s): %s; %d pezzi", nome_modello[:60], provider,
              esito["oggetto"]["nome"], len(esito["pezzi"]))
+    return esito
+
+
+# La scheda di ogni componente: di che cosa è fatto di solito, come è fissato, come si toglie, come funziona, a che cosa stare
+# attenti. Si scrive dai nomi e dalle funzioni (riconosci_pezzi li ha già trovati), una volta sola per modello
+SCHEDE_3D = """Sei un tecnico che spiega a una persona curiosa, in italiano semplice, i componenti di un oggetto che sta guardando in 3D.
+Oggetto: {oggetto}{funzione}
+Componenti (numero: nome, a cosa serve, quanti, misure in mm nel modello):
+{elenco}
+
+Per OGNI numero scrivi quello che vale di solito per quel componente in un oggetto così. Frasi brevi (al massimo 15 parole), concrete,
+senza ripetere il nome né a cosa serve. Se una cosa non ha senso per quel componente (un atomo, una parte di statua) o non la sai, lascia "".
+Non inventare sigle, coppie di serraggio, codici o quantità precise.
+- materiale: il materiale più probabile, 1-4 parole (es. "Alluminio", "Plastica ABS")
+- densita: la sua densità in g/cm3 (numero; 0 se non ha senso)
+- fissaggio: con che cosa sta attaccato agli altri
+- smontaggio: come si toglie, con quale attrezzo
+- funzionamento: come fa il suo lavoro
+- attenzione: un rischio vero nel toccarlo o smontarlo (corrente, molle, spigoli, calore), solo se c'è
+- curiosita: un fatto vero e interessante, solo se ne sei sicuro
+E per l'oggetto intero: funzionamento (come funziona nell'insieme), materiale (il principale), attrezzi (quelli che servono per
+smontarlo, es. "Cacciavite a croce, pinza"), consiglio (uno, per smontarlo e rimontarlo bene), attenzione (solo se c'è un rischio vero),
+parti (di che cosa è fatto quello vero: da 2 a 8 componenti, i più importanti, con quanti ce ne sono e a cosa servono in 3-6 parole;
+lista vuota se è davvero di un pezzo solo o se è una persona, un animale, un personaggio).
+
+Rispondi SOLO con JSON:
+{{"oggetto": {{"funzionamento": "", "materiale": "", "attrezzi": "", "consiglio": "", "attenzione": "", "parti": [{{"nome": "", "quanti": 1, "serve": ""}}]}},
+ "schede": [{{"n": 1, "materiale": "", "densita": 0, "fissaggio": "", "smontaggio": "", "funzionamento": "", "attenzione": "", "curiosita": ""}}]}}"""
+CAMPI_SCHEDA = {"materiale": 45, "fissaggio": 130, "smontaggio": 150, "funzionamento": 170, "attenzione": 140, "curiosita": 170}
+_NIENTE = re.compile(r"^(?:n/?a|nessun[oa]?|non (?:applicabile|noto|specificato|pertinente)|sconosciut[oa]|-+|null|none)?[.!]?$", re.I)
+
+
+def _campo(d: dict, chiave: str, massimo: int) -> str:
+    t = _pulisci_testo(d.get(chiave), 400)
+    if _NIENTE.match(t):
+        return ""
+    if len(t) > massimo:  # tagliato alla fine di una parola
+        t = t[:massimo].rsplit(" ", 1)[0].rstrip(" ,;:") + "…"
+    return t
+
+
+async def schede_pezzi(oggetto: str, funzione: str, pezzi: list[dict]) -> dict | None:
+    """{"oggetto": {...}, "schede": [{"n", "materiale", "densita", ...}]} oppure None. `pezzi`: [{nome, funzione, quanti, misure}]."""
+    import json as _json
+
+    righe = []
+    for i, p in enumerate(pezzi, 1):
+        misure = " x ".join(f"{m:g}" for m in p.get("misure") or [])
+        righe.append(f"{i}: {_pulisci_testo(p.get('nome'), 40)}" + (f", {_pulisci_testo(p.get('funzione'), 140)}" if p.get("funzione") else "")
+                     + (f", ce ne sono {p['quanti']}" if p.get("quanti", 1) > 1 else "") + (f", {misure}" if misure else ""))
+    testo = SCHEDE_3D.format(oggetto=_pulisci_testo(oggetto, 80) or "?", funzione=f" ({_pulisci_testo(funzione, 160)})" if funzione else "",
+                             elenco="\n".join(righe))
+    try:
+        msg, provider = await asyncio.wait_for(llm.chat([{"role": "user", "content": testo}], max_token=min(6000, 900 + 260 * len(pezzi)),
+                                                        temperatura=0.3, attesa=40, locale=False), 100)
+        trovato = re.search(r"\{.*\}", msg.content or "", re.S)
+        dati = _json.loads(trovato.group(0)) if trovato else {}
+    except Exception as e:  # noqa: BLE001
+        log.info("Schede dei componenti non riuscite: %s", e)
+        return None
+    if not isinstance(dati, dict):
+        return None
+    tutto = dati.get("oggetto") if isinstance(dati.get("oggetto"), dict) else {}
+    esito = {"oggetto": {"funzionamento": _campo(tutto, "funzionamento", 220), "materiale": _campo(tutto, "materiale", 45),
+                         "attrezzi": _campo(tutto, "attrezzi", 110), "consiglio": _campo(tutto, "consiglio", 170),
+                         "attenzione": _campo(tutto, "attenzione", 140), "parti": []}, "schede": []}
+    for x in (tutto.get("parti") if isinstance(tutto.get("parti"), list) else [])[:8]:
+        if isinstance(x, dict) and _campo(x, "nome", 40):
+            quanti = int(x["quanti"]) if str(x.get("quanti") or "").isdigit() else 1
+            esito["oggetto"]["parti"].append({"nome": _campo(x, "nome", 40), "quanti": max(1, min(quanti, 9999)), "serve": _campo(x, "serve", 60)})
+    if len(esito["oggetto"]["parti"]) < 2:
+        esito["oggetto"]["parti"] = []
+    visti = set()
+    for s in dati.get("schede") if isinstance(dati.get("schede"), list) else []:
+        try:
+            n = int(s.get("n"))
+        except (AttributeError, TypeError, ValueError):
+            continue
+        if not 1 <= n <= len(pezzi) or n in visti:
+            continue
+        scheda = {k: _campo(s, k, massimo) for k, massimo in CAMPI_SCHEDA.items()}
+        try:
+            densita = float(str(s.get("densita") or 0).replace(",", "."))
+        except ValueError:
+            densita = 0.0
+        scheda["densita"] = round(densita, 2) if 0.02 <= densita <= 22.6 and scheda["materiale"] else 0
+        if any(scheda[k] for k in CAMPI_SCHEDA):
+            visti.add(n)
+            esito["schede"].append({"n": n, **scheda})
+    if not esito["schede"]:
+        return None
+    log.info("Schede dei componenti di «%s» (%s): %d di %d", str(oggetto)[:60], provider, len(esito["schede"]), len(pezzi))
     return esito
 
 

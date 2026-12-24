@@ -270,6 +270,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .arg-gruppo { display: flex; align-items: center; gap: 4px; padding: 5px; border-radius: 18px; pointer-events: auto; background: rgba(16, 5, 34, .76); border: 1px solid rgba(var(--rgb-chiaro), .18); backdrop-filter: blur(9px); }
 .arg-gruppo button { display: grid; justify-items: center; align-content: center; gap: 2px; min-width: 62px; height: 56px; padding: 4px 7px; border: 1px solid transparent; border-radius: 14px;
           background: rgba(255, 255, 255, .06); color: inherit; font: inherit; cursor: pointer; transition: background .15s, transform .15s; }
+.arg-altro[hidden] { display: none; }
 .arg-gruppo button:active { transform: scale(.95); }
 .arg-gruppo button i { font-style: normal; font-size: 21px; line-height: 1; }
 .arg-gruppo button span { font-size: 11.5px; }

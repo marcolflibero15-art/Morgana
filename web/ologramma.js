@@ -12,8 +12,12 @@ import { OBJLoader } from 'three/addons/loaders/OBJLoader.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { saldaVertici, spigoliVivi, leggiLeggero } from './maglia.js';
 import { lisciatoreMani, previsore, ritmo, VIDEO_MANI, VIDEO_TELEFONO } from './mani_lisce.js';
-import { lettoreGesti, presaDoppia } from './gesti_mani.js';
+import { lettoreGesti } from './gesti_mani.js';
+import { capisciMani, giroDelPolso, scriviParole } from './intenzioni_mani.js';
 import { leggendaMani } from './leggenda_mani.js';
+import { studiaSmontaggio, versoAParole } from './smontaggio.js';
+import { leggiParti, scriviParti, separaParti, trovaParti } from './parti.js';
+import { discorsoPezzo, etichettePezzi, inVolume, nomeBase, nomeVago, righePezzo, sicuro, volumeVero } from './componenti.js';
 import { capisci as capisciFrase, prepara as preparaFrasi } from './voce_mani.js';
 
 const $ = (s) => document.querySelector(s);
@@ -23,7 +27,7 @@ const NEL_PC = PARAMETRI.has('pc');
 const PUNTI = TELEFONO ? 24000 : 48000;
 const PUNTI_BORDI = TELEFONO ? 14000 : 26000;  // nello stile a linee: le particelle che fanno brillare gli spigoli
 const MAX_TRIANGOLI_SPIGOLI = 300000;          // oltre, cercare gli spigoli costa troppo: restano le particelle
-const MAX_PEZZI = 12;                          // sulla parete: i pezzi più grandi, gli altri insieme in «Altri pezzi»
+const MAX_PEZZI = 16;                          // sulla parete: i pezzi più grandi, gli altri insieme in «Altri pezzi»
 const ALTEZZA = 1.6;  // il modello si porta sempre a questa altezza (metri «finti» della scena)
 const NOME_BRACCIO = 'Braccio robotico';
 const OSSA = [[0, 1], [1, 2], [2, 3], [3, 4], [0, 5], [5, 6], [6, 7], [7, 8], [5, 9], [9, 10], [10, 11], [11, 12],
@@ -64,11 +68,40 @@ const disegno = { sup: null, linee: null, bordi: null, pelle: null, ombra: null,
 const posaIndossa = { pronta: false, x: 0, y: 0, ang: 0, s: 1 };
 // stato attuale e obiettivo (lo stato si avvicina piano all'obiettivo: niente scatti). zoom, px, py: la telecamera che si
 // avvicina e si sposta (l'ingrandimento vero: i dettagli si vedono, la figura non esce dallo schermo); esploso: i pezzi
-// del banco di montaggio che si allontanano tra loro
-const stato = { rx: 0, ry: 0, x: 0, y: 0, esplosione: 0, sciame: 0, zoom: 1, px: 0, py: 0, esploso: 0 };
-const obiettivo = { rx: 0.12, ry: 0, x: 0, y: 0, esplosione: 0, sciame: 0, zoom: 1, px: 0, py: 0, esploso: 0 };
+// del banco di montaggio che si allontanano tra loro; rz e sospeso: tenuto in mano si inclina in ogni verso, attorno al suo
+// centro (posato sulla base gira attorno al suo piede)
+const stato = { rx: 0, ry: 0, rz: 0, sospeso: 0, x: 0, y: 0, esplosione: 0, sciame: 0, zoom: 1, px: 0, py: 0, esploso: 0 };
+const obiettivo = { rx: 0.12, ry: 0, rz: 0, sospeso: 0, x: 0, y: 0, esplosione: 0, sciame: 0, zoom: 1, px: 0, py: 0, esploso: 0 };
 const ZOOM_MIN = 0.6, ZOOM_MAX = 10;
 const SU = new THREE.Vector3(0, 1, 0);
+const ASSETTO = new THREE.Euler(0, 0, 0, 'ZXY'), CENTRO_FIGURA = new THREE.Vector3(0, ALTEZZA / 2, 0), PIENO = Math.PI * 2;
+function posaFigura(s, q = new THREE.Quaternion(), p = new THREE.Vector3()) {  // il verso e il posto della figura
+  q.setFromEuler(ASSETTO.set(s.rx, s.ry, s.rz, 'ZXY'));
+  p.copy(CENTRO_FIGURA).applyQuaternion(q).negate().add(CENTRO_FIGURA).multiplyScalar(s.sospeso);
+  return { q, p };
+}
+function drizza(rx, ry = obiettivo.ry) { Object.assign(obiettivo, { rx, ry, rz: Math.round(obiettivo.rz / PIENO) * PIENO, sospeso: 0 }); }
+// gli angoli di un verso, scelti vicini a quelli di prima: così passando sottosopra non fa capriole
+function scriviAssetto(q, s, prima) {
+  const e = new THREE.Euler().setFromQuaternion(q, 'ZXY'), vicino = (a, b) => a + Math.round((b - a) / PIENO) * PIENO;
+  const uno = [vicino(e.x, prima.rx), vicino(e.y, prima.ry), vicino(e.z, prima.rz)], due = [vicino(Math.PI - e.x, prima.rx), vicino(e.y + Math.PI, prima.ry), vicino(e.z + Math.PI, prima.rz)];
+  const lontano = (v) => Math.abs(v[0] - prima.rx) + Math.abs(v[1] - prima.ry) + Math.abs(v[2] - prima.rz);
+  [s.rx, s.ry, s.rz] = lontano(uno) <= lontano(due) ? uno : due;
+}
+function ruotaMondo(dq) {  // lo gira nello spazio così com'è, in qualunque verso: segue subito, senza ripassare dagli angoli
+  const qO = posaFigura(obiettivo).q.premultiply(dq), qS = posaFigura(stato).q.premultiply(dq).slerp(qO, 0.35);
+  scriviAssetto(qO, obiettivo, { ...obiettivo }); scriviAssetto(qS, stato, obiettivo);
+}
+// un giro dato con la mano o col mouse: dritto gira come su un piatto, se è stato inclinato gira come una palla
+function giraDi(ax, ay) {
+  const o = obiettivo;
+  if (Math.abs(Math.sin(o.rz)) < 0.3 && Math.cos(o.rz) > 0 && Math.abs(o.rx) < 1.3) { o.ry += ax; o.rx = tra(o.rx + ay, Math.min(-1.2, o.rx), Math.max(1.2, o.rx)); return; }
+  const c = camera.quaternion, asse = (x, y) => new THREE.Vector3(x, y, 0).applyQuaternion(c);
+  ruotaMondo(new THREE.Quaternion().setFromAxisAngle(asse(0, 1), ax).multiply(new THREE.Quaternion().setFromAxisAngle(asse(1, 0), ay)));
+}
+let maneggiato = -1e9;  // l'ultima volta che una mano (o il mouse) l'ha mosso: mentre lo si muove segue subito, senza ritardo
+const maneggia = () => { maneggiato = performance.now(); };
+const metriPerPixel = (p) => 2 * camera.position.distanceTo(p) * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) / Math.max(innerHeight, 1);
 
 // --- La scena ------------------------------------------------------------------------------------------------------
 const tela = $('#scena');
@@ -530,12 +563,13 @@ async function leggiModello(url, tipo, intero = false) {
     const d = o.userData?.morgana ? o.userData : null, geometria = soloPosizioni(o.geometry, o.matrixWorld);
     suoi = suoi && !!d;
     pezzi.push(d ? { nome: String(d.nome || `Pezzo ${pezzi.length + 1}`).slice(0, 40), funzione: String(d.funzione || '').slice(0, 200),
-                     colore: /^#[0-9a-f]{6}$/i.test(d.colore) ? d.colore : '', geometria } : { nome: nomeDi(o, pezzi.length), geometria });
+                     colore: /^#[0-9a-f]{6}$/i.test(d.colore) ? d.colore : '', scheda: d.scheda && typeof d.scheda === 'object' ? d.scheda : null, geometria } : { nome: nomeDi(o, pezzi.length), geometria });
   });
   if (!pezzi.length) throw new Error('nel file non ci sono forme');
   const geometria = pezzi.length === 1 ? pezzi[0].geometria.clone() : mergeGeometries(pezzi.map((p) => p.geometria));
   if (!geometria) throw new Error('i pezzi del file non si uniscono');
-  if (suoi) return { geometria, pezzi, suoi };
+  // progettato a componenti, in millimetri: si smonta davvero e ha già dentro tutte le informazioni
+  if (suoi) return { geometria, pezzi, suoi, oggetto: radice.userData?.oggetto || null };
   geometria.computeBoundingBox();
   const s = geometria.boundingBox.getSize(new THREE.Vector3());
   if (s.z > s.y * 1.25) {  // un GLB salvato «in piedi» lungo Z (come quelli da stampare)
@@ -608,7 +642,7 @@ function prepara(nome, letto) {
   const m = trasformaPer(letto.geometria, letto.scatola);
   letto.geometria.applyMatrix4(m);
   letto.pezzi.forEach((p) => p.geometria.applyMatrix4(m));  // i pezzi restano al loro posto nel modello intero
-  modello = { nome, geometria: letto.geometria, pezzi: letto.pezzi, fattore: m.elements[0], facceVere: letto.facceVere || 0, suoi: !!letto.suoi };
+  modello = { nome, geometria: letto.geometria, pezzi: letto.pezzi, fattore: m.elements[0], facceVere: letto.facceVere || 0, suoi: !!letto.suoi && !letto.oggetto, componenti: letto.oggetto || null };
 }
 
 // la figura: particelle sulla superficie (olografico) oppure spigoli e particelle sugli spigoli (laboratorio, progetto)
@@ -756,7 +790,7 @@ async function carica(url, tipo, nome, { banco: versoBanco = null } = {}) {
   applicaTagliSalvati();  // i tagli fatti col coltello l'altra volta
   vista = 'intero'; presa = -1; pagina = 0; pezzoVisto = -1;
   costruisciFigura(modello.geometria);
-  $('#nome').textContent = nome;
+  $('#nome').textContent = modello.componenti?.nome || nome;
   stato.esplosione = 1; obiettivo.esplosione = 0;  // entra ricomponendosi dalle particelle
   if (eraBanco) apriBanco();
   else if (eraParete) apriParete(); else { svuotaParete(); aggiornaVisibilita(); aggiornaTasti(); }
@@ -1099,7 +1133,12 @@ function aggiornaTasti() {
   $('#barra-banco').hidden = vista !== 'banco';
   segna('#k-esploso', obiettivo.esploso > 0.5);
   $('#k-quanto').hidden = vista !== 'banco' || obiettivo.esploso < 0.05;
-  $('#scheda').hidden = vista !== 'banco' || !scelto;
+  $('#scheda').hidden = vista !== 'banco' || !scelto || !!guida;
+  $('#guida').hidden = !guida; segna('#k-passo', !!guida);
+  const suoi = vista === 'banco' ? pezziBanco.filter((p) => !p.aggiunto).length : 0;  // con un pezzo solo: prima si divide
+  for (const id of ['#k-esploso', '#k-passo', '#k-smonta', '#k-rimonta']) $(id).hidden = suoi < 2;
+  $('#k-dividi').hidden = suoi !== 1; $('#k-fila').hidden = pezziBanco.length < 2;
+  $('#z-nomi').hidden = vista !== 'banco' || pezziBanco.length < 2; segna('#z-nomi', nomiAccesi());
   segna('#k-smonta', puzzle);
   segna('#k-fila', fila);
   segna('#b-vetrina', finestra);
@@ -1114,7 +1153,7 @@ async function impostaIndossa(modo) {
     if (vista === 'parete' || vista === 'banco') tornaIntero();
     robot = false;
     giro = false; segna('#b-giro', false);
-    obiettivo.ry = 0; obiettivo.rx = 0.12; resetVista();
+    drizza(0.12, 0); resetVista();
     aggiornaVisibilita(); aggiornaTasti();
     if (!(await accendiMani(true))) { indossa = ''; aggiornaVisibilita(); aggiornaTasti(); return; }
     suggerisci(modo === 'braccio' ? '🦾 Mostra la mano e l\'avambraccio alla fotocamera: il pezzo si mette lungo il braccio. Tocca di nuovo per metterlo sulla mano.'
@@ -1129,7 +1168,7 @@ async function impostaRobot(si) {
     if (vista === 'parete' || vista === 'banco') tornaIntero();
     indossa = ''; posaIndossa.pronta = false;
     giro = false; segna('#b-giro', false);
-    obiettivo.ry = 0; obiettivo.rx = 0; resetVista();
+    drizza(0, 0); resetVista();
     suggerisci('🤖 Muovi la mano davanti alla fotocamera: la mano robotica ti copia, dito per dito.', 8);
   }
   aggiornaVisibilita(); aggiornaTasti();
@@ -1183,8 +1222,8 @@ function sposta(dxPixel, dyPixel) {  // due dita che scorrono: la vista si spost
   limitaVista();
 }
 function limitaVista() {
-  const largo = 1.2 + obiettivo.zoom * 0.1;
-  obiettivo.px = tra(obiettivo.px, -largo, largo); obiettivo.py = tra(obiettivo.py, -1.1, 1.2);
+  const piu = vista === 'banco' ? 1.4 : 0, largo = 1.2 + obiettivo.zoom * 0.1 + piu;  // sul banco i pezzi possono andare lontano
+  obiettivo.px = tra(obiettivo.px, -largo, largo); obiettivo.py = tra(obiettivo.py, -1.1 - piu, 1.2 + piu);
 }
 function resetVista() { obiettivo.zoom = 1; obiettivo.px = 0; obiettivo.py = 0; vistaAdattata = false; mostraZoom(); }
 function mostraZoom() {
@@ -1217,6 +1256,8 @@ const pezziBanco = [];
 const MAX_BANCO = TELEFONO ? 30 : 48, SCATTO = 0.15;
 const centroBanco = new THREE.Vector3(0, ALTEZZA / 2, 0);
 let scelto = null, puzzle = false, soloUno = null, trascinato = null, forzaEsploso = 1;
+let smontaggio = null, tempoStudio = 0;  // come si smonta davvero: { pezzi, base, passi: [[pezzi]] } (vedi studiaIlBanco)
+let guida = null;  // 🪜 passo passo: { passi, n (quanti ne ha fatti), ora (i pezzi di questo passo), fatti, auto, timer }
 const tmpB = new THREE.Vector3(), tmpD = new THREE.Vector3(), tmpQ = new THREE.Quaternion(), tmpQ2 = new THREE.Quaternion();
 // 💠 in fila: i pezzi uno accanto all'altro, ognuno sulla sua base luminosa, e quello al centro più grande che gira
 // (come gli espositori degli ologrammi veri). Si scorre col dito, con le frecce o con la mano aperta di lato
@@ -1280,6 +1321,8 @@ function liberaPezzo(pz) {
   for (const m of Object.values(pz.mat)) m.dispose();
 }
 function svuotaBanco() {
+  chiudiGuida(); clearTimeout(tempoStudio); smontaggio = null; nomeInVolo(null);
+  if (pezziBanco.some((p) => p.mano)) posaTutto();
   togliFantasma();
   fila = false; filaTocco = null; togliBasette();
   pezziBanco.forEach(liberaPezzo); pezziBanco.length = 0;
@@ -1288,7 +1331,7 @@ function svuotaBanco() {
   if (taglio) impostaTaglio(false);
 }
 const puntiPer = (geo, totale) => Math.max(300, Math.round(PUNTI * areaDi(geo) / Math.max(totale, 1e-9)));
-function apriBanco() {
+function apriBanco({ fermo = false } = {}) {  // fermo: aperto prendendo un pezzo con la mano, resta girato e montato com'è
   if (!modello) return;
   if (indossa) { indossa = ''; posaIndossa.pronta = false; }
   robot = false;
@@ -1297,8 +1340,7 @@ function apriBanco() {
   svuotaBanco();
   vista = 'banco'; presa = -1; giro = false; segna('#b-giro', false);
   // di fronte: i pezzi si aprono verso destra e sinistra, e quelli aggiunti stanno a destra
-  const giroIntero = Math.PI * 2;
-  obiettivo.ry = Math.round(obiettivo.ry / giroIntero) * giroIntero; obiettivo.rx = 0.12;
+  if (!fermo) drizza(0.12, Math.round(obiettivo.ry / PIENO) * PIENO);
   if (obiettivo.esplosione) esplodi(false);
   if (obiettivo.sciame) sciame(false);
   const totale = modello.pezzi.reduce((s, p) => s + areaDi(p.geometria), 0);
@@ -1306,14 +1348,16 @@ function apriBanco() {
   modello.geometria.computeBoundingBox(); modello.geometria.boundingBox.getCenter(centroBanco);
   stato.esploso = 0; obiettivo.esploso = 0;
   // si apre allontanando i pezzi; le cose costruite da Morgana (una molecola…) intere: la forma si guarda prima di smontarla
-  if (modello.pezzi.length > 1) vistaEsplosa(!modello.suoi);
+  studiaIlBanco(fermo);
+  if (modello.pezzi.length > 1 && !fermo) vistaEsplosa(!modello.suoi);
   scegli(null);
   aggiornaVisibilita(); aggiornaTasti();
-  suggerisci(modello.suoi && modello.pezzi.length > 1 ? 'Tocca un pezzo per sapere cos\'è, trascinalo per staccarlo. 💥 Esploso li separa tutti, 🔧 Smonta per rimontarlo come un puzzle.'
+  if (fermo) return;
+  suggerisci(modello.suoi && modello.pezzi.length > 1 ? 'Tocca un pezzo per sapere cos\'è, trascinalo per staccarlo. 💥 Esploso li separa tutti, 🪜 Passo passo te li presenta uno a uno.'
     : modello.pezzi.length > 1
-    ? (TELEFONO ? 'Trascina un pezzo per spostarlo; con due dita sul pezzo lo giri e lo ingrandisci. 🔧 Smonta per rimontarlo come un puzzle, ➕ per aggiungere pezzi, ↶ annulla.'
-                : 'Trascina un pezzo per spostarlo; nella sua scheda puoi anche ruotarlo o portarlo avanti e indietro. 🔧 Smonta per rimontarlo come un puzzle, ➕ per aggiungere pezzi, Ctrl+Z annulla.')
-    : 'È un pezzo unico: ➕ aggiungi pezzi di altri modelli per comporre qualcosa di nuovo, poi 💾 salva.', 9);
+    ? (TELEFONO ? 'Tocca un pezzo per sapere cos\'è, trascinalo per spostarlo; con due dita lo giri e lo ingrandisci. 🪜 Passo passo ti fa vedere come si smonta.'
+                : 'Clic su un pezzo per sapere cos\'è; trascinalo per spostarlo, col tasto destro lo giri, con la rotellina mentre lo tieni lo avvicini. 🪜 Passo passo ti fa vedere come si smonta.')
+    : 'È un pezzo unico: 🪄 Dividi trova da sola dove si stacca e ne fa pezzi veri; ✂️ Taglia dove vuoi tu; ➕ aggiungi pezzi di altri modelli.', 9);
 }
 function chiudiBanco() {
   if (vista !== 'banco') return;
@@ -1326,9 +1370,21 @@ function chiudiBanco() {
 }
 // di quanto la vista esplosa allontana il pezzo: via dal centro del modello, un po' in alto o in basso; i pezzi uno
 // dentro l'altro (attorno allo stesso asse) si aprono anche di lato, a ventaglio, così non restano sovrapposti
+// Con lo smontaggio studiato (smontaggio.js) ognuno esce dalla sua parte vera, e nell'ordine: prima quelli fuori
+function quantoFuori(pz) {
+  if (guida) return guida.fatti.has(pz) ? 1 : 0;
+  const passi = smontaggio?.passi.length || 0;
+  return pz.fuori && passi > 1 ? tra(stato.esploso * 1.7 - pz.nota.passo / (passi - 1) * 0.7, 0, 1) : stato.esploso;
+}
 function spostamentoEsploso(pz, v = tmpD) {
   v.set(0, 0, 0);
-  if (pz.aggiunto || stato.esploso < 0.001) return v;
+  const quanto = pz.aggiunto ? 0 : quantoFuori(pz);
+  if (quanto < 0.001) return v;
+  if (pz.fuori) {
+    v.copy(pz.fuori);
+    if (guida && pz.nota.verso >= 0) for (let a = 0; a < 3; a++) if (a !== pz.nota.verso >> 1) v.setComponent(a, 0);  // tolto da solo: va dritto
+    return v.multiplyScalar(quanto * forzaEsploso);
+  }
   v.subVectors(pz.casa, centroBanco).multiplyScalar(0.55);
   v.y += Math.sign(v.y) * 0.05;
   const lato = Math.hypot(pz.casa.x - centroBanco.x, pz.casa.z - centroBanco.z), stretti = Math.max(0, 0.3 - lato);
@@ -1336,7 +1392,7 @@ function spostamentoEsploso(pz, v = tmpD) {
     const a = pz.indice * 2.39996 + 0.6;
     v.x += Math.cos(a) * stretti * 2.2; v.z += Math.sin(a) * stretti * 1.1;
   }
-  return v.multiplyScalar(stato.esploso * forzaEsploso);
+  return v.multiplyScalar(quanto * forzaEsploso);
 }
 function animaBanco(dt, t) {
   const k = Math.min(1, dt * 10), centro = fila ? centroFila() : null, righe = !!STILI[stile].righe;
@@ -1345,14 +1401,15 @@ function animaBanco(dt, t) {
     // in fila il pezzo ha un posto, una misura e un giro suoi (quelli della composizione restano com'erano)
     const inFila = fila && pz.postoFila && !pz.nascosto;
     if (inFila) pz.giroFila = pz === centro ? pz.giroFila + dt * 0.7 : pz.giroFila + (0.55 - pz.giroFila) * Math.min(1, dt * 3);
-    if (pz !== trascinato?.pz) pz.gruppo.position.lerp(inFila ? pz.postoFila : tmpB.copy(pz.posto).add(spostamentoEsploso(pz)), k);
-    const kp = pz === trascinato?.pz ? Math.min(1, dt * 24) : k;  // il pezzo in mano segue subito le dita
+    if (pz.mano) pz.gruppo.position.lerp(pz.mano.meta, Math.min(1, dt * 26));  // tenuto davanti alla telecamera: va dove va la mano
+    else if (pz !== trascinato?.pz) pz.gruppo.position.lerp(inFila ? pz.postoFila : tmpB.copy(pz.posto).add(spostamentoEsploso(pz)), k);
+    const kp = pz.mano || pz === trascinato?.pz ? Math.min(1, dt * 24) : k;  // il pezzo in mano segue subito le dita
     pz.gruppo.quaternion.slerp(inFila ? tmpQ.copy(pz.rot).premultiply(tmpQ2.setFromAxisAngle(SU, pz.giroFila)) : pz.rot, kp);
     const s = pz.s * (inFila ? pz.sFila : 1);
     pz.gruppo.scale.setScalar(pz.gruppo.scale.x + (s - pz.gruppo.scale.x) * kp);
     pz.gruppo.visible = !pz.nascosto;
     pz.luce = Math.max(0, pz.luce - dt * 1.6);  // il lampo quando il pezzo scatta al suo posto
-    const voluto = scelto ? (pz === scelto ? 1 : -1) : 0, sc = pz.mat.punti.uniforms.scelta.value;
+    const voluto = guida ? (guida.ora.includes(pz) ? 1 : guida.n ? -0.7 : 0) : scelto ? (pz === scelto ? 1 : -1) : 0, sc = pz.mat.punti.uniforms.scelta.value;
     const nuovo = sc + (Math.max(voluto, pz.luce) - sc) * Math.min(1, dt * 12);
     for (const m of Object.values(pz.mat)) { m.uniforms.tempo.value = t; m.uniforms.scelta.value = nuovo; }
     pz.mat.pelle.uniforms.opacita.value = righe ? 0.9 : opacitaPelle() * 1.4 + 0.03;
@@ -1387,7 +1444,7 @@ const mirinoPezzo = (() => {
   g.traverse((o) => { o.renderOrder = 5; o.frustumCulled = false; });
   g.visible = false;
   banco.add(g);
-  let luce = 0;
+  let luce = 0, tenue = 1;  // attorno a un pezzo grande il cerchio riempirebbe lo schermo: si vede appena
   const q = new THREE.Quaternion();
   return {
     colora(c) { for (const [m] of mats) m.color.set(c); },
@@ -1395,7 +1452,8 @@ const mirinoPezzo = (() => {
       const pz = vista === 'banco' && scelto && !scelto.nascosto ? scelto : null;
       luce += ((pz ? 1 : 0) - luce) * Math.min(1, dt * 7);
       g.visible = luce > 0.02;
-      for (const [m, o] of mats) m.opacity = o * luce;
+      if (pz) tenue = tra(1.5 - pz.raggio * pz.gruppo.scale.x * Math.max(stato.zoom, 0.5) * 1.5, 0.16, 1);
+      for (const [m, o] of mats) m.opacity = o * luce * tenue;
       if (!g.visible) return;
       if (pz) {
         g.position.copy(pz.gruppo.position);
@@ -1482,11 +1540,11 @@ function animaBasette(t, centro) {
 }
 function inquadraFila() {  // si vedono il pezzo al centro e i vicini (uno per parte sul telefono in verticale, due se no)
   if (!ingrandibile()) return;
-  const vicini = camera.aspect < 1 ? 1 : 2, giroFigura = new THREE.Quaternion().setFromEuler(new THREE.Euler(obiettivo.rx, obiettivo.ry, 0));
+  const vicini = camera.aspect < 1 ? 1 : 2, posa = posaFigura(obiettivo);
   let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
   for (const [x, y] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) {
     const c = new THREE.Vector3(centroBanco.x + x * (vicini * PASSO_FILA + MISURA_FILA), y < 0 ? ALTO_FILA - 0.2 : ALTO_FILA + MISURA_FILA * 2.9 + 0.12, centroBanco.z)
-      .applyQuaternion(giroFigura).multiplyScalar(mondo.scale.x).add(mondo.position).sub(base.mira);
+      .applyQuaternion(posa.q).add(posa.p).multiplyScalar(mondo.scale.x).add(mondo.position).sub(base.mira);
     const px = c.dot(assi.destra), py = c.dot(assi.su);
     x0 = Math.min(x0, px); x1 = Math.max(x1, px); y0 = Math.min(y0, py); y1 = Math.max(y1, py);
   }
@@ -1497,6 +1555,7 @@ function impostaFila(si = !fila) {
   if (si && pezziInFila().length < 2) { suggerisci('💠 Con un pezzo solo non c\'è una fila: ✂️ taglialo in pezzi o ➕ aggiungine altri.', 7); return; }
   if (si === fila) return;
   if (si) {
+    chiudiGuida();
     if (taglio) impostaTaglio(false);
     if (trascinato) finisciTrascina();
     const i = scelto ? pezziInFila().indexOf(scelto) : -1;
@@ -1535,20 +1594,305 @@ function pixelPerPosto() {  // quanti pixel tra un posto della fila e il success
 function scegli(pz) {
   scelto = pz;
   const s = $('#scheda');
-  s.hidden = !pz;
+  s.hidden = !pz || !!guida;
   if (!pz) return;
-  $('#s-nome').textContent = pz.nome + (pz.aggiunto && pz.fonte !== 'base' && pz.fonte?.nome ? ` · da ${pz.fonte.nome}` : '');
-  const proprio = (!pz.aggiunto || pz.fonte === 'base') ? modello?.pezzi[pz.indice] : null;
-  const mm = proprio ? misureVere(proprio) : null;
-  $('#s-funzione').textContent = [proprio?.funzione || '', mm ? `📏 ${mm.map(formatoMm).join(' × ')}` : ''].filter(Boolean).join('  ·  ');
-  s.classList.toggle('con-funzione', !!$('#s-funzione').textContent);
+  riempiScheda(pz);
   s.querySelector('[data-a="nascondi"] span').textContent = pz.nascosto ? 'Mostra' : 'Nascondi';
   s.querySelector('[data-a="solo"]').classList.toggle('attivo', soloUno === pz);
   s.querySelector('[data-a="togli"]').hidden = !pz.aggiunto;
-  s.querySelector('[data-a="taglia"]').hidden = pz.aggiunto || pz.fonte !== 'base';
+  for (const a of ['taglia', 'dividi']) s.querySelector(`[data-a="${a}"]`).hidden = pz.aggiunto || pz.fonte !== 'base';
   s.querySelector('[data-a="taglia"]').classList.toggle('attivo', taglio);
   s.querySelector('[data-a="posto"]').hidden = pz.aggiunto;
+  s.querySelectorAll('[data-vai]').forEach((b) => { b.hidden = pezziBanco.length < 2; });
+  chiediSchede();
 }
+function toccato(pz) {  // un tocco su un pezzo (o sulla sua etichetta): la sua scheda; passo passo va al suo passo
+  if (!guida) { scegli(pz); return; }
+  const k = pz ? guida.passi.findIndex((g) => g.includes(pz)) : -1;
+  if (k >= 0) vaiAlPasso(k + 1);
+}
+function altroPezzo(verso) {  // la scheda del pezzo prima o dopo, nell'ordine in cui si smonterebbero
+  const l = [...(smontaggio?.passi.flat() || []), ...pezziBanco].filter((p, i, t) => !p.nascosto && pezziBanco.includes(p) && t.indexOf(p) === i);
+  if (!l.length) return;
+  const pz = l[(l.indexOf(scelto) + verso + l.length * 2) % l.length] || l[0];
+  scegli(pz); pz.luce = 1;
+  if (obiettivo.zoom > 1.8 && !vistaAdattata) inquadraPezzo(pz);
+}
+
+// --- Come si smonta davvero ----------------------------------------------------------------------------------------------
+// Aprendo il banco (e dopo ogni taglio) si studia la forma dei pezzi: da che parte esce ognuno senza passare attraverso gli
+// altri, che cosa va tolto prima, chi si tocca, quali sono uguali (vedi smontaggio.js). Lo usano la vista esplosa, il pezzo
+// che si sfila, il passo passo e la scheda. Le cose costruite da Morgana (una molecola…) non si smontano: si presentano
+const senzaNumero = (n) => String(n || '').replace(/\s+\d+(-\d+)?$/, '').trim();
+const LIMITE_STUDIO = TELEFONO ? 500000 : 3000000;
+function studiaIlBanco(subito = false) {
+  clearTimeout(tempoStudio); smontaggio = null;
+  const mio = modello, suoi = pezziBanco.filter((p) => !p.aggiunto), tot = suoi.reduce((s, p) => s + triangoli(p.geo), 0);
+  for (const pz of suoi) { pz.fuori = null; pz.nota = null; }
+  if (!mio || suoi.length < 2 || tot > LIMITE_STUDIO) return;
+  const studia = () => {
+    if (modello !== mio || suoi.some((p) => !pezziBanco.includes(p))) return;
+    try {
+      const note = suoi.map((p) => (mio.componenti && mio.pezzi[p.indice].scheda) || {});  // progettato a componenti: si sa già come esce
+      const e = studiaSmontaggio(suoi.map((p) => mio.pezzi[p.indice].geometria.getAttribute('position').array), { alto: ALTEZZA,
+        esce: note.map((s) => ({ destra: 0, sinistra: 1, sopra: 2, sotto: 3, davanti: 4, dietro: 5 }[s.esce] ?? -1)),
+        dopo: note.map((s) => (Array.isArray(s.dopo) ? suoi.flatMap((q, j) => (s.dopo.includes(senzaNumero(q.nome).toLowerCase()) ? [j] : [])) : [])) });
+      suoi.forEach((pz, i) => { pz.nota = e.pezzi[i]; if (!mio.suoi) pz.fuori = new THREE.Vector3(...e.pezzi[i].fuori); });
+      const perNome = new Map(); for (const p of suoi) { const n = nomeBase(p.nome); perNome.set(n, [...(perNome.get(n) || []), p]); }
+      smontaggio = { pezzi: suoi, base: suoi[e.base], passi: mio.suoi ? [...perNome.values()] : e.passi.map((g) => g.map((i) => suoi[i])) };
+    } catch (err) { console.warn('smontaggio', err); return; }
+    if (obiettivo.esploso > 0.5 && vistaAdattata) inquadraBanco();
+    if (scelto) riempiScheda(scelto);
+  };
+  if (subito || tot < 60000) studia(); else tempoStudio = setTimeout(studia, 80);  // prima si vede il banco
+}
+
+// 🪜 Passo passo: un pezzo alla volta, nell'ordine vero, con quello che c'è da sapere. A ritroso è come si rimonta
+let vocePassi = leggiL('ologramma_voce_passi') !== 'no';
+function apriGuida() {
+  if (!modello || guida) return;
+  if (vista !== 'banco') apriBanco({ fermo: true });
+  if (pezziBanco.filter((p) => !p.aggiunto).length < 2) { suggerisci('È un pezzo solo: 🪄 Dividi trova da sola dove si stacca, poi lo smontiamo passo passo.', 7); return; }
+  if (fila) impostaFila(false);
+  if (taglio) impostaTaglio(false);
+  rimonta();
+  if (!smontaggio) studiaIlBanco(true);
+  if (!smontaggio) { suggerisci('Questo modello è troppo fitto per studiarlo qui: 💥 Esploso separa comunque i pezzi.', 7); return; }
+  guida = { passi: smontaggio.passi, n: 0, ora: [], fatti: new Set(), auto: false, timer: 0 };
+  chiudiFogli(); scegli(null);
+  $('#aiuto').style.opacity = 0;
+  vistaAdattata = true; aggiornaTasti(); vaiAlPasso(0);
+}
+function chiudiGuida(sistema = false) {
+  if (!guida) return;
+  clearTimeout(guida.timer); guida = null; zitta();
+  $('#guida').hidden = true;
+  if (sistema) { scegli(null); if (vistaAdattata) inquadraBanco(0); aggiornaTasti(); }
+}
+function vaiAlPasso(n) {
+  const g = guida;
+  if (!g) return;
+  const prima = g.n;
+  g.n = tra(n, 0, g.passi.length);
+  g.ora = g.n ? g.passi[g.n - 1] : [];
+  g.fatti = new Set(modello.suoi ? g.ora : g.passi.slice(0, g.n).flat());
+  for (const p of g.n >= prima ? g.ora : g.passi[g.n] || []) p.luce = 1;  // si accende quello che si muove
+  if (g.n !== prima) vibra(10);
+  scegli(g.ora[0] || null); chiediSchede(); scriviGuida();
+  if (vistaAdattata) inquadraBanco(0);  // la vista si allarga man mano che i pezzi escono
+  if (vocePassi && (g.n || prima)) racconta(paroleDelPasso()); else if (vocePassi) racconta(`${g.passi.length} passi. Tocca avanti e cominciamo.`);
+}
+const unSoloVerso = (g) => (g.every((p) => p.nota?.verso === g[0]?.nota?.verso) ? versoAParole(g[0]?.nota?.verso) : '');
+function scriviGuida() {
+  const g = guida, tot = g.passi.length, [p] = g.ora, d = p && datiDi(p), t = modello.schedaTutto;
+  const quale = p ? (g.ora.length > 1 && /\d-\d+$/.test(p.nome) ? g.ora.map((q) => `«${q.nome}»`).join(' e ') : g.ora.length > 1 && !nomeVago(p.nome) ? `${g.ora.length} «${nomeBase(p.nome)}»` : g.ora.length > 1 ? `${g.ora.length} pezzi uguali` : `«${p.nome}»`) : '';
+  $('#g-conto').textContent = g.n ? `Passo ${g.n} di ${tot}` : `${tot} passi`;
+  $('#g-nome').textContent = !p ? 'Tutto montato' : modello.suoi ? quale.replace(/[«»]/g, '') : `Togli ${quale} ${p.nota?.forzato ? '' : unSoloVerso(g.ora)}`.trim();
+  $('#g-testo').textContent = (p ? [d.funzione, d.scheda?.smontaggio, !d.scheda?.smontaggio && d.scheda?.fissaggio, d.scheda?.attenzione && `⚠️ ${d.scheda.attenzione}`,
+    p.nota?.forzato && !modello.suoi ? 'Nel disegno è incastrato (o fuso) con gli altri: qui lo stacco lo stesso.' : '', g.n === tot && !modello.suoi && smontaggio?.base ? `Resta «${smontaggio.base.nome}», che regge tutto. ◀ per rimontarlo.` : '']
+    : [modello.suoi ? 'Ti presento i pezzi uno alla volta.' : 'Ti faccio vedere in che ordine si smonta. Tornando indietro, è l\'ordine per rimontarlo.', t?.attrezzi && `🧰 ${t.attrezzi}`, t?.consiglio && `💡 ${t.consiglio}`])
+    .filter(Boolean).map((x) => String(x).trim().replace(/([^.!?…])$/, '$1.')).join(' ');
+  $('#g-riempi').style.width = `${(g.n / Math.max(tot, 1)) * 100}%`;
+  $('#g-prima').disabled = !g.n; $('#g-dopo').disabled = g.n >= tot;
+  $('#g-prima').textContent = modello.suoi ? '◀ Prima' : '◀ Rimetti'; $('#g-dopo').textContent = modello.suoi ? 'Dopo ▶' : g.n ? 'Togli ▶' : 'Comincia ▶';
+  $('#g-auto').textContent = g.auto ? '⏸ Ferma' : '⏵ Da solo'; $('#g-voce').textContent = vocePassi ? '🔊' : '🔇';
+}
+function paroleDelPasso() {
+  const g = guida, [p] = g.ora;
+  if (!p) return 'Tutto montato.';
+  const d = datiDi(p), via = modello.suoi || p.nota?.forzato ? '' : unSoloVerso(g.ora), nome = nomeVago(p.nome) ? p.nome : nomeBase(p.nome);
+  return [`Passo ${g.n}: ${nome}${g.ora.length > 1 ? `, ${g.ora.length} pezzi` : ''}${via ? `, ${via}` : ''}`, d.scheda?.smontaggio || d.funzione, d.scheda?.attenzione && `Attenzione: ${d.scheda.attenzione}`,
+    g.n === g.passi.length && !modello.suoi ? 'E questo era l\'ultimo' : ''].filter(Boolean).map((x) => x.trim().replace(/[.;,\s]+$/, '') + '.').join(' ');
+}
+function guidaDaSola(si = !guida?.auto) {
+  const g = guida;
+  if (!g) return;
+  clearTimeout(g.timer); g.auto = si;
+  const avanti = () => {
+    if (guida !== g || !g.auto) return;
+    if (g.n >= g.passi.length) { guidaDaSola(false); return; }
+    vaiAlPasso(g.n + 1);
+    g.timer = setTimeout(avanti, vocePassi && pcRaggiunto ? 2200 + paroleDelPasso().length * 68 : 2800);  // il tempo di vederlo (e di sentirlo)
+  };
+  if (si) { if (g.n >= g.passi.length) vaiAlPasso(0); avanti(); }
+  scriviGuida();
+}
+$('#g-prima').onclick = () => { guidaDaSola(false); vaiAlPasso(guida.n - 1); };
+$('#g-dopo').onclick = () => { guidaDaSola(false); vaiAlPasso(guida.n + 1); };
+$('#g-auto').onclick = () => guidaDaSola();
+$('#g-chiudi').onclick = () => chiudiGuida(true);
+$('#g-voce').onclick = () => { vocePassi = !vocePassi; salvaL('ologramma_voce_passi', vocePassi ? 'si' : 'no'); if (vocePassi) racconta(paroleDelPasso()); else zitta(); scriviGuida(); };
+
+// --- Le informazioni dei componenti ---------------------------------------------------------------------------------------
+// Misure, volume, peso, chi tocca e come esce si calcolano qui, dalla forma. Materiale probabile, fissaggio, come funziona e a
+// che cosa stare attenti li scrive il PC una volta sola per modello, dai nomi dei pezzi (e li conserva): sono stime, e si dice
+const schedaDi = (nome) => modello?.schede?.get(nomeBase(nome).toLowerCase()) || null;
+function datiDelPezzo(p) {
+  const mm = misureVere(p);
+  p.cm3 ??= mm ? volumeVero(p.geometria.getAttribute('position').array, modello.fattore) : 0;
+  const unico = modello.pezzi.length === 1, t = unico ? modello.schedaTutto : null;
+  return { nome: p.nome, funzione: p.funzione || '', mm, cm3: p.cm3, nota: null, nomi: [], scheda: schedaDi(p.nome), suoi: !!modello.suoi, parti: t?.parti || [], attrezzi: t?.attrezzi || '', unico };
+}
+function datiDi(pz) {
+  const p = (!pz.aggiunto || pz.fonte === 'base') ? modello?.pezzi[pz.indice] : null;
+  if (!p) return { nome: pz.nome, funzione: '', mm: null, cm3: 0, nota: null, nomi: [], scheda: null, suoi: false };
+  return { ...datiDelPezzo(p), nota: pz.aggiunto ? null : pz.nota, nomi: smontaggio?.pezzi.map((x) => x.nome) || [] };
+}
+const righeHtml = (d) => righePezzo(d).map(([i, t, x]) => `<div><i>${i}</i><span><b>${sicuro(t)}</b> ${sicuro(x)}</span></div>`).join('') + (d.scheda ? '<small>Materiale, montaggio e pesi sono stime dalla forma e dal nome: su un oggetto vero controlla il manuale.</small>' : '');
+function riempiScheda(pz) {
+  const d = datiDi(pz);
+  $('#s-nome').textContent = pz.nome + (pz.aggiunto && pz.fonte !== 'base' && pz.fonte?.nome ? ` · da ${pz.fonte.nome}` : '');
+  $('#s-funzione').textContent = d.funzione;
+  const chip = [d.mm && `📏 ${d.mm.map(formatoMm).join(' × ')}`, d.cm3 && inVolume(d.cm3) && `🧊 ${inVolume(d.cm3)}`, d.nota?.uguali.length && !d.suoi && `×${d.nota.uguali.length + 1} uguali`, modello.chiedo && !d.scheda && '🔎 cerco materiale e montaggio…'];
+  $('#s-dati').innerHTML = chip.filter(Boolean).map((x) => `<span>${sicuro(x)}</span>`).join('');
+  $('#s-righe').innerHTML = righeHtml(d);
+  mostraInfo();
+}
+let infoAperta = (leggiL('ologramma_info') || (TELEFONO ? 'no' : 'si')) === 'si';
+function mostraInfo() {
+  const c = !!$('#s-righe').firstChild;
+  $('#s-righe').hidden = !infoAperta || !c; $('#s-info').hidden = !c; segna('#s-info', infoAperta);
+}
+$('#s-info').onclick = () => { infoAperta = !infoAperta; salvaL('ologramma_info', infoAperta ? 'si' : 'no'); mostraInfo(); };
+$('#s-voce').onclick = () => raccontaPezzo();
+$('#ip-voce').onclick = () => raccontaPezzo();
+$('#s-altro').onclick = () => { const a = $('#s-attrezzi'); a.hidden = !a.hidden; segna('#s-altro', !a.hidden); };
+document.querySelectorAll('#scheda [data-vai]').forEach((b) => { b.onclick = () => altroPezzo(Number(b.dataset.vai)); });
+
+function chiediSchede() {
+  const m = modello;
+  if (!m || m.schede || !pcRaggiunto || !m.nomiPronti || performance.now() < (m.riprova || 0)) return m?.chiedo || null;
+  if (m.chiedo) return m.chiedo;
+  const gruppi = new Map();
+  for (const p of m.pezzi) {
+    const n = nomeBase(p.nome), k = n.toLowerCase();
+    if (nomeVago(p.nome) || (!gruppi.has(k) && gruppi.size >= 24)) continue;
+    const g = gruppi.get(k) || { nome: n, funzione: p.funzione || '', quanti: 0, misure: (misureVere(p) || []).map((v) => Math.round(v * 10) / 10) };
+    g.quanti++; gruppi.set(k, g);
+  }
+  if (!gruppi.size) return null;  // nessun nome vero: niente da raccontare senza inventare
+  const chiavi = [...gruppi.keys()];
+  return (m.chiedo = (async () => {
+    let d = null;
+    try {
+      const r = await fetch('/api/ologramma/schede', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ chiave: chiaveModello(), oggetto: m.oggetto || m.nome.replace(/^📁\s*/, ''), funzione: m.funzione || '', pezzi: [...gruppi.values()] }) });
+      d = r.ok ? await r.json() : null;
+    } catch { /* senza PC restano le misure */ }
+    m.chiedo = null;
+    if (!d?.ok) m.riprova = performance.now() + 60000;
+    else if (modello === m) {
+      m.schede = new Map(d.schede.filter((s) => chiavi[s.n - 1]).map((s) => [chiavi[s.n - 1], s])); m.schedaTutto = d.oggetto || null;
+    }
+    if (modello !== m) return;
+    if (scelto) riempiScheda(scelto);
+    if (guida) scriviGuida();
+    if (vista === 'pezzo') aggiornaInfo();
+  })());
+}
+// 🔊 lo dice Morgana, con la sua voce: nel PC parla il programma, dal telefono la voce arriva qui
+let voceQui = null;
+function zitta() {
+  if (NEL_PC && parent !== window) parent.postMessage({ tipo: 'racconta', testo: '' }, location.origin);
+  if (voceQui) { voceQui.pause(); voceQui = null; }
+}
+async function racconta(testo) {
+  if (!testo) return;
+  if (NEL_PC && parent !== window) { parent.postMessage({ tipo: 'racconta', testo }, location.origin); return; }
+  zitta();
+  if (!pcRaggiunto) return;  // da solo il telefono lo mostra scritto
+  const a = voceQui = new Audio();
+  try {
+    const r = await (await fetch('/api/parla', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ testo }) })).json();
+    for (const p of r.audio_parti || []) {
+      if (voceQui !== a || !p.url) return;
+      a.src = p.url; await a.play();
+      await new Promise((fine) => { a.onended = a.onerror = a.onpause = fine; });
+    }
+  } catch { /* la voce non arriva: resta scritto */ }
+}
+async function raccontaPezzo(cosa = '') {
+  if (!modello) return;
+  const pz = vista === 'banco' ? scelto || guida?.ora[0] || null : null, solo = vista === 'pezzo' ? modello.pezzi[pezzoVisto] : null;
+  if (pz && !guida && scelto !== pz) scegli(pz);
+  const m = modello, dati = () => (pz ? datiDi(pz) : solo ? datiDelPezzo(solo) : null);
+  if (cosa && cosa !== 'misure' && !(dati()?.scheda || m.schedaTutto)) {  // chiesto apposta: vale la pena aspettare la risposta
+    const attesa = chiediSchede();
+    if (attesa) { suggerisci('🔎 Ci penso un attimo…', 4); await attesa; if (modello !== m) return; }
+  }
+  const d = dati(), t = m.schedaTutto, tutto = { nome: m.oggetto || m.nome.replace(/^📁\s*/, ''), funzione: m.funzione || t?.funzionamento || '', mm: misureVere({ geometria: m.geometria }), nota: null,
+    scheda: t && { materiale: t.materiale, funzionamento: t.funzionamento, smontaggio: [t.attrezzi, t.consiglio].filter(Boolean).join('. '), attenzione: t.attenzione }, suoi: true, parti: t?.parti || [] };
+  const testo = discorsoPezzo(d || tutto, cosa);
+  if (!d || cosa) suggerisci(testo, 4 + testo.length / 18);
+  racconta(testo);
+}
+
+// 🏷️ I nomi attorno al modello, con il filo che va a ogni pezzo: aperto (💥, 🪜) sul PC si vedono da soli, 🏷️ li accende e li spegne
+const etichette = etichettePezzi({ contenitore: $('#hud'), suTocco: (pz) => toccato(pz) });
+let nomiSu = leggiL('ologramma_nomi') || 'auto', ultimeEtichette = 0, spazio = null, spazioDa = -1;
+const nomiAccesi = () => nomiSu === 'si' || (nomiSu === 'auto' && !TELEFONO && (obiettivo.esploso > 0.5 || !!guida));
+function impostaNomi(si = !nomiAccesi()) { nomiSu = si ? 'si' : 'no'; salvaL('ologramma_nomi', nomiSu); segna('#z-nomi', si); }
+$('#z-nomi').onclick = () => impostaNomi();
+function spazioLibero(t) {  // dove possono stare le etichette, senza coprire la scheda e i tasti (si rimisura ogni tanto)
+  if (spazio && t - spazioDa < 0.3) return spazio;
+  spazioDa = t;
+  const W = innerWidth, H = innerHeight, legge = altezzaLeggenda(), p = [$('#scheda'), $('#guida')].find((x) => !x.hidden)?.getBoundingClientRect();
+  spazio = { x0: 10, x1: W - 62, y0: 74 + legge, y1: H - (obiettivo.esploso > 0.05 ? 128 : 100) };
+  if (p) { if (schedaDiLato()) { spazio.x0 = p.right + 10; spazio.unLato = W < 1000; } else spazio.y1 = Math.min(spazio.y1, p.top - 20); }
+  return spazio;
+}
+function aggiornaEtichette(t) {
+  if (t - ultimeEtichette < 0.03) return;
+  ultimeEtichette = t;
+  const si = vista === 'banco' && !fila && !taglio && !renderer.xr.isPresenting && nomiAccesi(), pezzi = si ? pezziBanco.filter((p) => !p.nascosto) : [];
+  if (pezzi.length < 2) { if (etichette.quante) etichette.togli(); return; }
+  const voci = [], gia = new Set();
+  for (const pz of pezzi) {
+    if (gia.has(pz)) continue;
+    // i pezzi uguali al loro posto hanno un'etichetta sola: «Vite ×4»
+    const gruppo = pz.aPosto && pz.nota && !pz.aggiunto ? [pz, ...pz.nota.uguali.map((i) => smontaggio?.pezzi[i])].filter((p) => p?.aPosto && !p.nascosto && !gia.has(p) && nomeBase(p.nome) === nomeBase(pz.nome)) : [pz];
+    gruppo.forEach((p) => gia.add(p));
+    const chi = gruppo.includes(scelto) ? scelto : gruppo[0];
+    const s = sulloSchermo(chi.gruppo.localToWorld(tmpB.copy(ancoraDi(chi))));
+    voci.push({ id: chi, testo: gruppo.length > 1 ? nomeBase(chi.nome) : chi.nome, quanti: gruppo.length, x: s.x, y: s.y, grande: chi.raggio,
+                scelto: guida ? guida.ora.some((p) => gruppo.includes(p)) : chi === scelto, spento: guida ? guida.n && !guida.ora.some((p) => gruppo.includes(p)) : scelto && chi !== scelto });
+  }
+  voci.sort((a, b) => b.grande - a.grande);
+  etichette.aggiorna(voci.slice(0, 26), spazioLibero(t));
+}
+function ancoraDi(pz) {  // il punto della sua superficie più vicino al centro: un anello ha il centro vuoto
+  if (pz.ancora) return pz.ancora;
+  const g = pz.parti.sup.geometry.getAttribute('position'), v = new THREE.Vector3(); let meglio = Infinity;
+  pz.ancora = new THREE.Vector3();
+  for (let i = 0; i < g.count; i += Math.max(1, Math.floor(g.count / 400))) { const d = v.fromBufferAttribute(g, i).lengthSq(); if (d < meglio) { meglio = d; pz.ancora.copy(v); } }
+  return pz.ancora;
+}
+// il cartellino accanto al dito (o al mouse) che passa su un pezzo: come si chiama e a cosa serve
+function nomeInVolo(pz, x = 0, y = 0) {
+  const el = $('#in-volo');
+  if (!pz || pz === scelto) { if (!el.hidden) el.hidden = true; return; }
+  const f = datiDi(pz).funzione, testo = `${pz.nome}\n${f}`;
+  if (el.dataset.testo !== testo) { el.dataset.testo = testo; el.innerHTML = `<b>${sicuro(pz.nome)}</b>${f ? `<span>${sicuro(f)}</span>` : ''}`; }
+  el.hidden = false;
+  const w = el.offsetWidth, h = el.offsetHeight;
+  el.style.transform = `translate(${tra(x + 26 + w > innerWidth - 8 ? x - w - 26 : x + 26, 8, Math.max(8, innerWidth - w - 8)).toFixed(0)}px, ${tra(y - h - 12, 8, innerHeight - h - 8).toFixed(0)}px)`;
+}
+// dove lo spazio è poco, quando la scheda si apre (o si chiude) il modello si sposta nello spazio che resta, a dita alzate
+const schedaDiLato = () => innerWidth >= 620 && innerHeight >= 330;  // come nella pagina: accanto al modello, non sotto
+let altezzaPannelli = 0, tempoVista = 0;
+function rifaiVista() {
+  if (vista !== 'banco' || !vistaAdattata || fila) return;
+  if (trascinato || dita.size || presaInMano()) { tempoVista = setTimeout(rifaiVista, 250); return; }
+  inquadraBanco(guida ? 0 : obiettivo.esploso);
+}
+new ResizeObserver(() => {  // i suggerimenti stanno sopra la scheda (o la guida), qualunque sia la sua altezza
+  const alto = Math.max($('#scheda').offsetHeight, $('#guida').offsetHeight);
+  document.body.style.setProperty('--sopra', alto ? `${alto + 8}px` : '0px'); spazio = null;
+  document.body.style.setProperty('--accanto', alto && schedaDiLato() ? `${$('#pannelli').offsetWidth + 14}px` : '0px');
+  const posto = !schedaDiLato() ? alto : innerWidth < 1100 && alto ? 999 : 0;  // di fianco conta solo se c'è, non quanto è alta
+  if (Math.abs(posto - altezzaPannelli) > 24) { altezzaPannelli = posto; clearTimeout(tempoVista); tempoVista = setTimeout(rifaiVista, 160); }
+}).observe($('#pannelli'));
+
 function pezzoSotto(cx, cy) {
   const r = versoSchermo(cx, cy);
   let migliore = null, dMin = Infinity;
@@ -1596,16 +1940,26 @@ function pezzoSottoMano(cx, cy) {
   }
   return migliore;
 }
-function iniziaTrascina(pz, cx, cy, mano = false) {
+// dal modello montato il pezzo si sfila: all'inizio scorre solo lungo la sua via d'uscita (quella vera, capita dalla forma: un
+// tappo in su, una ruota di lato), come tirarlo fuori dal suo incastro; tirato abbastanza, si stacca e segue la mano dappertutto
+function viaDuscita(pz) {
+  if (!pz.aPosto || pz.aggiunto || puzzle || fila || stato.esploso >= 0.5 || pezziInFila().length < 2) return null;
+  const v = pz.fuori ? pz.fuori.clone() : pz.casa.clone().sub(centroBanco);
+  return v.length() > 0.04 ? v.normalize() : null;
+}
+// quanto è uscito lungo la sua via, seguendo un trascinamento d (nel banco): conta quello che si vede sullo schermo. Se la via
+// va dritta verso chi guarda vale qualunque verso
+function lungoLaVia(d, via, sguardo) {
+  const p = via.clone().addScaledVector(sguardo, -via.dot(sguardo)), c = p.length();
+  return c > 0.35 ? Math.max(0, d.dot(p) / (c * c)) : d.length();
+}
+const sogliaSfilato = (pz) => Math.max(pz.raggio * pz.s * 0.5, 0.07);
+function iniziaTrascina(pz, cx, cy, mano = false, modo = modoDito) {
   const centro = pz.gruppo.getWorldPosition(new THREE.Vector3());
   const piano = new THREE.Plane().setFromNormalAndCoplanarPoint(camera.getWorldDirection(new THREE.Vector3()), centro);
   const p = versoSchermo(cx, cy).ray.intersectPlane(piano, new THREE.Vector3());
   if (!p) return false;
-  // dal modello montato il pezzo si sfila: all'inizio scorre solo lungo la sua via d'uscita (dal centro del modello
-  // verso di lui), come tirarlo fuori dal suo incastro; tirato abbastanza, si stacca e segue il dito dappertutto
-  const uscita = pz.casa.clone().sub(centroBanco), modo = mano ? 'sposta' : modoDito;
-  const sfila = modo === 'sposta' && pz.aPosto && !pz.aggiunto && !puzzle && !fila && stato.esploso < 0.5 && uscita.length() > 0.05
-                && pezziInFila().length > 1 ? uscita.normalize() : null;
+  const sfila = modo === 'sposta' ? viaDuscita(pz) : null;
   trascinato = { pz, piano, inizio: banco.worldToLocal(p), da: pz.gruppo.position.clone(), mosso: false, mano, x: cx, y: cy,
                  ux: cx, uy: cy, modo, rot0: pz.rot.clone(), origine: pz.gruppo.position.clone(),
                  vicino: pz.aPosto, sfila };
@@ -1645,8 +1999,8 @@ function muoviTrascina(cx, cy) {
   } else {
     const d = banco.worldToLocal(p).sub(t.inizio);
     if (t.sfila) {
-      const lungo = Math.max(0, d.dot(t.sfila));
-      if (lungo > Math.max(t.pz.raggio * t.pz.s * 0.6, 0.08)) {  // sfilato: da qui il pezzo è libero
+      const lungo = lungoLaVia(d, t.sfila, assiNelBanco().avanti), soglia = sogliaSfilato(t.pz);
+      if (lungo > soglia || d.length() > soglia * 1.8) {  // sfilato (o tirato via con decisione da un'altra parte): è libero
         t.da.copy(t.pz.gruppo.position); t.inizio.add(d); t.sfila = null;
         d.set(0, 0, 0); t.pz.luce = 1; vibra(22);
         const g = $('#gesto'); g.textContent = '⇱ SFILATO';
@@ -1692,21 +2046,23 @@ function finisciTrascina() {
   trascinato = null;
   togliFantasma();
   if (!t?.mosso) return false;
-  const pz = t.pz;
-  pz.posto.copy(pz.gruppo.position).sub(spostamentoEsploso(pz, new THREE.Vector3()));
-  // girato o ingrandito senza spostarlo: resta com'è (vicino al suo posto, se no, tornerebbe dritto da solo)
-  const spostato = pz.gruppo.position.distanceTo(t.origine) > Math.max(pz.raggio * 0.08, 0.01);
-  if (t.modo === 'ruota' || !spostato) pz.aPosto = pz.aPosto && pz.s === 1 && Math.abs(pz.rot.w) > 0.9999;
-  else {
-    const era = pz.aPosto;
-    controllaScatto(pz);
-    if (pz.aPosto && !era) vibra(25);
-  }
+  posaPezzo(t.pz, t.pz.gruppo.position, t.origine, t.modo === 'ruota');
   if (TELEFONO && !leggiL('ologramma_aiuto_dita')) {
     salvaL('ologramma_aiuto_dita', '1');
     suggerisci('Con due dita sul pezzo lo giri e lo ingrandisci. Nella scheda: 🔄 Ruota per girarlo col dito, ⇅ per portarlo avanti e indietro, 📐 per raddrizzarlo.', 9);
   }
   return true;
+}
+function posaPezzo(pz, dove, origine, soloGirato = false) {  // lasciato lì: ci resta, o scatta al suo posto se è vicino
+  pz.posto.copy(dove).sub(spostamentoEsploso(pz, new THREE.Vector3()));
+  // girato o ingrandito senza spostarlo: resta com'è (vicino al suo posto, se no, tornerebbe dritto da solo)
+  const spostato = dove.distanceTo(origine) > Math.max(pz.raggio * 0.08, 0.01);
+  if (soloGirato || !spostato) pz.aPosto = pz.aPosto && pz.s === 1 && Math.abs(pz.rot.w) > 0.9999;
+  else {
+    const era = pz.aPosto;
+    controllaScatto(pz);
+    if (pz.aPosto && !era) vibra(25);
+  }
 }
 // il contorno del posto giusto: compare quando si sposta un pezzo che non è al suo posto, e si accende quando ci si è vicini
 function mostraFantasma(pz) {
@@ -1745,7 +2101,7 @@ const fotoPezzo = (pz) => ({ pz, posto: pz.posto.clone(), rot: pz.rot.clone(), s
 function ricorda(pezzi = [scelto], extra = {}) {
   const stati = pezzi.filter(Boolean).map(fotoPezzo);
   if (!stati.length && !extra.nuovo) return;
-  storia.push({ stati, puzzle, soloUno, ...extra });
+  storia.push({ stati, puzzle, soloUno, ...extra }); ultimaMossa = performance.now();
   if (storia.length > 40) dimentica(storia.shift());
   aggiornaAnnulla();
 }
@@ -1756,9 +2112,11 @@ const ancoraValido = (passo) => (passo.taglio ? passo.taglio.nuovi.some((p) => p
   : (passo.nuovo && pezziBanco.includes(passo.nuovo)) || passo.stati.some((s) => pezziBanco.includes(s.pz)));
 function annulla() {
   if (vista !== 'banco') return;
+  if (guida?.n) { vaiAlPasso(guida.n - 1); return; }
   let passo;
   while ((passo = storia.pop()) && !ancoraValido(passo)) dimentica(passo);
   if (!passo) { aggiornaAnnulla(); return; }
+  posaTutto();
   if (trascinato && !trascinato.mano) { trascinato = null; togliFantasma(); }
   if (passo.taglio) {
     annullaTaglio(passo.taglio);
@@ -1834,7 +2192,8 @@ function controllaScatto(pz) {  // vicino al suo posto: ci scatta da solo, dritt
 // gli attrezzi del banco
 function smonta() {  // tutti i pezzi sparsi attorno, un po' girati: da rimontare
   const originali = pezziBanco.filter((p) => !p.aggiunto);
-  if (originali.length < 2) { suggerisci('Questo modello ha un pezzo solo: non c\'è niente da smontare.'); return; }
+  if (originali.length < 2) { suggerisci('È un pezzo solo: 🪄 Dividi trova da sola dove si stacca, poi lo smonti.', 6); return; }
+  chiudiGuida();
   if (fila) impostaFila(false);
   ricorda([...pezziBanco]);
   obiettivo.esploso = 0; puzzle = true; scegli(null); soloUno = null;
@@ -1849,6 +2208,7 @@ function smonta() {  // tutti i pezzi sparsi attorno, un po' girati: da rimontar
   suggerisci(`🔧 Smontato in ${originali.length} pezzi. Trascinali al loro posto (vicino, scattano da soli): rimontalo!`, 8);
 }
 function rimonta() {
+  chiudiGuida();
   if (fila) impostaFila(false);  // dalla fila i pezzi volano di nuovo al loro posto
   if (pezziBanco.some((p) => !p.aggiunto && (!p.aPosto || p.nascosto))) ricorda([...pezziBanco]);
   for (const pz of pezziBanco) if (!pz.aggiunto) { pz.posto.copy(pz.casa); pz.rot.identity(); pz.s = 1; pz.aPosto = true; pz.nascosto = false; }
@@ -1857,6 +2217,7 @@ function rimonta() {
   scegli(scelto); aggiornaTasti();
 }
 function vistaEsplosa(si = obiettivo.esploso < 0.5) {
+  chiudiGuida();
   if (fila) impostaFila(false);
   if (si && puzzle) rimonta();
   obiettivo.esploso = si ? 1 : 0;
@@ -1869,24 +2230,58 @@ function vistaEsplosa(si = obiettivo.esploso < 0.5) {
 let vistaAdattata = false;
 function inquadraBanco(esploso = obiettivo.esploso) {
   if (!ingrandibile() || !pezziBanco.some((p) => !p.nascosto)) return;
-  const prima = stato.esploso, giroFigura = new THREE.Quaternion().setFromEuler(new THREE.Euler(obiettivo.rx, obiettivo.ry, 0));
-  stato.esploso = esploso;  // dove saranno, non dove sono adesso
-  let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+  const prima = stato.esploso, posa = posaFigura(obiettivo), g = guida;
+  stato.esploso = esploso;  // dove saranno, non dove sono adesso. Passo passo: quelli già tolti e il prossimo
+  if (g) guida = { ...g, fatti: new Set([...g.fatti, ...(g.passi[g.n] || [])]) };
+  const palle = [], verso = tmpB.copy(base.pos).sub(base.mira).normalize().clone();  // ogni pezzo una sfera: di lato, in alto, verso chi guarda
   for (const pz of pezziBanco) {
     if (pz.nascosto) continue;
-    const c = pz.posto.clone().add(spostamentoEsploso(pz, new THREE.Vector3())).applyQuaternion(giroFigura)
+    const c = pz.posto.clone().add(spostamentoEsploso(pz, new THREE.Vector3())).applyQuaternion(posa.q).add(posa.p)
       .multiplyScalar(mondo.scale.x).add(mondo.position).sub(base.mira);
-    const r = pz.raggio * pz.s * mondo.scale.x, x = c.dot(assi.destra), y = c.dot(assi.su);
-    x0 = Math.min(x0, x - r); x1 = Math.max(x1, x + r); y0 = Math.min(y0, y - r); y1 = Math.max(y1, y + r);
+    palle.push([c.dot(assi.destra), c.dot(assi.su), c.dot(verso), pz.raggio * pz.s * mondo.scale.x]);
   }
-  stato.esploso = prima;
-  inquadraIntervallo(x0, x1, y0, y1);
+  stato.esploso = prima; guida = g;
+  inquadraPalle(palle);
 }
+// la vista più vicina che le contiene tutte nello spazio libero, contando la prospettiva: chi sta davanti sembra più grande
+function inquadraPalle(palle) {
+  const D = base.pos.distanceTo(base.mira), W = innerWidth, H = innerHeight, K = H / (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)));
+  const { su, giu, lato } = areaLibera(), nomi = schedaDiLato() && nomiAccesi() && palle.length > 1 ? 104 : 0, orlo = 10;  // ai lati, il posto delle etichette
+  const soloDestra = lato >= 100 && W < 1000;  // con la scheda aperta e poco spazio i nomi stanno tutti dall'altra parte
+  const conZoom = (z, sinistra, destra) => {  // il centro della vista che va bene per tutte, se c'è
+    let xa = -Infinity, xb = Infinity, ya = -Infinity, yb = Infinity;
+    for (const [x, y, t, r] of palle) {
+      const s = K / Math.max(D / z - t, D * 0.08);
+      xb = Math.min(xb, x - r + (W / 2 - sinistra) / s); xa = Math.max(xa, x + r - (destra - W / 2) / s);
+      ya = Math.max(ya, y + r - (H / 2 - su) / s); yb = Math.min(yb, y - r + (giu - H / 2) / s);
+    }
+    return xa <= xb && ya <= yb ? { z, px: (xa + xb) / 2, py: (ya + yb) / 2 } : null;
+  };
+  const cerca = (sinistra, destra) => {
+    let a = ZOOM_MIN, b = 2.4, r = conZoom(b, sinistra, destra);
+    if (r) return r;
+    for (let k = 0; k < 18; k++) { const m = (a + b) / 2, q = conZoom(m, sinistra, destra); if (q) { r = q; a = m; } else b = m; }
+    return r;
+  };
+  const fianco = Math.max(lato, 66) + nomi, alCentro = W - 2 * fianco > W * 0.24 ? cerca(fianco, W - fianco) : null, diLato = lato >= 100 ? cerca(lato + (soloDestra ? 0 : nomi), W - 66 - (soloDestra && nomi ? 140 : nomi)) : null;
+  // al centro, se la scheda non lo rimpicciolisce; se no nello spazio che resta accanto a lei
+  const v = alCentro && (!diLato || alCentro.z >= diLato.z * 0.97) ? alCentro : diLato || cerca(66, W - 66) || cerca(orlo, W - orlo) || { z: ZOOM_MIN, px: 0, py: 0 };
+  obiettivo.zoom = v.z; obiettivo.px = v.px; obiettivo.py = v.py;
+  limitaVista(); mostraZoom();
+  vistaAdattata = true;
+}
+function areaLibera() {  // lo spazio lasciato libero dai tasti, dalla leggenda e dalla scheda (a lato, sugli schermi larghi)
+  const H = innerHeight, basso = !schedaDiLato() ? 108 + Math.max($('#guida').offsetHeight, $('#scheda').offsetHeight) : 118;
+  return { su: 70 + altezzaLeggenda(), giu: H - basso - (obiettivo.esploso > 0.05 && basso > 118 ? 26 : 0), lato: schedaDiLato() && (guida || !$('#scheda').hidden) ? $('#pannelli').offsetWidth + 26 : 14 };
+}
+const altezzaLeggenda = () => parseFloat(document.body.style.getPropertyValue('--legge')) || 0;
 function inquadraIntervallo(x0, x1, y0, y1) {  // la vista che contiene il rettangolo (in metri della scena, dal centro della vista)
   const mezzaAltezza = base.pos.distanceTo(base.mira) * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
-  const z = tra(Math.min(mezzaAltezza * camera.aspect * 0.86 / Math.max((x1 - x0) / 2, 0.05),
-                         mezzaAltezza * 0.6 / Math.max((y1 - y0) / 2, 0.05)), ZOOM_MIN, 2.4);
-  obiettivo.zoom = z; obiettivo.px = (x0 + x1) / 2; obiettivo.py = (y0 + y1) / 2 - mezzaAltezza / z * 0.14;
+  const W = innerWidth, H = innerHeight, { su, giu, lato } = areaLibera(), largo = Math.max(x1 - x0, 0.1), alto = Math.max(y1 - y0, 0.1);
+  const perAlto = Math.max(giu - su, H * 0.3) * 0.9 / alto, alCentro = Math.max(W - 2 * Math.max(lato, 66), W * 0.3) * 0.94 / largo;
+  const inMezzo = alCentro >= perAlto || lato < 100, px = inMezzo ? Math.min(perAlto, alCentro) : Math.min(perAlto, (W - 66 - lato) * 0.94 / largo);  // pixel per metro
+  const z = tra(px * 2 * mezzaAltezza / H, ZOOM_MIN, 2.4), m = 2 * mezzaAltezza / (H * z);  // m: metri per pixel
+  obiettivo.zoom = z; obiettivo.px = (x0 + x1) / 2 - (inMezzo ? 0 : ((lato + W - 66) / 2 - W / 2) * m); obiettivo.py = (y0 + y1) / 2 - (H / 2 - (su + giu) / 2) * m;
   limitaVista(); mostraZoom();
   vistaAdattata = true;
 }
@@ -1930,7 +2325,8 @@ function attrezzo(a) {
 }
 $('#scheda').addEventListener('click', (e) => {
   const b = e.target.closest('[data-a]'), m = e.target.closest('[data-modo]');
-  if (b) attrezzo(b.dataset.a); else if (m) impostaModoDito(m.dataset.modo);
+  if (b?.dataset.a === 'dividi') dividiDaSola(scelto);
+  else if (b) attrezzo(b.dataset.a); else if (m) impostaModoDito(m.dataset.modo);
 });
 $('#s-chiudi').onclick = () => scegli(null);
 $('#z-annulla').onclick = () => annulla();
@@ -1939,9 +2335,12 @@ addEventListener('keydown', (e) => {  // sul PC: Ctrl+Z annulla l'ultima mossa s
     e.preventDefault(); annulla();
   }
   if (e.key === 'Escape' && taglio) impostaTaglio(false);
-  if (fila && vista === 'banco' && (e.key === 'ArrowLeft' || e.key === 'ArrowRight') && !e.target.closest?.('input, select, textarea')) {
-    e.preventDefault(); scorriFila(e.key === 'ArrowRight' ? 1 : -1);
-  }
+  const freccia = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key];
+  if (!freccia || e.ctrlKey || e.metaKey || e.altKey || e.target.closest?.('input, select, textarea') || !comandabile()) return;
+  e.preventDefault();
+  if (guida && freccia[0]) vaiAlPasso(guida.n + freccia[0]);  // passo passo: avanti e indietro
+  else if (fila && vista === 'banco' && freccia[0]) scorriFila(freccia[0]);
+  else { fermaGiro(); giraDi(freccia[0] * 0.26, freccia[1] * 0.2); }
 });
 
 // 🖨 Il pezzo per la stampante 3D: il file STL (nelle misure del modello di partenza, girato come lo si è messo) va nel
@@ -2142,6 +2541,20 @@ function tagliaPezzoModello(i, piano, nomi = null) {
   });
   return { vecchio, indici, piano: metà.piano };
 }
+// il pezzo i diviso nelle sue parti naturali (campo: vedi parti.js), ognuna richiusa
+function dividiPezzoModello(i, campo, nomi = null) {
+  const vecchio = modello.pezzi[i];
+  if (!vecchio || modello.pezzi.length + campo.quante - 1 > MAX_PEZZI_TAGLIATI) return null;
+  const parti = separaParti(vecchio.geometria.getAttribute('position').array, campo, (seg, n) => tappi(seg, new THREE.Plane(new THREE.Vector3(...n), 0), false)).filter((p) => p.length > 90);
+  if (parti.length < 2) return null;
+  const indici = parti.map((pos, k) => {
+    const geometria = new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(pos, 3)), voce = { nome: nomi?.[k] || `${vecchio.nome} (${k + 1})`, geometria, verso: 1 };
+    geometria.userData.gradi = vecchio.geometria.userData.gradi;
+    if (k === 0) { modello.pezzi[i] = voce; return i; }
+    modello.pezzi.push(voce); return modello.pezzi.length - 1;
+  });
+  return { vecchio, indici, campo };
+}
 const facceDelModello = () => modello.facceVere || triangoli(modello.geometria);  // quelle del file, anche se qui è alleggerito
 function tagliSalvati() { try { return JSON.parse(leggiL(TAGLI_SALVATI) || '{}'); } catch { return {}; } }
 function tagliDelModello() {
@@ -2166,6 +2579,7 @@ function firmaTagli() {  // per la chiave dei nomi: un modello tagliato in un al
 }
 function applicaTagliSalvati(tagli = tagliDelModello()) {  // aprendo il modello: i tagli fatti l'altra volta, uguali
   for (const t of tagli) {
+    if (t.f) { const campo = leggiParti(t.f), fatto = campo && dividiPezzoModello(t.i, campo, t.nomi); if (fatto) fatto.vecchio.geometria.dispose(); continue; }
     const piano = new THREE.Plane(new THREE.Vector3(t.p[0], t.p[1], t.p[2]), t.p[3]);
     const fatto = tagliaPezzoModello(t.i, piano, t.nomi);
     if (fatto) fatto.vecchio.geometria.dispose();
@@ -2175,6 +2589,7 @@ function applicaTagliSalvati(tagli = tagliDelModello()) {  // aprendo il modello
 function impostaTaglio(si = !taglio) {
   if (si && vista !== 'banco') apriBanco();
   taglio = si && vista === 'banco';
+  if (taglio) chiudiGuida();
   if (!taglio && lama) { lama = null; disegnaLama(); }
   segna('#k-taglia', taglio);
   $('#scheda [data-a="taglia"]')?.classList.toggle('attivo', taglio);
@@ -2207,6 +2622,80 @@ function lineaSulPezzo(l, pz) {  // la linea passa davvero sul pezzo (non solo s
   const dx = l.x1 - l.x0, dy = l.y1 - l.y0, t = tra(((c.x - l.x0) * dx + (c.y - l.y0) * dy) / Math.max(dx * dx + dy * dy, 1), 0, 1);
   return Math.hypot(l.x0 + dx * t - c.x, l.y0 + dy * t - c.y) < r;
 }
+// i pezzi nuovi dove si vede quello vecchio (spostato, girato, ingrandito), un po' staccati lungo il taglio
+function alPostoDi(pz, indici, normale = null) {
+  const area = areaDi(pz.geo), quanti = pz.parti.sup.geometry.getAttribute('position').count, passo = Math.max(0.025, pz.raggio * 0.07) * pz.s;
+  const fatti = indici.map((k) => {
+    const voce = modello.pezzi[k];
+    const np = nuovoPezzoBanco(voce.nome, voce.geometria, { indice: k, punti: Math.max(300, Math.round(quanti * areaDi(voce.geometria) / Math.max(area, 1e-9))) });
+    pezziBanco.splice(pezziBanco.indexOf(np), 1);
+    const spinta = new THREE.Vector3().subVectors(np.casa, pz.casa).multiplyScalar(pz.s).applyQuaternion(pz.rot);
+    np.rot.copy(pz.rot); np.s = pz.s; np.aPosto = pz.aPosto && !normale; np.nascosto = false; np.luce = 1;
+    np.posto.copy(pz.posto).add(spinta);
+    if (normale) np.posto.addScaledVector(normale.clone().applyQuaternion(pz.rot), voce.verso * passo);
+    np.gruppo.position.copy(pz.gruppo.position).add(spinta); np.gruppo.quaternion.copy(pz.rot); np.gruppo.scale.setScalar(pz.s);
+    return np;
+  });
+  pezziBanco.splice(pezziBanco.indexOf(pz), 1, ...fatti);
+  banco.remove(pz.gruppo);
+  return fatti;
+}
+const r7 = (v) => Math.round(v * 1e7) / 1e7;  // un taglio ripetuto alla riapertura: deve venire uguale
+const annotaTaglio = (i, fatto) => ({ i, ...(fatto.campo ? { f: scriviParti(fatto.campo) } : null), p: fatto.campo ? undefined : [...fatto.piano.normal.toArray().map(r7), r7(fatto.piano.constant)], nomi: fatto.indici.map((k) => modello.pezzi[k].nome) });
+function tagliFatti(via, nuovi, prima, tagliPrima, salvati, attesa) {  // si salvano, si possono annullare, e poi si cerca il nome delle parti
+  salvaTagliDelModello(salvati);
+  storia.push({ stati: [], puzzle, soloUno, taglio: { via, nuovi, prima, tagli: tagliPrima } });
+  if (storia.length > 40) dimentica(storia.shift());
+  if (soloUno && !pezziBanco.includes(soloUno)) { soloUno = null; pezziBanco.forEach((p) => { p.nascosto = false; }); }
+  modello.schede = null; studiaIlBanco();
+  scegli(null); aggiornaVisibilita(); aggiornaTasti(); aggiornaAnnulla(); vibra(30);
+  clearTimeout(tempoNomi);
+  tempoNomi = setTimeout(() => { if (vista === 'banco' && modello?.sorgente?.url) riconosciPezzi(modello.sorgente.url); }, attesa);
+}
+
+// 🪄 Dividi: un pezzo unico (quasi tutti i modelli nati da una foto o da una frase) si divide da solo nelle sue parti: le ruote
+// dalla scocca, la testa dal busto, il paralume dallo stelo. Le riconosce dalla forma (vedi parti.js)
+const TROPPO_FITTO = TELEFONO ? 250000 : 1200000;
+function dividiDaSola(solo = null) {
+  if (!modello) return;
+  if (vista !== 'banco') apriBanco({ fermo: true });
+  chiudiGuida(); if (fila) impostaFila(false); if (taglio) impostaTaglio(false);
+  suggerisci('🪄 Guardo di quali parti è fatto…', 6);
+  setTimeout(() => { if (vista === 'banco' && modello) dividiOra(solo && pezziBanco.includes(solo) ? solo : null); }, 60);
+}
+function dividiOra(solo) {
+  const suoi = pezziBanco.filter((p) => !p.aggiunto && p.fonte === 'base' && (!solo || p === solo) && triangoli(p.geo) <= TROPPO_FITTO).sort((a, b) => areaDi(b.geo) - areaDi(a.geo));
+  const prima = modello.pezzi.slice(), tagliPrima = tagliDelModello(), salvati = tagliPrima.slice(), inizio = performance.now(), via = [], fatti = [];
+  let posti = Math.min(MAX_BANCO - pezziBanco.length, MAX_PEZZI_TAGLIATI - modello.pezzi.length, solo ? 12 : Math.max(4, 14 - suoi.length));
+  for (const pz of suoi) {
+    if (posti < 1 || performance.now() - inizio > 6000 || (via.length && areaDi(pz.geo) < areaDi(suoi[0].geo) * 0.3)) break;
+    const campo = trovaParti(modello.pezzi[pz.indice].geometria.getAttribute('position').array, { celle: TELEFONO ? 52 : 64, massimo: Math.min(12, posti + 1) });
+    const fatto = campo && campo.quante - 1 <= posti && dividiPezzoModello(pz.indice, campo);
+    if (!fatto) continue;
+    posti -= fatto.indici.length - 1; via.push(pz); fatti.push([pz.indice, fatto]);
+  }
+  if (!fatti.length) {
+    suggerisci(solo ? `🪄 «${solo.nome}» è fatto tutto d'un pezzo, senza parti che si distinguono: con ✂️ Taglia tracci tu la linea.` : '🪄 È una forma tutta d\'un pezzo, senza parti che si distinguono: con ✂️ Taglia tracci tu la linea.', 7);
+    return;
+  }
+  chiamaPerPosto(fatti.flatMap(([, f]) => f.indici));
+  for (const [i, f] of fatti) salvati.push(annotaTaglio(i, f));
+  const nuovi = via.flatMap((pz, k) => alPostoDi(pz, fatti[k][1].indici));
+  tagliFatti(via, nuovi, prima, tagliPrima, salvati, 1800);
+  vistaAdattata = true; vistaEsplosa(true);
+  suggerisci(`🪄 Diviso in ${nuovi.length} parti${pcRaggiunto ? ': tra un attimo provo a dire che cosa sono' : ''}. 🪜 Passo passo per vederle una a una · ↶ torna intero.`, 8);
+}
+function chiamaPerPosto(indici) {  // finché non hanno un nome vero: dove stanno nel modello
+  const tutto = modello.geometria.boundingBox || (modello.geometria.computeBoundingBox(), modello.geometria.boundingBox), lato = tutto.getSize(new THREE.Vector3()), usati = new Set();
+  const posti = indici.map((i) => { const g = modello.pezzi[i].geometria; g.computeBoundingBox(); return { p: modello.pezzi[i], c: g.boundingBox.getCenter(new THREE.Vector3()).sub(tutto.min).divide(lato) }; });
+  for (const { p, c } of posti.sort((a, b) => b.c.y - a.c.y)) {
+    const alto = c.y > 0.66 ? 'in alto' : c.y < 0.34 ? 'in basso' : 'al centro', x = c.x - 0.5, z = c.z - 0.5;
+    const lati = Math.max(Math.abs(x), Math.abs(z)) < 0.14 ? '' : Math.abs(x) >= Math.abs(z) ? (x > 0 ? ' a destra' : ' a sinistra') : (z > 0 ? ' davanti' : ' dietro');
+    let nome = `Parte ${alto === 'al centro' && lati ? '' : alto}${lati}`.replace(/\s+/g, ' '), k = 2; const radice = nome;
+    while (usati.has(nome)) nome = `${radice} ${k++}`;
+    usati.add(nome); p.nome = nome;
+  }
+}
 function tagliaConLinea(l) {
   if (Math.hypot(l.x1 - l.x0, l.y1 - l.y0) < 14) {  // un tocco: sceglie il pezzo da tagliare
     scegli(pezzoSotto(l.x0, l.y0));
@@ -2229,40 +2718,18 @@ function tagliaConLinea(l) {
     const nelModello = locale.clone().translate(pz.casa);    // nel modello intero, com'è a casa
     const fatto = tagliaPezzoModello(pz.indice, nelModello);
     if (!fatto) continue;
-    const r7 = (v) => Math.round(v * 1e7) / 1e7;  // ripetuto alla riapertura: deve venire uguale
-    salvati.push({ i: pz.indice, p: [...fatto.piano.normal.toArray().map(r7), r7(fatto.piano.constant)], nomi: fatto.indici.map((k) => modello.pezzi[k].nome) });
-    // i pezzi nuovi dove si vede quello vecchio (spostato, girato, ingrandito), un po' staccati lungo il taglio
-    const area = areaDi(pz.geo), quanti = pz.parti.sup.geometry.getAttribute('position').count;
-    const staccati = obiettivo.esploso < 0.5, passo = Math.max(0.025, pz.raggio * 0.07) * pz.s;
-    const fatti = fatto.indici.map((k) => {
-      const voce = modello.pezzi[k];
-      const np = nuovoPezzoBanco(voce.nome, voce.geometria, { indice: k, punti: Math.max(300, Math.round(quanti * areaDi(voce.geometria) / Math.max(area, 1e-9))) });
-      pezziBanco.splice(pezziBanco.indexOf(np), 1);
-      const spinta = new THREE.Vector3().subVectors(np.casa, pz.casa).multiplyScalar(pz.s).applyQuaternion(pz.rot);
-      np.rot.copy(pz.rot); np.s = pz.s; np.aPosto = pz.aPosto && !staccati; np.nascosto = false; np.luce = 1;
-      np.posto.copy(pz.posto).add(spinta);
-      if (staccati) np.posto.addScaledVector(locale.normal.clone().applyQuaternion(pz.rot), voce.verso * passo);
-      np.gruppo.position.copy(pz.gruppo.position).add(spinta); np.gruppo.quaternion.copy(pz.rot); np.gruppo.scale.setScalar(pz.s);
-      return np;
-    });
-    pezziBanco.splice(pezziBanco.indexOf(pz), 1, ...fatti);
-    banco.remove(pz.gruppo);
-    via.push(pz); nuovi.push(...fatti);
+    salvati.push(annotaTaglio(pz.indice, fatto));
+    nuovi.push(...alPostoDi(pz, fatto.indici, obiettivo.esploso < 0.5 ? locale.normal : null));
+    via.push(pz);
   }
   if (!nuovi.length) {
     suggerisci(pieno ? `✂️ Ci sono già tanti pezzi (al massimo ${Math.min(MAX_BANCO, MAX_PEZZI_TAGLIATI)}): ↶ annulla qualche taglio prima.`
                      : '✂️ La linea non passa da nessun pezzo: tracciala attraverso il modello.', 5);
     return;
   }
-  salvaTagliDelModello(salvati);
-  storia.push({ stati: [], puzzle, soloUno, taglio: { via, nuovi, prima, tagli: tagliPrima } });
-  if (storia.length > 40) dimentica(storia.shift());
-  if (soloUno && !pezziBanco.includes(soloUno)) { soloUno = null; pezziBanco.forEach((p) => { p.nascosto = false; }); }
-  scegli(null); aggiornaVisibilita(); aggiornaTasti(); aggiornaAnnulla(); vibra(30);
+  tagliFatti(via, nuovi, prima, tagliPrima, salvati, 6000);
   const nomi = nuovi.map((p) => `«${p.nome}»`);
   suggerisci(`✂️ Tagliato: ${nomi.slice(0, 4).join(', ')}${nomi.length > 4 ? '…' : ''}. Trascina un pezzo per staccarlo · ↶ annulla.`, 7);
-  clearTimeout(tempoNomi);
-  tempoNomi = setTimeout(() => { if (vista === 'banco' && modello?.sorgente?.url) riconosciPezzi(modello.sorgente.url); }, 6000);
 }
 // ↶ dopo un taglio: tornano il pezzo intero e l'elenco dei pezzi di prima
 function annullaTaglio(t) {
@@ -2271,6 +2738,7 @@ function annullaTaglio(t) {
   for (const p of modello.pezzi) if (!t.prima.includes(p)) p.geometria.dispose();
   modello.pezzi.length = 0; modello.pezzi.push(...t.prima);
   salvaTagliDelModello(t.tagli);
+  modello.schede = null; studiaIlBanco();
   if (scelto && !pezziBanco.includes(scelto)) scelto = null;
   aggiornaVisibilita();
 }
@@ -2296,7 +2764,7 @@ $('#foglio-altro').addEventListener('click', (e) => { if (e.target.closest('.tes
 function mostraElencoPezzi() {
   const el = $('#elenco-pezzi'), pulisci = (s) => String(s).replace(/[<&>"]/g, '');
   el.innerHTML = pezziBanco.map((pz, i) => `<li data-i="${i}" class="${pz === scelto ? 'scelto' : ''}">
-      <button class="nome">${pz.aggiunto ? '➕ ' : ''}${pulisci(pz.nome)}${puzzle && !pz.aggiunto ? (pz.aPosto ? ' <em>✓</em>' : ' <em>da rimontare</em>') : ''}</button>
+      <button class="nome">${pz.aggiunto ? '➕ ' : ''}${pulisci(pz.nome)}${puzzle && !pz.aggiunto ? (pz.aPosto ? ' <em>✓</em>' : ' <em>da rimontare</em>') : ''}${(datiDi(pz).funzione && `<small>${pulisci(datiDi(pz).funzione)}</small>`) || ''}</button>
       <button class="occhio" title="Mostra / nascondi">${pz.nascosto ? '🚫' : '👁'}</button></li>`).join('')
     || '<li class="vuoto">Nessun pezzo sul banco.</li>';
 }
@@ -2304,7 +2772,7 @@ $('#elenco-pezzi').addEventListener('click', (e) => {
   const li = e.target.closest('li[data-i]'), pz = li && pezziBanco[Number(li.dataset.i)];
   if (!pz) return;
   if (e.target.closest('.occhio')) { pz.nascosto = !pz.nascosto; if (scelto === pz && pz.nascosto) scegli(null); mostraElencoPezzi(); return; }
-  pz.nascosto = false; scegli(pz); chiudiFogli(); inquadraPezzo(pz);
+  pz.nascosto = false; chiudiGuida(); scegli(pz); chiudiFogli(); inquadraPezzo(pz); aggiornaTasti();
 });
 $('#k-tutti').onclick = () => { pezziBanco.forEach((p) => { p.nascosto = false; }); soloUno = null; mostraElencoPezzi(); };
 
@@ -2517,6 +2985,8 @@ $('#k-esploso').onclick = () => vistaEsplosa();
 $('#k-quanto').oninput = (e) => { forzaEsploso = Number(e.target.value) / 50; if (obiettivo.esploso < 0.5) vistaEsplosa(true); };
 $('#k-smonta').onclick = () => (puzzle ? rimonta() : smonta());
 $('#k-rimonta').onclick = () => rimonta();
+$('#k-passo').onclick = () => (guida ? chiudiGuida(true) : apriGuida());
+$('#k-dividi').onclick = () => dividiDaSola();
 $('#k-fila').onclick = () => impostaFila();
 $('#k-taglia').onclick = () => impostaTaglio();
 $('#k-elenco').onclick = () => { mostraElencoPezzi(); apriFoglio('#foglio-pezzi'); };
@@ -2542,7 +3012,8 @@ tela.addEventListener('pointerdown', (e) => {
   try { tela.setPointerCapture(e.pointerId); } catch { /* il puntatore è già andato via */ }
   dita.set(e.pointerId, { x: e.clientX, y: e.clientY });
   lancio.attivo = 0; lancio.v = 0; lancio.t = performance.now();
-  if (dita.size === 1) inizioTocco = { x: e.clientX, y: e.clientY, pezzo: null };
+  if (dita.size === 1) inizioTocco = { x: e.clientX, y: e.clientY, pezzo: null, destro: e.button === 2 };
+  nomeInVolo(null);
   if (vista === 'parete') return;
   if (taglio && vista === 'banco') {  // il coltello: un dito traccia la linea, il secondo dito la lascia perdere
     if (dita.size === 1) { lama = { x0: e.clientX, y0: e.clientY, x1: e.clientX, y1: e.clientY }; disegnaLama(); return; }
@@ -2565,13 +3036,13 @@ tela.addEventListener('pointerdown', (e) => {
     const pz = pezzoSotto(e.clientX, e.clientY);
     inizioTocco.pezzo = pz;
     if (doppio && pz) { inquadraPezzo(pz); return; }
-    if (pz) { iniziaTrascina(pz, e.clientX, e.clientY); return; }
+    if (pz) { iniziaTrascina(pz, e.clientX, e.clientY, false, inizioTocco.destro ? 'ruota' : modoDito); return; }
   }
   if (doppio) zoomVerso(obiettivo.zoom > 1.6 ? 1 : 2.5, obiettivo.zoom > 1.6 ? null : e.clientX, obiettivo.zoom > 1.6 ? null : e.clientY);
 });
 tela.addEventListener('pointermove', (e) => {
   const prima = dita.get(e.pointerId);
-  if (!prima) return;
+  if (!prima) { if (!dita.size && e.pointerType === 'mouse') sottoIlMouse(e); return; }
   dita.set(e.pointerId, { x: e.clientX, y: e.clientY });
   if (vista === 'parete') return;
   if (lama) { if (dita.size === 1) { lama.x1 = e.clientX; lama.y1 = e.clientY; disegnaLama(); } return; }
@@ -2583,7 +3054,8 @@ tela.addEventListener('pointermove', (e) => {
       return;
     }
     if (trascinato && !trascinato.mano) { muoviTrascina(e.clientX, e.clientY); return; }
-    obiettivo.ry += (e.clientX - prima.x) * 0.01; obiettivo.rx = tra(obiettivo.rx + (e.clientY - prima.y) * 0.006, -0.9, 0.9);
+    if (inizioTocco?.destro) { sposta(e.clientX - prima.x, e.clientY - prima.y); lancio.v = 0; return; }
+    giraDi((e.clientX - prima.x) * 0.01, (e.clientY - prima.y) * 0.007); maneggia();
     giro = false; segna('#b-giro', false);
     const adesso = performance.now(), passato = Math.max(adesso - lancio.t, 1) / 1000;  // quanto in fretta gira, per lo slancio
     lancio.v = lancio.v * 0.5 + ((e.clientX - prima.x) * 0.01 / passato) * 0.5; lancio.t = adesso;
@@ -2637,11 +3109,31 @@ tela.addEventListener('pointermove', (e) => {
   }
   if (vista === 'banco' && !dita.size) {
     const mosso = trascinato && !trascinato.mano ? finisciTrascina() : false;
-    if (tipo === 'pointerup' && fermo && !mosso && !fila) scegli(inizioTocco.pezzo || null);
+    if (tipo === 'pointerup' && fermo && !mosso && !fila) toccato(inizioTocco.pezzo || null);
   }
   if (!dita.size) inizioTocco = null;
 }));
-tela.addEventListener('wheel', (e) => { e.preventDefault(); zoomVerso(obiettivo.zoom * Math.exp(-e.deltaY * 0.0015), e.clientX, e.clientY); }, { passive: false });
+tela.addEventListener('contextmenu', (e) => e.preventDefault());
+tela.addEventListener('pointerleave', () => nomeInVolo(null));
+let ultimoSotto = 0;
+function sottoIlMouse(e) {
+  const t = performance.now();
+  if (t - ultimoSotto < 50) return;
+  ultimoSotto = t;
+  const pz = vista === 'banco' && !taglio ? pezzoSottoMano(e.clientX, e.clientY) : null;
+  tela.style.cursor = pz ? 'grab' : '';
+  nomeInVolo(pz, e.clientX, e.clientY);
+}
+tela.addEventListener('wheel', (e) => {
+  e.preventDefault();
+  const t = trascinato;
+  if (t?.modo === 'sposta' && !t.due) {  // col pezzo in mano la rotellina lo porta avanti o indietro
+    if (!t.mosso) { t.mosso = true; ricorda([t.pz]); if (scelto !== t.pz) scegli(t.pz); mostraFantasma(t.pz); }
+    t.sfila = null; t.da.addScaledVector(assiNelBanco().avanti, tra(e.deltaY, -200, 200) * 0.0012); muoviTrascina(t.ux, t.uy);
+    return;
+  }
+  zoomVerso(obiettivo.zoom * Math.exp(-e.deltaY * 0.0015), e.clientX, e.clientY);
+}, { passive: false });
 
 // --- La fotocamera di sfondo ---------------------------------------------------------------------------------------
 const video = $('#video');
@@ -2726,7 +3218,7 @@ const MODELLO_MANI = 'https://storage.googleapis.com/mediapipe-models/gesture_re
 const ATTESA_MIRA = 750;
 const mira = { pz: null, da: 0, progresso: 0, fatto: false };
 let riconoscitore = null, maniAccese = false, timerMani = null;
-let tenuto = { gesto: '', da: 0 }, ultimaEsplosione = 0;
+let tenuto = { gesto: '', da: 0 };
 
 async function preparaMani() {
   if (riconoscitore) return riconoscitore;
@@ -2822,7 +3314,8 @@ function disegnaMani(mani) {
     c.stroke();
     c.fillStyle = '#f0abfc'; for (const i of [4, 8]) { c.beginPath(); c.arc(p[i].x, p[i].y, davanti ? 4.5 : 6, 0, 6.283); c.fill(); }
     if (m.pinza) { c.strokeStyle = '#fde68a'; c.lineWidth = 3; c.beginPath(); c.arc(m.puntoPinza.x, m.puntoPinza.y, 16, 0, 6.283); c.stroke(); }
-    if (m === mani[0] && vista === 'banco' && m.gesto === 'Pointing_Up') {  // il mirino sulla punta del dito, e quanto manca
+    if (m.traccia) { c.shadowBlur = 0; scriviParole(c, { m: { p }, palmo: m.palmo }, intesa.parole(m.traccia), innerWidth); c.shadowBlur = finestra ? 14 : 0; }  // quello che ha capito
+    if (m === mani[0] && (vista === 'banco' || mira.pz) && m.gesto === 'Pointing_Up') {  // il mirino sulla punta del dito, e quanto manca
       const x = p[8].x, y = p[8].y;
       c.strokeStyle = 'rgba(125,211,252,.95)'; c.lineWidth = 2; c.beginPath(); c.arc(x, y, 15, 0, 6.283); c.stroke();
       for (let k = 0; k < 4; k++) {
@@ -2902,7 +3395,8 @@ function suMani(risultato, quando = performance.now()) {  // quando: l'istante d
     const p = lm.map(puntoSulloSchermo);
     const palmo = [0, 5, 9, 13, 17].reduce((s, k) => ({ x: s.x + p[k].x / 5, y: s.y + p[k].y / 5 }), { x: 0, y: 0 });
     const misura = Math.max(1, Math.hypot(p[0].x - p[9].x, p[0].y - p[9].y));
-    return { lm, p, palmo, indice: p[8], misura, mondoLm: risultato.worldLandmarks?.[i],
+    const mondoLm = risultato.worldLandmarks?.[i];
+    return { lm, p, palmo, indice: p[8], misura, mondoLm, mondo: nelVerso(mondoLm),
              lato: risultato.handedness?.[i]?.[0]?.categoryName || String(i),
              pinza: false,  // lo dice la lettura dei gesti (vedi lettoreMani)
              puntoPinza: { x: (p[4].x + p[8].x) / 2, y: (p[4].y + p[8].y) / 2 },
@@ -2920,148 +3414,408 @@ function suMani(risultato, quando = performance.now()) {  // quando: l'istante d
   if (!maniAccese || document.visibilityState !== 'visible') disegnaMani(mani);  // (senza il ciclo dello schermo)
   const tracce = lettoreMani.leggi(mani, adesso);
   for (const m of mani) m.pinza = m.stato === 'pinza';
-  for (const h of tracce) if (h.lasciata || h.finita) lasciaPresa(h);
-  for (const h of tracce) if (h.appena) iniziaPresa(h, adesso);
-  const usate = [...preseMani.values()], prese = usate.filter((o) => o.tipo !== 'ferma');
-  if (!prese.length && premiTasto(mani.find((m) => !m.pinza && m.gesto === 'Pointing_Up') || mani[0], adesso)) { segnaGesti('dito'); return; }
+  vive = intesa.leggi(tracce, adesso);
+  for (const m of mani) if (m.gesto === 'Pointing_Up') Object.assign(ultimoDito, { x: m.indice.x, y: m.indice.y, t: adesso });
+  const fanno = intesa.fanno(), prese = [...intesa.opere.values()].some((o) => !['riposo', 'tocca'].includes(o.tipo));
+  if (!fanno.length && premiTasto(mani.find((m) => !m.pinza && m.gesto === 'Pointing_Up') || mani[0], adesso)) { segnaGesti('dito'); nomeInVolo(null); return; }
   if (robot) { aggiornaRobot(mani[0]); return; }
   if (indossa) { aggiornaIndossa(mani[0]); return; }
   if (vista === 'parete') { segnaGesti(presa >= 0 ? 'pezzo' : mani[0]?.gesto === 'Open_Palm' ? 'scorri' : ''); maniParete(mani[0], adesso); return; }
-  for (const h of tracce) {
-    const o = preseMani.get(h.id);
-    if (!o || !h.vista || h.finita) continue;
-    if (o.tipo === 'pezzo' && trascinato?.mano) {
-      muoviTrascina(h.punto.x, h.punto.y);
-      $('#gesto').textContent = `🤏 ${trascinato.pz.nome.toUpperCase()}`;
-    } else if (o.tipo === 'gira') {
-      obiettivo.ry += (h.punto.x - o.x) * 0.012; obiettivo.rx = tra(obiettivo.rx + (h.punto.y - o.y) * 0.008, -0.9, 0.9);
-      o.x = h.punto.x; o.y = h.punto.y; $('#gesto').textContent = '✊ LO GIRI';
-    }
-  }
-  if (coppia) {
-    const a = tracce.find((h) => h.id === coppia.a), b = tracce.find((h) => h.id === coppia.b);
-    if (a?.vista && b?.vista) {
-      const r = coppia.presa(a.punto, b.punto), w = nelMondo(r.centro.x, r.centro.y);
-      zoomVerso(coppia.zoom * r.scala, r.centro.x, r.centro.y);
-      obiettivo.x = tra(obiettivo.x + w.x - coppia.w.x, -2, 2); obiettivo.y = tra(obiettivo.y + w.y - coppia.w.y, -1.5, 1.5);
-      coppia.w = nelMondo(r.centro.x, r.centro.y);
-      $('#gesto').textContent = '✊✊ AVVICINI E SPOSTI';
-    }
-  }
-  if (usate.length) { segnaGesti(...prese.map((o) => o.tipo)); mira.pz = null; mira.progresso = 0; tenuto.gesto = ''; return; }
+  if (prese) { segnaGesti(...fanno); lasciaMira(); tenuto.gesto = ''; $('#gesto').textContent = ''; return; }
   const m = mani[0];
-  if (vista === 'banco' && maniBanco(m, adesso)) return;
-  if (!m) { $('#gesto').textContent = ''; tenuto.gesto = ''; segnaGesti(); return; }
-  if (m.gesto !== tenuto.gesto) tenuto = { gesto: m.gesto, da: adesso };
+  if (maniBanco(m, adesso)) return;
   $('#gesto').textContent = '';
-  if (m.gesto === 'Victory') {  // ✌ tenuto: esplode / si ricompone
-    $('#gesto').textContent = '✌ TIENI…'; segnaGesti('esplodi');
-    if (adesso - tenuto.da > 600 && adesso - ultimaEsplosione > 1500) {
-      if (vista === 'banco') vistaEsplosa(); else esplodi();  // sul banco: i pezzi si allontanano tra loro
-      ultimaEsplosione = adesso;
-    }
-  } else if (m.gesto === 'Pointing_Up' && obiettivo.sciame && vista !== 'banco') {  // lo sciame segue il dito
+  if (!m) { tenuto.gesto = ''; segnaGesti(); return; }
+  if (m.gesto !== tenuto.gesto) tenuto = { gesto: m.gesto, da: adesso };
+  if (m.gesto === 'Pointing_Up' && obiettivo.sciame && vista !== 'banco') {  // lo sciame segue il dito
     materiale.uniforms.centroSciame.value.lerp(figura.worldToLocal(nelMondo(m.indice.x, m.indice.y)), 0.35);
-  } else segnaGesti(m.gesto === 'Open_Palm' ? 'riposo' : '');
+  } else segnaGesti();
+}
+// i punti della mano nello spazio, nel verso in cui si vede sullo schermo (con lo specchio la destra è a sinistra; y in su, z
+// verso chi guarda)
+function nelVerso(w) {
+  if (w?.length !== 21) return null;
+  const s = video.classList.contains('specchio') ? -1 : 1;
+  return w.map((q) => ({ x: q.x * s, y: -q.y, z: -q.z }));
 }
 
-// Le prese: la stessa lingua di «Modella con le mani» (gesti_mani.js). La mano aperta riposa; ✊ (o 🤏 dove non c'è niente)
-// lo gira; con due prese si avvicina e si sposta; sul banco 🤏 su un pezzo lo prende. Tutto parte da com'è adesso: con due
-// mani davanti alla telecamera la figura non salta più
-const lettoreMani = lettoreGesti(), preseMani = new Map();
-let coppia = null;
-function iniziaPresa(h, adesso) {
-  const P = h.punto, pinza = h.stato === 'pinza', b = pinza ? tastoSotto(P.x, P.y) : null;
-  if (b) {  // pizzicare un tasto lo preme
-    preseMani.set(h.id, { tipo: 'ferma' });
-    if (adesso > tasto.fino) { tasto.fino = adesso + 900; vibra(15); b.click(); }
-    return;
-  }
-  if (robot || indossa || vista === 'parete') return;
-  if (vista === 'banco' && pinza && !trascinato) {
-    const pz = pezzoSottoMano(P.x, P.y);
-    if (pz && fila) { centraInFila(pz); preseMani.set(h.id, { tipo: 'ferma' }); return; }
-    if (pz && iniziaTrascina(pz, P.x, P.y, true)) { scegli(pz); preseMani.set(h.id, { tipo: 'pezzo' }); return; }
-  }
-  giro = false; segna('#b-giro', false);
-  const altra = tracceIn('gira').find((x) => x.id !== h.id);
-  if (altra) {
-    const c = { x: (P.x + altra.punto.x) / 2, y: (P.y + altra.punto.y) / 2 };
-    coppia = { a: h.id, b: altra.id, presa: presaDoppia(P, altra.punto), zoom: obiettivo.zoom, w: nelMondo(c.x, c.y) };
-    preseMani.set(h.id, { tipo: 'doppia' }); preseMani.set(altra.id, { tipo: 'doppia' });
-  } else preseMani.set(h.id, { tipo: 'gira', x: P.x, y: P.y, h });
+// Che cosa fanno le mani lo capisce da solo intenzioni_mani.js, come per «Modella con le mani»: la mano aperta gli passa sopra
+// e lui gira; chiusa, ce l'ha in mano (lo sposta, col polso lo inclina); due mani ai lati lo fanno grande e piccolo, chiuse lo
+// aprono nei suoi pezzi; due dita (o la mano intera, quando sono staccati) prendono un pezzo. Qui c'è solo che cosa succede
+const lettoreMani = lettoreGesti();
+let vive = [], due = null;
+const comandabile = () => !robot && !indossa && vista !== 'parete' && !renderer.xr.isPresenting;
+const centroVisto = new THREE.Vector3();
+function cerchioFigura() {  // dove sta la figura sullo schermo (r = 0: adesso le mani fanno altro)
+  const g = vista !== 'pezzo' && modello?.geometria;
+  if (g && !g.boundingSphere) g.computeBoundingSphere();
+  centroVisto.copy(g ? g.boundingSphere.center : CENTRO_FIGURA);
+  const aperto = vista === 'banco' ? 1 + stato.esploso * 0.6 + (puzzle ? 0.5 : 0) : 1;
+  const r = (g ? Math.min(g.boundingSphere.radius, 1.3) : 0.9) * 0.88 * aperto * mondo.scale.x / metriPerPixel(figura.localToWorld(centroVisto)), c = sulloSchermo(centroVisto);
+  return { x: c.x, y: c.y, r: comandabile() ? tra(r, 90, Math.min(innerWidth, innerHeight) * 0.42) : 0 };
 }
-const tracceIn = (tipo) => [...preseMani.values()].filter((o) => o.tipo === tipo && o.h).map((o) => o.h);
-function lasciaPresa(h) {
-  const o = preseMani.get(h.id); preseMani.delete(h.id);
-  if (o?.tipo === 'doppia') { coppia = null; for (const k of preseMani.keys()) preseMani.set(k, { tipo: 'ferma' }); }  // l'altra mano non lo fa girare per sbaglio
-  if (o?.tipo === 'pezzo' && trascinato?.mano) finisciTrascina();
-  if (!preseMani.size) $('#gesto').textContent = '';
+const fermaGiro = () => { giro = false; segna('#b-giro', false); lancio.attivo = 0; };
+const nelloSchermo = (q) => { const c = camera.quaternion; return new THREE.Quaternion(...q).premultiply(c).multiply(c.clone().invert()); };
+function spostaFigura(dx, dy) {
+  cerchioFigura(); maneggia();
+  const k = metriPerPixel(centroVisto);
+  obiettivo.x = tra(obiettivo.x + dx * k, -2, 2); obiettivo.y = tra(obiettivo.y - dy * k, -1.5, 1.5);
 }
-function lasciaPrese() { if (trascinato?.mano) finisciTrascina(); preseMani.clear(); coppia = null; lettoreMani.azzera(); }
+const giroPerPixel = () => 1.15 / Math.max(cerchioFigura().r, 110);
+const intesa = capisciMani({
+  cerchio: cerchioFigura, gira: () => comandabile() && !fila,
+  fai: {
+    ferma: fermaGiro,
+    gira(dx, dy) { const k = giroPerPixel(); maneggia(); giraDi(dx * k, dy * k); },
+    slancio(vx) { lancio.attivo = tra(vx * 1000 * giroPerPixel(), -6, 6); },
+    sposta: spostaFigura,
+    ruota(q) { maneggia(); obiettivo.sospeso = 1; ruotaMondo(nelloSchermo(q)); },
+    avvicina(f, P) { zoomVerso(obiettivo.zoom * f, P.x, P.y); },
+    lasciato() {  // quasi dritto: si raddrizza da solo
+      if (Math.abs(Math.sin(obiettivo.rz)) < 0.2 && Math.cos(obiettivo.rz) > 0 && Math.abs(obiettivo.rx) < 1.2) obiettivo.rz = Math.round(obiettivo.rz / PIENO) * PIENO;
+    },
+    doppia(c) { due = { c, zoom: obiettivo.zoom, esploso: obiettivo.esploso, dx: 0, dy: 0, giro: 0 }; },
+    // due mani chiuse che tirano: si apre nei suoi pezzi, tanto quanto si tira; riavvicinandole si richiude
+    siApre(inFuori) {
+      if (!comandabile() || fila || (inFuori ? obiettivo.esploso > 0.97 : obiettivo.esploso < 0.03) || !siPuoAprire()) return false;
+      prontoAdAprire(); return true;
+    },
+    apri(scala) { due.apre = true; apriFino(due.esploso + Math.log2(Math.max(scala, 0.05))); },
+    apriDi(q) { if (siPuoAprire() && comandabile() && !fila) { prontoAdAprire(); apriFino(obiettivo.esploso + q); } },
+    doppiaFinita() { if (due?.apre) finisciApertura(); },
+    doppiaMuovi({ scala, dx, dy, giro: g }) {
+      spostaFigura(dx - due.dx, dy - due.dy);
+      if (Math.abs(g - due.giro) > 1e-4) { obiettivo.sospeso = 1; ruotaMondo(nelloSchermo([0, 0, Math.sin((due.giro - g) / 2), Math.cos((due.giro - g) / 2)])); }
+      if (!due.apre) zoomVerso(due.zoom * scala, due.c.x + dx, due.c.y + dy);
+      Object.assign(due, { dx, dy, giro: g });
+    },
+    segno: () => segnoVista(),
+    torna(s) { Object.assign(obiettivo, s); mostraZoom(); },
+    pizzica(h) {
+      const P = h.punto, b = tastoSotto(P.x, P.y), adesso = performance.now();
+      if (b) {  // pizzicare un tasto lo preme
+        if (adesso > tasto.fino) { tasto.fino = adesso + 900; vibra(15); b.click(); }
+        return { tipo: 'ferma' };
+      }
+      if (!comandabile()) return { tipo: 'ferma' };
+      // dal modello intero: si pizzica un pezzo e lo si sfila, senza aprire niente prima
+      if (vista === 'intero' && modello?.pezzi.length > 1 && figuraSotto(P)) apriBanco({ fermo: true });
+      const pz = vista === 'banco' ? pezzoSottoMano(P.x, P.y) : null;
+      if (pz && fila) { centraInFila(pz); return { tipo: 'ferma' }; }
+      return pz ? prendiInMano(h, pz) : null;
+    },
+    afferra(h) {  // la mano chiusa: tutta la figura, o il pezzo che ha sotto quando i pezzi sono staccati
+      if (!comandabile() || fila) return { tipo: 'ferma' };
+      if (vista !== 'banco' || !(puzzle || stato.esploso > 0.4 || pezziBanco.some((p) => !p.aPosto))) return null;
+      const pz = pezzoSottoMano(h.palmo.x, h.palmo.y);
+      return pz ? prendiInMano(h, pz) : null;
+    },
+    lavora: (h, o) => muoviInMano(h, o),
+    riprendi: (h, o) => riprendi(h, o),
+    molla: (h, o) => finisciInMano(o),
+  },
+});
+const segnoVista = () => { const { rx, ry, rz, sospeso, x, y, zoom, px, py, esploso } = obiettivo; return { rx, ry, rz, sospeso, x, y, zoom, px, py, esploso }; };
+const siPuoAprire = () => (vista === 'banco' ? !puzzle && pezziBanco.filter((p) => !p.aggiunto && !p.nascosto).length > 1 : vista === 'intero' && modello?.pezzi.length > 1 && !obiettivo.sciame);
+function prontoAdAprire() { if (vista !== 'banco') apriBanco({ fermo: true }); chiudiGuida(); }
+function apriFino(quanto) {
+  const era = obiettivo.esploso > 0.5;
+  obiettivo.esploso = tra(quanto, 0, 1);
+  if (era !== obiettivo.esploso > 0.5) { aggiornaTasti(); vibra(12); }
+  if (vistaAdattata || Math.abs(obiettivo.zoom - 1) < 0.05) inquadraBanco();
+}
+function finisciApertura() {  // quasi chiuso o quasi aperto: finisce da solo
+  if (vista !== 'banco') return;
+  if (obiettivo.esploso < 0.12) apriFino(0); else if (obiettivo.esploso > 0.88) apriFino(1);
+  aggiornaTasti();
+}
+function figuraSotto(P) {  // il punto cade proprio sulla figura? (qualche migliaio di punti della sua superficie: basta e costa poco)
+  const g = disegno.sup?.geometry.getAttribute('position'); if (!g) return false;
+  figura.updateWorldMatrix(true, false);
+  const r = raggioMano.copy(versoSchermo(P.x, P.y).ray).applyMatrix4(inversa.copy(figura.matrixWorld).invert()), passo = Math.max(1, Math.floor(g.count / 5000));
+  for (let i = 0; i < g.count; i += passo) if (r.distanceSqToPoint(puntoMano.fromBufferAttribute(g, i)) < 0.0025) return true;
+  return false;
+}
+
+// Un pezzo tenuto davanti alla telecamera: segue la mano (uno per mano), il polso lo gira, avvicinando la mano viene avanti
+function prendiInMano(h, pz) {
+  if (pz.mano) return { tipo: 'ferma' };  // ce l'ha già l'altra mano
+  const P = h.punto, centro = pz.gruppo.getWorldPosition(new THREE.Vector3()), piano = new THREE.Plane().setFromNormalAndCoplanarPoint(camera.getWorldDirection(new THREE.Vector3()), centro);
+  const p = versoSchermo(P.x, P.y).ray.intersectPlane(piano, new THREE.Vector3());
+  if (!p) return null;
+  const o = { tipo: 'lavora', pezzo: pz, piano, c0: piano.constant, scarto: centro.sub(p), P: { ...P }, m: h.forma.misura, avanti: 0, mosso: false, vicino: pz.aPosto,
+              meta: pz.gruppo.position.clone(), origine: pz.gruppo.position.clone(), sfila: viaDuscita(pz), parole: `🤏 ${pz.nome}` };
+  pz.mano = o; pz.luce = 1; vibra(10); scegli(pz);
+  return o;
+}
+function muoviInMano(h, o) {
+  const pz = o.pezzo, P = h.punto;
+  if (h.candidato !== h.stato || !pezziBanco.includes(pz)) return;  // si sta aprendo: quello che si muove adesso sono le dita
+  const giro = giroDelPolso(o, h), ora = performance.now(), film = o.film ||= [];
+  if (!film.length || ora - film[film.length - 1].t > 70) { film.push({ t: ora, posto: o.meta.clone(), rot: pz.rot.clone(), P: { ...P } }); if (film.length > 60) film.splice(1, 1); }
+  if (o.gira) {  // «giralo»: resta lì, e la mano lo fa girare
+    giraPezzo(pz, (P.x - o.uP.x) * 0.012, (P.y - o.uP.y) * 0.012); o.uP = { ...P };
+    if (giro) girato(pz, giro);
+    o.parole = '🎙️ lo giri'; return;
+  }
+  if (!o.mosso) {
+    if (Math.hypot(P.x - o.P.x, P.y - o.P.y) < Math.max(8, h.forma.misura * 0.07) && !giro) return;
+    o.mosso = true; ricorda([pz]); mostraFantasma(pz);
+  }
+  const v = Math.log(h.forma.misura / o.m), avanti = o.sfila || (o.inclina && !o.avanti) || Math.abs(v) < 0.16 ? 0 : (v - Math.sign(v) * 0.16) * 1.1;
+  o.avanti += (tra(avanti, -1.2, 1.2) - o.avanti) * 0.25;
+  o.piano.constant = o.c0 + o.avanti;
+  const p = versoSchermo(P.x, P.y).ray.intersectPlane(o.piano, tmpB);
+  if (!p) return;
+  const qui = banco.worldToLocal(p.add(o.scarto)).clone();
+  if (o.sfila) {
+    const d = qui.clone().sub(o.origine), lungo = lungoLaVia(d, o.sfila, assiNelBanco().avanti), soglia = sogliaSfilato(pz);
+    if (lungo > soglia || d.length() > soglia * 1.8) { o.molla = o.meta.clone().sub(qui); o.sfila = null; o.detto = performance.now() + 900; pz.luce = 1; vibra(22); }
+    else qui.copy(o.origine).addScaledVector(o.sfila, lungo * 0.95);
+  } else if (giro) girato(pz, giro);
+  if (o.molla) { qui.add(o.molla.multiplyScalar(Math.exp(-(h.dt || 16) / 90))); if (o.molla.length() < 0.004) o.molla = null; }  // sfilato: raggiunge la mano senza scatti
+  o.meta.copy(qui);
+  segnaVicino({ pz, get vicino() { return o.vicino; }, set vicino(x) { o.vicino = x; } });
+  o.parole = o.sfila ? '🤏 tira: lo sfili' : performance.now() < o.detto ? '⇱ sfilato!' : o.vicino && !pz.aggiunto ? '🧲 lascia: va al suo posto' : `🤏 ${pz.nome}`;
+}
+function finisciInMano(o) {
+  const pz = o.pezzo;
+  pz.mano = null; togliFantasma();
+  if (o.mosso && pezziBanco.includes(pz)) posaPezzo(pz, o.meta, o.origine);
+}
+function girato(pz, giro) {  // il giro del polso, nel verso in cui si vede
+  const b = banco.getWorldQuaternion(tmpQ), w = nelloSchermo(giro);
+  pz.rot.premultiply(tmpQ2.copy(b).invert().multiply(w).multiply(b));
+}
+function giraPezzo(pz, x, y) {  // x: attorno alla verticale dello schermo, y: in avanti
+  const a = assiNelBanco();
+  pz.rot.premultiply(tmpQ.setFromAxisAngle(a.su, x)).premultiply(tmpQ.setFromAxisAngle(a.destra, y));
+}
+function riprendi(h, o) {  // la stessa presa, contata da dov'è la mano adesso
+  const P = h.punto, centro = banco.localToWorld(o.meta.clone());
+  o.piano.setFromNormalAndCoplanarPoint(camera.getWorldDirection(new THREE.Vector3()), centro);
+  const p = versoSchermo(P.x, P.y).ray.intersectPlane(o.piano, new THREE.Vector3());
+  if (p) o.scarto = centro.sub(p);
+  Object.assign(o, { c0: o.piano.constant, avanti: 0, m: h.forma.misura, P: { ...P }, molla: null });
+}
+const posaTutto = () => intesa.smetti(performance.now(), vive);  // le mani lasciano quello che tengono (un comando a voce, ↶)
+function lasciaPrese() { posaTutto(); intesa.azzera(); vive = []; lettoreMani.azzera(); nomeInVolo(null); }
 
 // La leggenda in alto (gesti e frasi), aperta la prima volta che si accendono i gesti
 const G = (id, icona, nome, cosa) => ({ id, icona, nome, cosa });
-const G_GIRA = G('gira', '✊', 'Pugno', 'lo giri'), G_DUE = G('doppia', '✊✊', 'Due pugni', 'avvicini e sposti'), G_DITO = G('dito', '☝️', 'Dito fermo', 'preme un tasto'), G_RIPOSO = G('riposo', '🖐️', 'Mano aperta', 'riposo');
+const G_GIRA = G('gira', '🖐️', 'Passaci sopra la mano', 'gira'), G_TIENI = G('tieni', '✊', 'Afferralo', 'lo sposti e lo inclini'), G_DUE = G('doppia', '👐', 'Due mani ai lati', 'più grande, più piccolo');
+const G_PEZZO = G('lavora', '🤏', 'Pizzica un pezzo', 'lo sfili e lo porti via'), G_SEPARA = G('apri', '✊✊', 'Tiralo ai lati', 'si apre nei suoi pezzi'), G_DITO = G('dito', '☝️', 'Indica', 'ti dice cos\'è, preme i tasti');
 const GESTI_VISTA = {
-  intero: [G_GIRA, G_DUE, G('esplodi', '✌️', 'Due dita', 'tienile: esplode'), G_DITO, G_RIPOSO],
-  banco: [G('pezzo', '🤏', 'Pizzica un pezzo', 'lo prendi'), G_GIRA, G_DUE, G('esplodi', '✌️', 'Due dita', 'separa i pezzi'), G('dito', '☝️', 'Dito fermo', 'sceglie un pezzo, un tasto')],
-  fila: [G('scorri', '🖐️', 'Mano di lato', 'scorri i pezzi'), G('pezzo', '🤏', 'Pizzica un pezzo', 'va al centro'), G_GIRA, G_DUE, G_DITO],
+  intero: [G_GIRA, G_TIENI, G_DUE, G_PEZZO, G_SEPARA, G_DITO],
+  banco: [G_PEZZO, G_GIRA, G_TIENI, G_DUE, G_SEPARA, G_DITO],
+  fila: [G('scorri', '🖐️', 'Mano di lato', 'scorri i pezzi'), G('pezzo', '🤏', 'Pizzica un pezzo', 'va al centro'), G_DUE, G_DITO],
   parete: [G('pezzo', '🤏', 'Pizzica un pezzo', 'lo prendi'), G('scorri', '🖐️', 'Mano di lato', 'cambi pagina'), G_DITO],
 };
-const FRASI_OLOGRAMMA = ['più grande', 'gira a destra', 'gira da solo', 'fermo', 'separa i pezzi', 'esplodi', 'da dietro'];
+const FRASI_OLOGRAMMA = ['cos\'è questo', 'aprilo', 'passo passo', 'togli questo', 'rimontalo', 'giralo', 'no'];
 const TUTTE_OLOGRAMMA = [
+  ['Mentre muovi la mano', 'giralo · spostalo · aprilo · più grande · lascialo · mettilo qui · no (disfa) · no, giralo'],
+  ['Indicando, o per nome', 'cos\'è questo · togli questo · prendi questo · solo questo · togli il coperchio · dov\'è il filtro · rimetti il manico · quanto pesa la base'],
   ['Guardarlo', 'gira a destra · a sinistra · da sopra · da sotto · da dietro · di lato · davanti · gira da solo · fermo'],
   ['Avvicinarlo', 'più grande · più piccolo · più su · più giù · a destra · a sinistra · al centro'],
-  ['I pezzi', 'separa i pezzi · smontalo · rimontalo · i pezzi · in fila · prossimo · precedente · intero'],
+  ['I pezzi', 'passo passo · dividilo · smontalo · rimontalo · i pezzi · in fila · prossimo · precedente · mostra tutti · intero'],
+  ['Che cos\'è', 'cos\'è · di che materiale è · quanto misura · come si smonta · mostra i nomi · togli i nomi'],
   ['Effetti', 'esplodi · ricomponi · cambia stile'],
   ['Il resto', 'annulla · chiudi la leggenda · comandi · chiudi'],
-  ['Trucchi', 'un po\' più grande · molto più grande · ancora (rifà l\'ultima) · pizzicare dove non c\'è niente: lo giri'],
+  ['Trucchi', 'un po\' più grande · molto più grande · ancora (rifà l\'ultima) · con una mano tieni il modello, con l\'altra sfili i pezzi'],
 ];
 let leggenda = null, voceDi = null, orecchioQui = null;
 function mostraLeggenda(si) {
   if (si && !leggenda) {
-    leggenda = leggendaMani({ contenitore: $('#hud'), gesti: gestiAdesso(), voci: FRASI_OLOGRAMMA, tutte: TUTTE_OLOGRAMMA, chiave: 'ologramma', classe: 'olo',
-      suFrase: (f) => { const c = capisciFrase(f, 'o'); if (c) comandoVoce(c); }, suCambio: () => requestAnimationFrame(postoLeggenda) });
+    leggenda = leggendaMani({ contenitore: $('#hud'), gesti: gestiAdesso(), voci: FRASI_OLOGRAMMA, tutte: TUTTE_OLOGRAMMA, chiave: 'ologramma3', classe: 'olo',
+      titolo: 'Muovi le mani come con una cosa vera, e intanto parlami: capisco da sola.',
+      suFrase: (f) => { const c = capisciFrase(f, 'o', nomiPezzi()); if (c) sentita({ ...c, frase: f }); }, suCambio: () => requestAnimationFrame(postoLeggenda) });
     new ResizeObserver(postoLeggenda).observe(leggenda.el);
     if (voceDi) leggenda.microfono(...voceDi);
   } else if (!si && leggenda) { leggenda.togli(); leggenda = null; postoLeggenda(); }
 }
 const gestiAdesso = () => GESTI_VISTA[vista === 'banco' && fila ? 'fila' : vista === 'banco' || vista === 'parete' ? vista : 'intero'];
-function postoLeggenda() { document.body.style.setProperty('--legge', leggenda?.aperta ? `${leggenda.el.offsetHeight + 8}px` : '0px'); }
+function postoLeggenda() {
+  document.body.style.setProperty('--legge', leggenda?.aperta ? `${leggenda.el.offsetHeight + 8}px` : '0px'); spazio = null;
+  if (vista === 'banco' && vistaAdattata && !fila) inquadraBanco();
+}
 function segnaGesti(...ids) { leggenda?.accendi(ids.filter(Boolean)); }
 
 // --- La voce mentre le mani lavorano: le frasi arrivano dal programma sul PC (o, dal telefono, da orecchio_mani.js) ---------
-let ultimaFrase = null;
-function comandoVoce({ id, quanto = 1 }) {
-  if (id === 'ancora') { if (!ultimaFrase) return; id = ultimaFrase.id; quanto *= ultimaFrase.quanto; }
-  const gira = (x, y) => () => { giro = false; segna('#b-giro', false); obiettivo.ry += x * quanto; obiettivo.rx = tra(obiettivo.rx + y * quanto, -0.9, 0.9); };
+// Le parole danno senso alle mani (vedi intenzioni_mani.js) e dicono di quale pezzo si parla: quello indicato, quello in mano, o
+// chiamato per nome («togli il coperchio»). Torna falso se non era il caso: allora non si dice niente
+let ultimaFrase = null, primaFrase = null, poi = 0, ultimoTolto = null, ultimaMossa = -1e9;
+const nomiPezzi = () => [...new Set((vista === 'banco' ? pezziBanco : modello?.pezzi || []).map((p) => p.nome).filter((n) => n && n.length <= 40))].slice(0, 60);
+const PLURALE = /\b(?:i|gli|le|dei|degli|delle|tutti|tutte|sono)\b/;
+function seNonSiMuove(allora) {  // l'ha detto ma la mano resta ferma: lo fa lei
+  const s = segnoVista(); clearTimeout(poi);
+  poi = setTimeout(() => { if (maniAccese && Object.keys(s).every((k) => Math.abs(obiettivo[k] - s[k]) < 0.06)) allora(); }, 1300);
+}
+function pezziDetti(nome) {
+  const n = nome.toLowerCase(), esatti = pezziBanco.filter((p) => p.nome.toLowerCase() === n);
+  return esatti.length ? esatti : pezziBanco.filter((p) => senzaNumero(p.nome).toLowerCase() === n);
+}
+const FA_AL_PEZZO = {
+  cose: (q) => { mostra(q[0]); raccontaPezzo(); }, materiale: (q) => { mostra(q[0]); raccontaPezzo('materiale'); }, misure: (q) => { mostra(q[0]); raccontaPezzo('misure'); },
+  come_smonta: (q) => { mostra(q[0]); raccontaPezzo('smontaggio'); },
+  solo(q) {
+    ricorda([...pezziBanco]); soloUno = q[0];
+    for (const p of pezziBanco) p.nascosto = !q.includes(p);
+    scegli(q[0]); if (q.length < 2) inquadraPezzo(q[0]);
+  },
+  nascondi(q) { ricorda(q); for (const p of q) p.nascosto = true; scegli(null); suggerisci(`${inElenco(q)} nascost${q.length > 1 ? 'i' : 'o'}: «mostra tutti» per rivederlo.`, 4); },
+  togli: (q) => togliPezzi(q), rimetti: (q) => rimettiPezzi(q), prendi: (q) => dammi(q[0]), dove: (q) => doveSono(q),
+  vicino: (q) => { mostra(q[0]); inquadraPezzo(q[0]); },
+};
+const inElenco = (q) => (q.length > 1 ? `${q.length} «${nomeBase(q[0].nome)}»` : `«${q[0].nome}»`);
+const mostra = (pz) => { pz.nascosto = false; pz.luce = 1; if (guida) chiudiGuida(); scegli(pz); };
+function comandoPezzo(id, d) {
+  if (d.pezzo && vista !== 'banco') apriBanco({ fermo: true });
+  const SERVE = { togli: (p) => p.aPosto && !p.nascosto, rimetti: (p) => !p.aPosto || p.nascosto, nascondi: (p) => !p.nascosto };
+  let q = d.pezzo ? pezziDetti(d.pezzo) : [questo()].filter(Boolean);
+  if (id === 'rimetti' && !d.pezzo && !(q[0] && SERVE.rimetti(q[0]))) q = pezziBanco.includes(ultimoTolto) ? [ultimoTolto] : q;
+  if (!q.length) return false;
+  if (q.length > 1 && !PLURALE.test(d.frase || '')) { const s = SERVE[id]; q = [q.includes(scelto) && (!s || s(scelto)) ? scelto : (s && q.find(s)) || q[0]]; }  // «la vite»: una, quella che serve
+  if (fila && !['cose', 'materiale', 'misure', 'come_smonta'].includes(id)) impostaFila(false);
+  FA_AL_PEZZO[id](q); return true;
+}
+function togliPezzi(q) {  // «toglilo»: esce dalla sua strada e si posa lì accanto
+  if (guida) { toccato(q[0]); return; }
+  posaTutto();
+  if (q[0].aggiunto) { scegli(q[0]); attrezzo('togli'); return; }
+  const via = new THREE.Vector3(); q = q.filter((p) => p.aPosto || p.nascosto); if (!q.length) return;
+  ricorda(q);
+  for (const pz of q) {
+    via.copy(pz.fuori && pz.fuori.length() > 0.04 ? pz.fuori : tmpB.copy(pz.casa).sub(centroBanco)); if (via.length() < 0.04) via.set(0, 1, 0);
+    const lungo = Math.max(via.length() * forzaEsploso, pz.raggio * 2.1, 0.35);
+    pz.posto.copy(pz.casa).addScaledVector(via.normalize(), lungo); pz.aPosto = false; pz.nascosto = false; pz.luce = 1; ultimoTolto = pz;
+  }
+  scegli(q[0]); aggiornaTasti(); if (vistaAdattata || Math.abs(obiettivo.zoom - 1) < 0.05) inquadraBanco();
+  const prima = (q[0].nota?.prima || []).map((i) => smontaggio?.pezzi[i]).filter((p) => p?.aPosto && !p.nascosto && !q.includes(p));
+  suggerisci(`⇱ ${inElenco(q)} via.${prima.length ? ` Dal vero prima andrebbe tolto «${nomeBase(prima[0].nome)}».` : ''} «Rimettilo» per rimontarlo.`, 5);
+}
+function rimettiPezzi(q) {
+  posaTutto(); q = q.filter((p) => !p.aggiunto); if (!q.length) return;
+  ricorda(q); banco.updateMatrixWorld(true);
+  for (const pz of q) { pz.nascosto = false; pz.posto.copy(pz.casa); pz.rot.identity(); pz.s = 1; controllaScatto(pz); pz.luce = 1; }
+  scegli(q[0]); aggiornaTasti(); if (vistaAdattata) inquadraBanco();
+}
+function doveSono(q) {  // si accende, e se è coperto dagli altri il modello si apre
+  for (const p of q) p.nascosto = false;
+  mostra(q[0]);
+  let n = 0; const luce = setInterval(() => { for (const p of q) if (pezziBanco.includes(p)) p.luce = 1; if (++n > 6) clearInterval(luce); }, 380);
+  const s = sulloSchermo(q[0].gruppo.localToWorld(ancoraDi(q[0]).clone()));
+  if (obiettivo.esploso < 0.5 && siPuoAprire() && !q.includes(pezzoSottoMano(s.x, s.y))) { vistaEsplosa(true); suggerisci(`${inElenco(q)} sta dentro: apro il modello, così lo vedi.`, 5); }
+}
+function dammi(pz) {  // «prendi questo»: vola nella mano e la segue finché non lo lascia («lascialo», o chiudendo e riaprendo la mano)
+  if (guida) chiudiGuida();
+  pz.nascosto = false;
+  const h = vive.find((x) => x.vista && x.stato === 'libera' && !intesa.opere.get(x.id)?.pezzo), o = h && !pz.mano && prendiInMano(h, pz);
+  if (!o?.pezzo) { scegli(pz); pz.luce = 1; if (!h) suggerisci(`Fammi vedere la mano: ti do «${pz.nome}».`, 4); return; }
+  ricorda([pz]); Object.assign(o, { tipo: 'segue', mosso: true, sfila: null });
+  o.molla = o.scarto.clone().applyQuaternion(banco.getWorldQuaternion(new THREE.Quaternion()).invert()).divideScalar(Math.max(banco.getWorldScale(new THREE.Vector3()).x, 1e-6)); o.scarto.set(0, 0, 0);
+  if (!intesa.affida(h, o)) { pz.mano = null; return; }
+  mostraFantasma(pz);
+}
+function mettiQui() {  // «mettilo qui»: lascia quello che ha in mano; se no porta il pezzo scelto (o tutto il modello) dove indica il dito
+  if (presaInMano()) { posaTutto(); return true; }
+  if (performance.now() - ultimoDito.t > 3000) return false;
+  if (vista !== 'banco' || !pezziBanco.includes(scelto)) { const c = cerchioFigura(); spostaFigura(ultimoDito.x - c.x, ultimoDito.y - c.y); return true; }
+  const pz = scelto, centro = pz.gruppo.getWorldPosition(new THREE.Vector3()), piano = new THREE.Plane().setFromNormalAndCoplanarPoint(camera.getWorldDirection(new THREE.Vector3()), centro);
+  const p = versoSchermo(ultimoDito.x, ultimoDito.y).ray.intersectPlane(piano, new THREE.Vector3()); if (!p) return false;
+  ricorda([pz]); posaPezzo(pz, banco.worldToLocal(p), pz.gruppo.position.clone()); pz.luce = 1; return true;
+}
+// le frasi che, dette con un pezzo in mano (o «questo»), valgono per lui e non per tutto il modello
+function alPezzo(id, quanto, d) {
+  const p = presaInMano(), pz = p ? p.o.pezzo : d.questo && vista !== 'parete' && !fila ? questo() : null; if (!pz) return false;
+  const giri = { gira_destra: [1, 0], gira_sinistra: [-1, 0], inclina_destra: [0.5, 0], inclina_sinistra: [-0.5, 0], gira_su: [0, -1], gira_giu: [0, 1] }[id];
+  if (id === 'gira' && p) { pezzoGira(p); return true; }
+  if (id === 'sposta') { if (!p) dammi(pz); else if (p.o.gira) { p.o.gira = false; riprendi(p.h, p.o); } return true; }
+  const misura = { piu_grande: 1.4, piu_piccolo: 1 / 1.4 }[id], dritto = id === 'vista_davanti' && /dritt|raddrizza/.test(d.frase || '');
+  if (!giri && !misura && !dritto && id !== 'gira') return false;
+  if (!p) { scegli(pz); ricorda([pz]); } else if (!p.o.mosso) { p.o.mosso = true; ricorda([pz]); mostraFantasma(pz); }
+  if (misura) pz.s = tra(pz.s * misura ** quanto, 0.1, 8);
+  else if (dritto) pz.rot.copy(inSquadra(pz.rot));
+  else { const [x, y] = giri || [1, 0]; giraPezzo(pz, x * 0.8 * quanto, y * 0.8 * quanto); }
+  pz.aPosto = false; pz.luce = 1; return true;
+}
+function pezzoGira({ h, o }) {  // la strada fatta mentre lo diceva diventa un giro: il pezzo torna dov'era e gira
+  const f = o.film?.find((x) => x.t >= performance.now() - 2600) || o.film?.[0], pz = o.pezzo;
+  if (!o.mosso) { o.mosso = true; ricorda([pz]); mostraFantasma(pz); }
+  if (o.gira) return;
+  if (f) { o.meta.copy(f.posto); pz.rot.copy(f.rot); giraPezzo(pz, (h.punto.x - f.P.x) * 0.012, (h.punto.y - f.P.y) * 0.012); }
+  Object.assign(o, { gira: true, sfila: null, molla: null, uP: { ...h.punto } });
+}
+function comeNonDetto() {  // «no», «non così»: disfa l'ultima cosa, delle mani o delle parole. Falso se non c'era niente: parlava d'altro
+  const p = presaInMano(), adesso = performance.now(); clearTimeout(poi);
+  if (p) { if (p.o.mosso) annulla(); else posaTutto(); return true; }
+  if (intesa.correggi()) { finisciApertura(); return true; }
+  const f = primaFrase;
+  if (vista === 'banco' && storia.length && adesso - ultimaMossa < 7000 && ultimaMossa > (f?.t || 0) + 400) { annulla(); return true; }  // l'ultima cosa l'hanno fatta le mani
+  primaFrase = null;
+  if (f && adesso - f.t < 9000) {
+    if (vista === 'banco' && storia.length > f.storia) annulla();
+    if (vista === f.vista || vista === 'banco') { fermaGiro(); Object.assign(obiettivo, f.segno); mostraZoom(); aggiornaTasti(); }
+    return true;
+  }
+  return false;
+}
+function comandoVoce(d) {
+  let { id, quanto = 1 } = d;
+  const no = /^no\b/.test(d.frase || '');
+  if (id === 'no') return comeNonDetto();
+  if (id === 'ancora') { if (!ultimaFrase) return false; d = ultimaFrase; id = d.id; quanto *= d.quanto || 1; }
+  clearTimeout(poi);
+  if (!/^(leggenda|aiuto|silenzio|lascia|ancora)/.test(id)) primaFrase = { t: performance.now(), segno: segnoVista(), storia: storia.length, vista };
+  const tieni = () => { if (!/^(leggenda|aiuto|fermo|chiudi|lascia)/.test(id)) ultimaFrase = { ...d, id, quanto }; };
+  if (FA_AL_PEZZO[id] && (d.pezzo || !['cose', 'materiale', 'misure', 'come_smonta'].includes(id) || questo())) {
+    if (comandoPezzo(id, d)) { tieni(); return true; }
+    suggerisci('Quale pezzo? Indicalo con il dito, o dimmi come si chiama.', 4); return true;
+  }
+  if (alPezzo(id, quanto, d)) { tieni(); return true; }
+  const gira = (x, y) => () => { giro = false; segna('#b-giro', false); giraDi(x * quanto, y * quanto); };
   const guarda = (x, y) => () => {  // da quel lato, per la strada più corta
     giro = false; segna('#b-giro', false);
-    const g = Math.PI * 2; obiettivo.ry = y + Math.round((obiettivo.ry - y) / g) * g; obiettivo.rx = x;
+    drizza(x, y + Math.round((obiettivo.ry - y) / PIENO) * PIENO);
   };
   const vai = (x, y) => () => { obiettivo.x = tra(obiettivo.x + x * quanto, -2, 2); obiettivo.y = tra(obiettivo.y + y * quanto, -1.5, 1.5); };
   const banco = (f) => () => { if (vista !== 'banco') apriBanco(); f?.(); };
-  const pagina = (verso) => () => { if (vista === 'banco' && fila) scorriFila(verso); else if (vista === 'parete') cambiaPagina(verso); else if (vista === 'pezzo' && modello) scegliPezzo((pezzoVisto + verso + modello.pezzi.length) % modello.pezzi.length); };
+  const pagina = (verso) => () => { if (guida) vaiAlPasso(guida.n + verso); else if (vista === 'banco' && fila) scorriFila(verso); else if (vista === 'banco') altroPezzo(verso); else if (vista === 'parete') cambiaPagina(verso); else if (vista === 'pezzo' && modello) scegliPezzo((pezzoVisto + verso + modello.pezzi.length) % modello.pezzi.length); };
+  const zoom = (verso) => () => { if (!intesa.vuole('scala', { no, verso })) zoomVerso(obiettivo.zoom * 1.5 ** (quanto * verso)); };
   const fai = {
-    piu_grande: () => zoomVerso(obiettivo.zoom * 1.5 ** quanto), piu_piccolo: () => zoomVerso(obiettivo.zoom / 1.5 ** quanto),
+    piu_grande: zoom(1), piu_piccolo: zoom(-1),
+    // detto e fatto con la mano: vedi intenzioni_mani.js. Se la mano non lo muove, un quarto di giro lo fa lei
+    gira() { const g = gira(0.8, 0), r = intesa.vuole('gira', { no }); if (r > 1) return; if (maniInVista()) seNonSiMuove(() => { intesa.vuole(''); g(); }); else { intesa.vuole(''); g(); } },
+    sposta() { if (intesa.vuole('sposta', { no }) < 2) suggerisci('🎙️ Muovi la mano: lo sposto con te.', 3); },
+    apri() {
+      if (vista === 'banco' ? pezziBanco.length < 2 : (modello?.pezzi.length || 0) < 2) { suggerisci('È un pezzo unico: di\' «dividilo» e trovo da sola dove si stacca.', 6); return; }
+      if (puzzle) rimonta(); if (fila) impostaFila(false);
+      if (vista !== 'banco' && vista !== 'intero') tornaIntero();
+      const r = intesa.vuole('apri', { no }), tutto = () => { intesa.vuole(''); if (vista !== 'banco') apriBanco({ fermo: true }); vistaEsplosa(true); };
+      if (!r) tutto(); else if (r < 2 || obiettivo.esploso < 0.12) seNonSiMuove(tutto);
+    },
+    qui: () => { if (!mettiQui()) suggerisci('Indicami dove, con il dito.', 3); }, lascia: () => { intesa.vuole(''); posaTutto(); },
     gira_destra: gira(0.8, 0), gira_sinistra: gira(-0.8, 0), inclina_destra: gira(0.4, 0), inclina_sinistra: gira(-0.4, 0), gira_su: gira(0, -0.4), gira_giu: gira(0, 0.4),
-    gira_sempre: () => { giro = true; segna('#b-giro', true); }, fermo: () => { giro = false; segna('#b-giro', false); if (obiettivo.sciame) sciame(false); lasciaPrese(); },
+    gira_sempre: () => { giro = true; segna('#b-giro', true); }, fermo: () => { giro = false; segna('#b-giro', false); if (obiettivo.sciame) sciame(false); lancio.attivo = 0; intesa.vuole(''); posaTutto(); },
     vista_sopra: guarda(0.9, 0), vista_sotto: guarda(-0.9, 0), vista_dietro: guarda(0.12, Math.PI), vista_lato: guarda(0.12, -Math.PI / 2), vista_davanti: guarda(0.12, 0),
-    su: vai(0, 0.3), giu: vai(0, -0.3), destra: vai(0.35, 0), sinistra: vai(-0.35, 0), centro: () => { obiettivo.x = 0; obiettivo.y = 0; resetVista(); },
-    annulla: () => { if (vista === 'banco' && storia.length) annulla(); else suggerisci('Non c\'è niente da annullare.', 2); },
-    esplodi: () => { if (vista === 'banco') vistaEsplosa(true); else esplodi(true); }, ricomponi: () => { if (vista === 'banco') vistaEsplosa(false); else { esplodi(false); sciame(false); } },
+    su: vai(0, 0.3), giu: vai(0, -0.3), destra: vai(0.35, 0), sinistra: vai(-0.35, 0), centro: () => { obiettivo.x = 0; obiettivo.y = 0; drizza(tra(obiettivo.rx, -0.3, 0.3)); resetVista(); },
+    annulla: () => { if (vista === 'banco' && (storia.length || guida?.n)) annulla(); else suggerisci('Non c\'è niente da annullare.', 2); },
+    esplodi: () => { if (vista === 'banco') vistaEsplosa(true); else esplodi(true); }, ricomponi: () => { if (vista === 'banco') { if (puzzle || pezziBanco.some((p) => !p.aggiunto && !p.aPosto)) rimonta(); else vistaEsplosa(false); } else { esplodi(false); sciame(false); } },
     esploso: banco(() => vistaEsplosa(true)), componi: banco(), smonta: banco(() => smonta()), rimonta: () => { if (vista === 'banco') rimonta(); else tornaIntero(); },
     fila: banco(() => impostaFila(true)), pezzi: () => apriParete(), prossimo: pagina(1), precedente: pagina(-1), intero: () => { tornaIntero(); resetVista(); }, stile: () => cambiaStile(),
     leggenda: () => leggenda?.mostra(true), leggenda_via: () => leggenda?.mostra(false), aiuto: () => { leggenda?.mostra(true); leggenda?.elenco(true); },
     chiudi: () => $('#chiudi').click(),
+    cose: () => raccontaPezzo(), materiale: () => raccontaPezzo('materiale'), misure: () => raccontaPezzo('misure'), come_smonta: () => { if (modello?.pezzi.length > 1) apriGuida(); else raccontaPezzo('smontaggio'); },
+    passo: () => apriGuida(), dividi: () => dividiDaSola(d.questo ? questo() : scelto), nomi: banco(() => impostaNomi(true)), nomi_via: () => impostaNomi(false),
+    tutti: () => { if (vista === 'banco') $('#k-tutti').click(); }, silenzio: () => zitta(),
   }[id];
-  if (!fai) return;
-  fai();
-  if (!/^(leggenda|aiuto|fermo|chiudi)/.test(id)) ultimaFrase = { id, quanto };
+  if (!fai) return false;
+  fai(); tieni();
+  if (!/^(gira|sposta|apri|piu_grande|piu_piccolo|lascia|fermo|leggenda|aiuto|cose|materiale|misure|nomi|silenzio)$/.test(id)) intesa.scorda();
+  return true;
 }
 function sentita(d) {  // una frase capita (o quasi)
-  if (d.id) { leggenda?.detta(d.frase || ''); comandoVoce(d); suggerisci(`🎙️ «${d.frase}»`, 1.6); } else if (d.forse) suggerisci(`🎙️ Forse volevi dire «${d.forse}»?`, 2.5);
+  if (d.id === 'no') { if (comandoVoce(d)) suggerisci('↩️ Come non detto.', 2); return; }
+  if (d.id) { leggenda?.detta(d.frase || ''); suggerisci(`🎙️ «${d.frase}»`, 1.6); comandoVoce(d); } else if (d.forse) suggerisci(`🎙️ Forse volevi dire «${d.forse}»?`, 2.5);
 }
 function statoVoce(si, perche) { voceDi = [si, perche]; leggenda?.microfono(si, perche); }
 
@@ -3118,25 +3872,53 @@ function maniParete(m, adesso) {
 }
 function lasciaPezzo() { const i = presa; presa = -1; scegliPezzo(i); }
 
-// sul banco, senza prese in corso: l'indice puntato su un pezzo, tenuto lì, lo sceglie; in fila la mano aperta che passa di
-// lato scorre. (🤏 prende il pezzo e lo porta con sé, e aprendo le dita lo lascia: vedi iniziaPresa)
+// l'indice puntato su un pezzo dice subito che cos'è; tenuto lì lo sceglie e apre la sua scheda. In fila la mano aperta che passa
+// di lato scorre
 function maniBanco(m, adesso = performance.now()) {
-  if (m?.gesto === 'Pointing_Up') { segnaGesti('dito'); puntaPezzo(m, adesso); return true; }
-  mira.pz = null; mira.progresso = 0;
-  if (m && fila && m.gesto === 'Open_Palm') { segnaGesti('scorri'); scorriConLaMano(m, adesso); return true; }
+  const sulModello = vista === 'banco' || (vista === 'intero' && modello?.pezzi.length > 1 && !obiettivo.sciame);
+  if (sulModello && m?.gesto === 'Pointing_Up') { segnaGesti('dito'); puntaPezzo(m, adesso); return true; }
+  lasciaMira();
+  if (m && fila && vista === 'banco' && m.gesto === 'Open_Palm') { segnaGesti('scorri'); scorriConLaMano(m, adesso); return true; }
   return false;
 }
-function puntaPezzo(m, adesso) {
-  const pz = pezzoSottoMano(m.indice.x, m.indice.y);
-  if (pz !== mira.pz) { mira.pz = pz; mira.da = adesso; mira.fatto = false; }
-  if (!pz) { mira.progresso = 0; $('#gesto').textContent = '☝ PUNTA UN PEZZO'; return; }
-  pz.luce = Math.max(pz.luce, 0.35);  // si accende appena il dito ci passa sopra
-  mira.progresso = mira.fatto ? 0 : Math.min(1, (adesso - mira.da) / ATTESA_MIRA);
-  $('#gesto').textContent = `☝ ${pz.nome.toUpperCase()}`;
-  if (mira.progresso >= 1 && !mira.fatto) {
-    mira.fatto = true; mira.progresso = 0; pz.luce = 1; vibra(15);
-    if (fila) centraInFila(pz); else scegli(pz);
+// «Questo»: il pezzo che ha in mano; se no quello che il dito ha indicato di più negli ultimi secondi (la frase arriva un attimo
+// dopo); se no quello della scheda aperta, o quello che ha sotto la mano
+const puntati = [], ultimoDito = { x: 0, y: 0, t: -1e9 };
+function segnaPuntato(pz, P, t = performance.now()) {
+  if (pz) puntati.push({ pz, t, P: { x: P.x, y: P.y } });
+  while (puntati.length && t - puntati[0].t > 3500) puntati.shift();
+}
+const presaInMano = () => { for (const h of vive) { const o = intesa.opere.get(h.id); if (o?.pezzo) return { h, o }; } return null; };
+const maniInVista = () => vive.some((h) => h.vista);
+function questo() {
+  const p = presaInMano(); if (p) return p.o.pezzo;
+  segnaPuntato(null);
+  const ultimo = puntati[puntati.length - 1];
+  if (ultimo && vista === 'intero' && modello?.pezzi.length > 1) {  // indicava il modello intero: il pezzo sotto il dito
+    apriBanco({ fermo: true }); const pz = pezzoSottoMano(ultimo.P.x, ultimo.P.y);
+    puntati.length = 0; if (pz) puntati.push({ ...ultimo, pz });
+    return pz;
   }
+  const voti = new Map(); let meglio = null;
+  for (const x of puntati) if (pezziBanco.includes(x.pz)) { voti.set(x.pz, (voti.get(x.pz) || 0) + 1); if (!meglio || voti.get(x.pz) > voti.get(meglio)) meglio = x.pz; }
+  if (meglio) return meglio;
+  if (pezziBanco.includes(scelto)) return scelto;
+  if (vista === 'banco') for (const h of vive) if (h.vista && h.stato === 'libera') { const pz = pezzoSottoMano(h.punto.x, h.punto.y); if (pz) return pz; }
+  return null;
+}
+function lasciaMira() { if (mira.pz) nomeInVolo(null); mira.pz = null; mira.progresso = 0; }
+function puntaPezzo(m, adesso) {
+  const P = m.indice, suoi = vista === 'banco', pz = suoi ? pezzoSottoMano(P.x, P.y) : figuraSotto(P) ? modello : null;
+  segnaPuntato(pz, P, adesso);
+  if (pz !== mira.pz) { mira.pz = pz; mira.da = adesso; mira.fatto = false; }
+  $('#gesto').textContent = '';
+  if (!pz) { mira.progresso = 0; nomeInVolo(null); return; }
+  if (suoi) { pz.luce = Math.max(pz.luce, 0.35); nomeInVolo(pz, P.x, P.y); }  // si accende appena il dito ci passa sopra
+  mira.progresso = mira.fatto ? 0 : Math.min(1, (adesso - mira.da) / ATTESA_MIRA);
+  if (mira.progresso < 1 || mira.fatto) return;
+  mira.fatto = true; mira.progresso = 0; vibra(15);
+  if (!suoi) { apriBanco({ fermo: true }); const suo = pezzoSottoMano(P.x, P.y); Object.assign(mira, { pz: suo, da: adesso, fatto: true }); if (suo) scegli(suo); return; }
+  pz.luce = 1; if (fila) centraInFila(pz); else scegli(pz);
 }
 function scorriConLaMano(m, adesso) {
   $('#gesto').textContent = '✋ SCORRI';
@@ -3200,14 +3982,21 @@ function gestiAccesi(si) {
   mostraLeggenda(si && !robot && !indossa);
   if (!si) lasciaPrese();
   preparaFrasi().catch(() => {});
-  if (NEL_PC) { if (parent !== window) parent.postMessage({ tipo: 'gesti_ologramma', attivi: si }, location.origin); else statoVoce(false, 'Qui non ti sento'); }
+  clearInterval(tempoPezzi); pezziDettiAlPc = '';
+  if (si && NEL_PC && parent !== window) tempoPezzi = setInterval(diciPezzi, 1500);  // come si chiamano i pezzi, così «togli il coperchio» si capisce
+  if (NEL_PC) { if (parent !== window) parent.postMessage({ tipo: 'gesti_ologramma', attivi: si, pezzi: si ? nomiPezzi() : [] }, location.origin); else statoVoce(false, 'Qui non ti sento'); }
   else if (si) ascoltaQui(); else { orecchioQui?.ferma(); orecchioQui = null; }
+}
+let tempoPezzi = 0, pezziDettiAlPc = '';
+function diciPezzi() {
+  const nomi = nomiPezzi(), k = nomi.join('|');
+  if (k !== pezziDettiAlPc) { pezziDettiAlPc = k; parent.postMessage({ tipo: 'pezzi_ologramma', pezzi: nomi }, location.origin); }
 }
 async function ascoltaQui() {  // dal telefono: le frasi le sente lui e le capisce il PC (niente esce dai tuoi dispositivi)
   statoVoce(false, 'Tra un attimo ti sento');
   try {
     const { orecchioMani } = await import('./orecchio_mani.js');
-    const o = await orecchioMani({ dove: 'o', suFrase: sentita });
+    const o = await orecchioMani({ dove: 'o', suFrase: sentita, pezzi: nomiPezzi });
     if (!maniAccese || orecchioQui) { o.ferma(); return; }
     orecchioQui = o; statoVoce(true);
   } catch (e) { statoVoce(false, e?.message || 'Non ti sento'); }
@@ -3405,7 +4194,7 @@ async function preparaTavolo() {
 
 // --- Il giro di disegno --------------------------------------------------------------------------------------------
 function posizionaMondo(dt) {  // indossato: segue il braccio; se no torna al suo posto, dritto e a grandezza normale
-  const k = Math.min(1, dt * 10);
+  const k = Math.min(1, dt * (performance.now() - maneggiato < 260 ? 28 : 10));
   if (indossa && posaIndossa.pronta) {
     mondo.position.x += (posaIndossa.x - mondo.position.x) * k;
     mondo.position.y += (posaIndossa.y - mondo.position.y) * k;
@@ -3419,7 +4208,7 @@ function posizionaMondo(dt) {  // indossato: segue il braccio; se no torna al su
   }
   mondo.position.z = 0;
 }
-const VELOCITA = { esplosione: 2.2, sciame: 2.2, esploso: 3.5, zoom: 12, px: 12, py: 12 };  // quanto in fretta segue l'obiettivo
+const VELOCITA = { sospeso: 7, esplosione: 2.2, sciame: 2.2, esploso: 3.5, zoom: 12, px: 12, py: 12 };  // quanto in fretta segue l'obiettivo
 const orologio = new THREE.Clock();
 
 // 🌗 La luce della stanza. Con la fotocamera accesa l'ologramma si regola sulla stanza vera, come una luce vera: al
@@ -3598,8 +4387,9 @@ renderer.setAnimationLoop((_, fotogrammaXR) => {
   const passato = orologio.getDelta(), dt = Math.min(passato, 0.05), t = orologio.elapsedTime;
   if (giro && !indossa && !robot) obiettivo.ry += dt * 0.35;
   if (lancio.attivo) frenaLancio(dt);
-  for (const k of Object.keys(stato)) stato[k] += (obiettivo[k] - stato[k]) * Math.min(1, dt * (VELOCITA[k] || 6));
-  figura.rotation.set(stato.rx, stato.ry, 0);
+  const presto = performance.now() - maneggiato < 260 ? 18 : 6;
+  for (const k of Object.keys(stato)) stato[k] += (obiettivo[k] - stato[k]) * Math.min(1, dt * (VELOCITA[k] || presto));
+  posaFigura(stato, figura.quaternion, figura.position);
   if (finestra) {  // l'occhio della scena segue la testa, morbido (niente tremolii del riconoscimento)
     const kt = Math.min(1, dt * 12);
     sguardo.x += (testa.x - sguardo.x) * kt; sguardo.y += (testa.y - sguardo.y) * kt; sguardo.z += (testa.z - sguardo.z) * kt;
@@ -3635,6 +4425,7 @@ renderer.setAnimationLoop((_, fotogrammaXR) => {
   if (bagliore.acceso && !renderer.xr.isPresenting) { bagliore.disegna(t); bagliore.controlla(dt); }
   nitidezza.controlla(passato);
   disegnaManiOra(performance.now());
+  aggiornaEtichette(t);
   luceStanza.anima(t);
 });
 
@@ -3666,6 +4457,9 @@ addEventListener('message', (e) => {  // dalla finestra di Morgana (comandi a vo
   else if (d.tipo === 'mano_robotica') impostaRobot(d.valore !== 'no');
   else if (d.tipo === 'fotocamera_telefono') { if (!remota && !attesaTelefono) fotocameraTelefono(); }
   else if (d.tipo === 'taglia') { if (!taglio) impostaTaglio(true); }
+  else if (d.tipo === 'passo') apriGuida();
+  else if (d.tipo === 'dividi') dividiDaSola();
+  else if (d.tipo === 'nomi') impostaNomi(d.valore !== 'no');
   else if (d.tipo === 'fila') { if (vista !== 'banco') apriBanco(); impostaFila(true); }
   else if (d.tipo === 'vetrina') impostaFinestra(d.valore !== 'no');
   else if (d.tipo === 'apri_modello') apriModelloNuovo(String(d.valore || ''));
@@ -3715,8 +4509,8 @@ const FUNZIONI_BRACCIO = {
 const MAX_TRIANGOLI_FOGLIO = 3000000;  // oltre, le fotografie dei pezzi peserebbero troppo sulla pagina
 
 function formatoMm(v) { return `${v >= 100 ? Math.round(v) : v.toFixed(1).replace('.', ',').replace(/,0$/, '')} mm`; }
-function misureVere(p) {  // larghezza × profondità × altezza in millimetri: solo dagli STL, che sono in millimetri
-  if (modello?.tipo !== 'stl' || !p?.geometria || !modello.fattore) return null;
+function misureVere(p) {  // larghezza × profondità × altezza in millimetri: dagli STL e dai modelli a componenti, che sono in millimetri
+  if ((modello?.tipo !== 'stl' && !modello?.componenti) || !p?.geometria || !modello.fattore) return null;
   if (p.lati) return [p.lati[0], p.lati[2], p.lati[1]];  // versione leggera: le misure vere le ha già prese il PC
   p.geometria.computeBoundingBox();
   const s = p.geometria.boundingBox.getSize(new THREE.Vector3()).divideScalar(modello.fattore);
@@ -3749,6 +4543,7 @@ function aggiornaInfo() {  // la scheda del pezzo guardato: nome, a cosa serve, 
   $('#ip-nome').textContent = p.nome;
   $('#ip-funzione').textContent = p.funzione || '';
   $('#ip-misure').textContent = mm ? `📏 ${mm.map(formatoMm).join(' × ')}` : '';
+  $('#ip-righe').innerHTML = righeHtml(datiDelPezzo(p)); chiediSchede();
 }
 
 function fogliettoPezzi(n) {  // l'immagine da far guardare: riquadro 0 il modello intero, poi un pezzo alla volta
@@ -3835,14 +4630,16 @@ function applicaPezzi(d, appenaRiconosciuti = false) {
   }
   if (vista === 'parete') costruisciParete();
   if (vista === 'pezzo' && modello.pezzi[pezzoVisto]) $('#nome').textContent = `${modello.nome} › ${modello.pezzi[pezzoVisto].nome}`;
-  if (scelto) scegli(scelto);
+  modello.schede = null; modello.schedaTutto = null; modello.nomiPronti = true;
+  if (scelto) scegli(scelto); else if (guida) { scriviGuida(); chiediSchede(); }
   aggiornaInfo();
   if (appenaRiconosciuti && modello.oggetto) {
     suggerisci(`🔎 È «${modello.oggetto}»${modello.funzione ? `: ${modello.funzione.replace(/\.$/, '')}` : ''}.`
-      + (modello.pezzi.length > 1 ? ' Nella 🗂 Parete ogni pezzo ha il suo nome e a cosa serve.' : ''), 8);
+      + (modello.pezzi.length > 1 ? ' Tocca un pezzo per sapere cos\'è e come si smonta.' : ''), 8);
   }
 }
 
+const chiaveModello = (url = modello?.sorgente?.url || '') => (url ? `${url}|${modello.pezzi.length}|${Math.round(modelli.find((m) => m.url === url)?.data || 0)}${firmaTagli()}` : '');
 async function riconosciPezzi(url) {
   const mio = ++riconoscimento;
   if (!modello) return;
@@ -3851,10 +4648,16 @@ async function riconosciPezzi(url) {
                    pezzi: modello.pezzi.map((p, i) => ({ n: i + 1, nome: p.nome, funzione: FUNZIONI_BRACCIO[p.nome] || '' })) });
     return;
   }
-  if (modello.suoi) { aggiornaInfo(); return; }  // fatto da Morgana: nomi e funzioni ci sono già
-  if (!url || url.startsWith('blob:') || !pcRaggiunto || triangoli(modello.geometria) > MAX_TRIANGOLI_FOGLIO) return;
-  const n = modello.pezzi.length, voce = modelli.find((m) => m.url === url);
-  const chiave = `${url}|${n}|${Math.round(voce?.data || 0)}${firmaTagli()}`;
+  if (modello.componenti) {  // progettato a componenti: nomi, funzioni e schede sono nel file
+    const o = modello.componenti;
+    applicaPezzi({ oggetto: { nome: o.nome, funzione: o.funzione }, pezzi: [] });
+    modello.schede = new Map(modello.pezzi.filter((p) => p.scheda).map((p) => [nomeBase(p.nome).toLowerCase(), p.scheda])); modello.schedaTutto = o;
+    if (scelto) riempiScheda(scelto);
+    aggiornaInfo(); return;
+  }
+  if (modello.suoi) { modello.nomiPronti = true; aggiornaInfo(); return; }  // fatto da Morgana: nomi e funzioni ci sono già
+  if (!url || url.startsWith('blob:') || !pcRaggiunto || triangoli(modello.geometria) > MAX_TRIANGOLI_FOGLIO) { modello.nomiPronti = true; return; }
+  const n = modello.pezzi.length, chiave = chiaveModello(url);
   try {
     const r = await fetch(`/api/ologramma/pezzi?chiave=${encodeURIComponent(chiave)}`);
     const d = r.ok ? await r.json() : null;
@@ -3874,6 +4677,7 @@ async function riconosciPezzi(url) {
     const d = await r.json();
     if (mio === riconoscimento && d.ok) applicaPezzi(d, true);
   } catch { /* niente: restano i nomi di prima */ }
+  if (mio === riconoscimento && modello) modello.nomiPronti = true;
 }
 
 window.__ologramma = {  // per le prove
@@ -3889,8 +4693,10 @@ window.__ologramma = {  // per le prove
   get celle() { return celle; }, get modello() { return modello; }, get vista() { return vista; }, get stile() { return stile; },
   get indossa() { return indossa; }, get robot() { return robot; }, get pagina() { return pagina; }, get presa() { return presa; },
   get punti() { return disegno.sup; },
-  accendiMani, fermaMani, preseMani, comandoVoce,
+  accendiMani, fermaMani, intesa, cerchioFigura, posaFigura, comandoVoce, sentita, questo, nomiPezzi,
   premiTasto, lasciaTasto, tastoSotto, luceStanza, disegnaManiOra, get tasto() { return tasto; },
+  studiaIlBanco, apriGuida, chiudiGuida, vaiAlPasso, dividiDaSola, chiediSchede, datiDi, raccontaPezzo, etichette, impostaNomi, toccato, altroPezzo,
+  get guida() { return guida; }, get smontaggio() { return smontaggio; },
   get maniDavanti() { return maniDavanti; }, get ultimeMani() { return ultimeMani; },
   accendiMani, fermaMani, nitidezza, pezzoSottoMano,
   misuraMani: () => ({ n: risultatiMani, costo: Math.round(occhio ? occhio.costo : passoMani.costo), aParte: !!occhio, ...occhio?.info }),
@@ -3919,4 +4725,7 @@ elencoModelli().then(() => {  // aperta con un comando: «mano robotica», «ind
   if (PARAMETRI.get('taglia')) impostaTaglio(true);
   if (PARAMETRI.get('fila') && vista === 'banco') impostaFila(true);
   if (PARAMETRI.get('vetrina') === '1') impostaFinestra(true);
+  if (PARAMETRI.get('passo')) apriGuida();
+  if (PARAMETRI.get('dividi')) dividiDaSola();
+  if (PARAMETRI.get('nomi')) { if (vista !== 'banco') apriBanco(); impostaNomi(true); }
 });

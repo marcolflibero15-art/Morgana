@@ -950,6 +950,7 @@ function gestisciUI(u, el) {
     case 'modello3d': {  // con l'ologramma aperto (magari con la fotocamera del telefono) il modello nuovo si apre lì
       const olo = document.querySelector('#pannello-corpo .ologramma iframe');
       if (olo?.contentWindow) olo.contentWindow.postMessage({ tipo: 'apri_modello', valore: u.url }, location.origin);
+      else if (/\.glb($|\?)/i.test(u.url)) apriOlogramma(u.url, 'componi');  // fatto di componenti: subito sul banco, da smontare
       else apriModello3D(u.url, u.nome);
       break;
     }
@@ -1615,7 +1616,7 @@ const AIUTO_FINESTRE = `<b>☝️ Indice</b> muove il puntatore · <b>🤏 Pinza
 function vocePerMani(dove, suStato) {
   let vivo = true;
   const batti = async (azione) => {
-    const r = await post('/api/mani', { azione, dove }).catch(() => null);
+    const r = await post('/api/mani', { azione, dove, pezzi: dove === 'o' ? pezziOlogramma : [] }).catch(() => null);
     if (!vivo) return;
     if (r && r.voce === undefined) suStato(false, 'La voce arriva dopo il prossimo riavvio di Morgana');
     else if (r?.perche) suStato(false, r.perche);
@@ -1627,7 +1628,7 @@ function vocePerMani(dove, suStato) {
   const timer = setInterval(() => batti('viva'), 20000);
   return () => { vivo = false; clearInterval(timer); ribattiVoce = null; post('/api/mani', { azione: 'spegni' }).catch(() => {}); };
 }
-let ribattiVoce = null;
+let ribattiVoce = null, pezziOlogramma = [];  // come si chiamano i pezzi dell'ologramma aperto: «togli il coperchio»
 let fraseMani = null;  // chi esegue le frasi adesso: l'argilla o l'ologramma aperto
 function voceMani(d) {
   if (!fraseMani) return;
@@ -1682,17 +1683,22 @@ async function apriMani(u) {
     stato.querySelector('i').style.width = `${Math.round((s.progresso ?? (s.fatto ? 1 : 0)) * 100)}%`;
     stato.classList.toggle('fatto', !!s.fatto);
   };
-  let modulo;
+  let modulo, remota = null, chiuso = false;
+  // chiuso mentre si carica: niente resta acceso, né la voce né la telecamera
+  const spegni = () => { chiuso = true; zittaVoce?.(); scena?.ferma(); scena = null; fraseMani = null; remota?.chiudi(); };
+  pulisciPannello = spegni;
   try { modulo = await import('/static/mani.js'); } catch {
     box.querySelector('.mani-aiuto').textContent = 'Non riesco a caricare il riconoscimento delle mani (serve internet la prima volta).'; return;
   }
   // senza webcam (o se l'ha chiesto): la fotocamera del telefono, che arriva qui come in una videochiamata
-  let remota = null;
+  if (chiuso) return;
   modulo.impostaSpecchio(true);
-  if (u.telefono || !(await modulo.telecamere()).length) {
+  const senza = !(await modulo.telecamere()).length;
+  if (chiuso) return;
+  if (u.telefono || senza) {
     const aiuto = box.querySelector('.mani-aiuto'), testo = aiuto.innerHTML, attesa = new AbortController();
     aiuto.innerHTML = '📱 <b>Uso il telefono come webcam.</b> Sul telefono tocca l\'avviso «📷 Fotocamera per il PC» (o, nell\'app, menu → 📡 Webcam per il PC) e appoggialo davanti a te.';
-    pulisciPannello = () => attesa.abort();
+    pulisciPannello = () => { attesa.abort(); spegni(); };
     try {
       const { dalTelefono } = await import('/static/fotocamera_telefono.js');
       remota = await dalTelefono({ stato: (t) => { if (t) aiuto.textContent = t; }, segnale: attesa.signal });
@@ -1717,7 +1723,7 @@ async function apriMani(u) {
     if (modo === '3d') {
       const [argilla, voce] = await Promise.all([import('/static/argilla.js'), import('/static/voce_mani.js')]);
       await voce.prepara().catch(() => {});
-      const esegui = (c, da) => { if (c) scena?.comando(c.id, c.quanto, da); };
+      const esegui = (c, da, frase = '') => { if (c) scena?.comando(c.id, c.quanto, da, frase); };
       scena = await argilla.modella3D({
         contenitore: box.querySelector('.mani-3d'), riquadro: box, video, url: u.url, avvisa: mostraStato,
         suComando(id, valore) {
@@ -1726,21 +1732,25 @@ async function apriMani(u) {
           else if (id === 'chiudi') chiudiPannello();
         },
       });
+      if (chiuso) { scena.ferma(); return; }
       fraseMani = (d) => {
-        if (d.id) { scena.leggenda.detta(d.frase || ''); esegui(d, 'voce'); } else if (d.forse) mostraStato({ testo: `🎙️ Forse volevi dire «${d.forse}»?`, breve: true });
+        if (d.id) { scena.leggenda.detta(d.frase || ''); esegui(d, 'voce', d.frase); } else if (d.forse) mostraStato({ testo: `🎙️ Forse volevi dire «${d.forse}»?`, breve: true });
       };
     }
+    // modellando, la voce comanda senza dire «Morgana»: da subito, mentre il riconoscimento delle mani si carica
+    if (modo === '3d') zittaVoce = vocePerMani('a', (si, perche) => scena?.leggenda.microfono(si, perche));
     const suMani = modo === '3d' ? scena.suMani : modulo.comandaFinestre(manda, mostraStato);
     const telecamera = await modulo.avvia({ video, tela, suMani, altro: remota?.flusso, sopra: scena?.sopra });
+    if (chiuso) { telecamera.ferma(); return; }
     maniAttive = { telecamera, scena, remota, suMani, video };
     window.__maniProva = { scena, modulo, suMani, telecamera };  // per le prove
-    // così «cos'è questo?» usa la telecamera già accesa; e, modellando, la voce comanda senza dire «Morgana»
-    if (modo === '3d') zittaVoce = vocePerMani('a', (si, perche) => scena?.leggenda.microfono(si, perche));
-    else post('/api/mani', { azione: 'attiva' }).catch(() => {});
+    // così «cos'è questo?» usa la telecamera già accesa
+    if (modo !== '3d') post('/api/mani', { azione: 'attiva' }).catch(() => {});
     if (modo === 'finestre') setTimeout(() => box.querySelector('.mani-aiuto')?.classList.add('corto'), 20000);
   } catch (e) {
+    if (chiuso) return;
     box.querySelector('.mani-aiuto').textContent = `Non riesco ad avviare la telecamera o il riconoscimento delle mani (${e?.message || e}).`;
-    scena?.ferma(); scena = null; fraseMani = null; remota?.chiudi();
+    zittaVoce?.(); scena?.ferma(); scena = null; fraseMani = null; remota?.chiudi();
     return;
   }
   pulisciPannello = () => {
@@ -1961,6 +1971,7 @@ const OPZIONI_OLOGRAMMA = {  // aperta con un comando: il laboratorio, i pezzi, 
   componi: { vista: 'componi' }, esploso: { vista: 'componi' }, smonta: { vista: 'smonta' }, avvicina: { zoom: '2.5' },
   telefono: { fotocamera: 'telefono' }, taglia: { vista: 'componi', taglia: '1' },
   vetrina: { vetrina: '1' }, fila: { vista: 'componi', fila: '1' },
+  passo: { vista: 'componi', passo: '1' }, dividi: { vista: 'componi', dividi: '1' }, nomi: { vista: 'componi', nomi: '1' },
 };
 // con l'ologramma già aperto il comando va alla pagina aperta: niente ripartenza da capo, resta quello che si stava facendo
 const COMANDI_OLOGRAMMA = {
@@ -1970,6 +1981,7 @@ const COMANDI_OLOGRAMMA = {
   indossa: [{ tipo: 'indossa' }], mano_robotica: [{ tipo: 'mano_robotica' }],
   telefono: [{ tipo: 'fotocamera_telefono' }], taglia: [{ tipo: 'taglia' }],
   vetrina: [{ tipo: 'vetrina' }], fila: [{ tipo: 'fila' }],
+  passo: [{ tipo: 'passo' }], dividi: [{ tipo: 'dividi' }], nomi: [{ tipo: 'nomi' }],
 };
 function apriOlogramma(modello, opzione, pezzo) {
   const aperta = document.querySelector('#pannello-corpo .ologramma iframe');
@@ -1988,7 +2000,18 @@ function apriOlogramma(modello, opzione, pezzo) {
   const intero = document.createElement('button'); intero.textContent = '⛶ A tutto schermo';
   intero.onclick = () => f.requestFullscreen?.().catch(() => {});
   apriPannello('🛸 Ologramma', box, [intero]);
-  pulisciPannello = () => maniOlogramma(null, false);
+  pulisciPannello = () => { maniOlogramma(null, false); raccontaOlogramma(''); };
+}
+// l'ologramma chiede di raccontare un pezzo (o un passo dello smontaggio): lo dice la sua voce di sempre, e il racconto nuovo
+// prende il posto di quello di prima. Testo vuoto: basta così
+let racconto = 0, raccontando = false;
+async function raccontaOlogramma(testo) {
+  const mio = ++racconto;
+  if (raccontando) { raccontando = false; zittisci(); }
+  if (!testo || !voceAttiva) return;
+  const r = await post('/api/parla', { testo }).catch(() => null);
+  if (mio !== racconto || !r) return;
+  raccontando = true; accodaParti(r);
 }
 let zittaOlogramma = null;  // l'ologramma comandato con le mani: la voce vale senza «Morgana» finché i gesti sono accesi
 function maniOlogramma(finestra, attive) {
@@ -1996,10 +2019,12 @@ function maniOlogramma(finestra, attive) {
   if (!attive || !finestra) return;
   const di = (m) => finestra.postMessage(m, location.origin);
   zittaOlogramma = vocePerMani('o', (si, perche) => di({ tipo: 'voce_mani_stato', attiva: si, perche }));
-  fraseMani = (d) => (d.id === 'chiudi' ? chiudiPannello() : di({ tipo: 'voce_mani', id: d.id, quanto: d.quanto, frase: d.frase, forse: d.forse }));
+  fraseMani = (d) => (d.id === 'chiudi' ? chiudiPannello() : di({ ...d, tipo: 'voce_mani' }));
 }
 addEventListener('message', (e) => {
-  if (e.origin === location.origin && e.data?.tipo === 'gesti_ologramma' && document.querySelector('#pannello-corpo .ologramma')) maniOlogramma(e.source, e.data.attivi);
+  if (e.origin === location.origin && e.data?.tipo === 'gesti_ologramma' && document.querySelector('#pannello-corpo .ologramma')) { pezziOlogramma = e.data.pezzi || []; maniOlogramma(e.source, e.data.attivi); }
+  if (e.origin === location.origin && e.data?.tipo === 'pezzi_ologramma' && zittaOlogramma) { pezziOlogramma = e.data.pezzi || []; ribattiVoce?.(); }
+  if (e.origin === location.origin && e.data?.tipo === 'racconta' && document.querySelector('#pannello-corpo .ologramma')) raccontaOlogramma(String(e.data.testo || '').slice(0, 900));
   if (e.origin === location.origin && e.data?.tipo === 'chiudi_ologramma' && document.querySelector('#pannello-corpo .ologramma')) chiudiPannello();
 });
 
@@ -2190,7 +2215,10 @@ async function apriModello3D(url, nome) {
     const r = await post('/api/blender', { url }).catch(() => null);
     aggiungiMessaggio('notifica', r?.messaggio || 'Non riesco ad aprire Blender.', { categoria: 'suggerimento' });
   };
-  apriPannello('🧊 ' + (nome || 'Modello 3D'), div, [link('⬇️ Scarica STL', url, true), blender]);
+  const smonta = document.createElement('button'); smonta.textContent = '🧩 Smontalo';
+  smonta.title = 'Aprilo come ologramma: i pezzi separati, che cosa sono e come si smontano';
+  smonta.onclick = () => apriOlogramma(url, 'componi');
+  apriPannello('🧊 ' + (nome || 'Modello 3D'), div, [smonta, link('⬇️ Scarica STL', url, true), blender]);
   let THREE, STLLoader, OrbitControls;
   try {
     THREE = await import('three');
@@ -2311,16 +2339,38 @@ async function apriModello3D(url, nome) {
   const etichetta = document.createElement('div');
   const mm = (v) => `${v >= 100 ? Math.round(v) : v.toFixed(1).replace('.', ',').replace(/,0$/, '')}`;
   etichetta.textContent = `📏 ${mm(misure.x)} × ${mm(misure.y)} × ${mm(misure.z)} mm (larghezza × profondità × altezza)`;
+  setTimeout(async () => {  // quanto spazio occupa e quanto peserebbe stampato (solo se la sua pelle è chiusa)
+    try {
+      const { volumeVero, inVolume, pesi, inPeso } = await import('/static/componenti.js'), cm3 = vivo ? volumeVero(geometria.getAttribute('position').array, 1) : 0;
+      if (cm3) etichetta.append(document.createElement('br'), `🧊 ${inVolume(cm3)} · ⚖️ ≈ ${inPeso(pesi(cm3)[0].g)} stampato pieno in plastica`);
+    } catch { /* bastano le misure */ }
+  }, 300);
   etichetta.style.cssText = 'position:absolute;left:10px;top:10px;padding:5px 10px;border-radius:10px;font-size:12px;'
     + 'background:rgba(16,4,38,.7);color:#e9d5ff;pointer-events:none;letter-spacing:.03em';
   div.appendChild(etichetta);
   camera.position.set(r * 1.5, r * 1.2, r * 2.2); camera.lookAt(0, 0, 0);
   const controlli = new OrbitControls(camera, renderer.domElement);
   controlli.autoRotate = true; controlli.autoRotateSpeed = 1.4; controlli.enableDamping = true;
+  // la rotellina avvicina al punto indicato, il doppio clic ci porta lì; gira da solo finché non lo tocchi
+  controlli.zoomToCursor = true; controlli.minDistance = r * 0.15; controlli.maxDistance = r * 9;
+  let riparte = 0, versoPunto = null;
+  controlli.addEventListener('start', () => { clearTimeout(riparte); controlli.autoRotate = false; versoPunto = null; });
+  controlli.addEventListener('end', () => { clearTimeout(riparte); riparte = setTimeout(() => { controlli.autoRotate = true; }, 12000); });
+  renderer.domElement.addEventListener('dblclick', (e) => {
+    const q = renderer.domElement.getBoundingClientRect(), raggio = new THREE.Raycaster();
+    raggio.setFromCamera(new THREE.Vector2((e.clientX - q.left) / q.width * 2 - 1, 1 - (e.clientY - q.top) / q.height * 2), camera);
+    const dove = raggio.intersectObject(modello, true)[0]?.point;
+    versoPunto = dove ? { meta: dove, camera: camera.position.clone().sub(controlli.target).multiplyScalar(0.55).add(dove) }
+      : { meta: new THREE.Vector3(), camera: new THREE.Vector3(r * 1.5, r * 1.2, r * 2.2) };  // fuori dal modello: torna all'inizio
+  });
   const adatta = () => { const w = div.clientWidth, h = div.clientHeight; renderer.setSize(w, h); camera.aspect = w / h; camera.updateProjectionMatrix(); };
   const osservatore = new ResizeObserver(adatta); osservatore.observe(div); adatta();
   let vivo = true;
-  (function ciclo() { if (!vivo) return; controlli.update(); renderer.render(scena, camera); requestAnimationFrame(ciclo); })();
+  (function ciclo() {
+    if (!vivo) return;
+    if (versoPunto) { controlli.target.lerp(versoPunto.meta, 0.14); camera.position.lerp(versoPunto.camera, 0.14); if (camera.position.distanceTo(versoPunto.camera) < r * 0.004) versoPunto = null; }
+    controlli.update(); renderer.render(scena, camera); requestAnimationFrame(ciclo);
+  })();
   // le ombre negli incavi si calcolano dopo il primo disegno (il modello si vede subito, i dettagli arrivano un attimo dopo)
   setTimeout(() => {
     if (!vivo) return;
@@ -2493,7 +2543,7 @@ const TUTORIAL = [
   ['👀', 'Vedere schermo, foto e file', 'Guardo lo schermo (app e giochi), le foto e leggo PDF, Word, Excel e altri file. Allegali con 📎.', ['Cosa vedi sul mio schermo?', 'Che consiglio mi dai per questo livello del gioco?']],
   ['🧪', 'Laboratorio: conti, grafici e documenti', 'Per le cose che a parole si sbagliano scrivo ed eseguo un programma vero: conti esatti (mutui, percentuali, equazioni), analisi dei tuoi file Excel o CSV con i grafici, e documenti pronti da aprire o stampare: Word, PowerPoint, Excel e PDF. Li trovi in «Progetti Morgana › Documenti» sul Desktop. Mandami il file con 📎 se vuoi che lo analizzi.', ['Quanto pago di rata per un mutuo di 150.000 euro a 25 anni al 3%?', 'Fammi una presentazione PowerPoint su come risparmiare energia', 'Scrivi in Word una lettera di disdetta della palestra', 'Analizza il file che ti ho mandato e fammi un grafico']],
   ['🎮', 'Modalità gioco', 'Quando giochi lascio la scheda video tutta al gioco: immagini, 3D e video li preparo tra una partita e l\'altra e te li mostro con un avviso. In League of Legends capisco da sola quando sei in partita; negli altri giochi dimmi «sono in lobby» e «comincia la partita».', ['Sono in lobby', 'Comincia la partita']],
-  ['🖐️', 'Mani e telecamera', 'Con una webcam ti vedo le mani (le riconosco sul PC, nessuna immagine va online). «Comanda le finestre con le mani»: l\'indice muove il puntatore, la pinza (pollice e indice uniti) prende e sposta una finestra, il pugno la riduce, la mano aperta la riapre, la vittoria la ingrandisce, il pollice giù tenuto la chiude. «Modella con le mani»: pizzichi l\'argilla e la tiri, con un pugno la giri, con due la ingrandisci; la leggenda è in alto, e con le mani occupate basta dirlo («gonfia», «più grande», «annulla», «salva»).', ['Comanda le finestre con le mani', 'Modella con le mani', 'Mettimi l\'ultimo modello tra le mani', 'Basta mani']],
+  ['🖐️', 'Mani e telecamera', 'Con una webcam ti vedo le mani (le riconosco sul PC, nessuna immagine va online). «Comanda le finestre con le mani»: l\'indice muove il puntatore, la pinza (pollice e indice uniti) prende e sposta una finestra, il pugno la riduce, la mano aperta la riapre, la vittoria la ingrandisce, il pollice giù tenuto la chiude. «Modella con le mani» e l\'ologramma: non ci sono gesti da imparare, muovi le mani come con una cosa vera e intanto parlami («giralo», «scava», «aprilo», «togli il coperchio», «cos\'è questo?»); se capisco male, basta dire «no».', ['Comanda le finestre con le mani', 'Modella con le mani', 'Mettimi l\'ultimo modello tra le mani', 'Basta mani']],
   ['🌍', 'Interprete dal vivo', 'Parli con qualcuno che non sa l\'italiano? Dimmi «fai da interprete con l\'inglese» (o spagnolo, francese, tedesco, portoghese, russo, giapponese, coreano, cinese): traduco ogni frase nei due sensi ad alta voce, con la mia voce, senza bisogno di dire «Morgana». Nella chat vedi la frase e la traduzione. Aspettate che finisca di parlare prima di rispondere; «basta interprete» per finire (mi spengo anche da sola dopo 5 minuti di silenzio).', ['Morgana, fai da interprete con l\'inglese', 'Fai da interprete con lo spagnolo', 'Passa al francese', 'Basta interprete']],
   ['🩺', 'Controllo generale', 'Controllo una per una le mie parti (microfono, internet, chiavi, cervelli, voce, modelli, disco, codice del PC, telefono, documenti) e ti dico cosa non va e come sistemarlo.', ['Morgana, funziona tutto?', 'Fai un controllo generale']],
   ['📄', 'Cerco dentro i tuoi documenti', 'Leggo da sola (quando non usi il PC) i PDF, Word, Excel e PowerPoint di Desktop, Documenti e Download, e trovo quello che parla di un argomento. Il testo resta sul PC.', ['Trova il documento dove parlo del contratto d\'affitto', 'In quale file ho scritto la ricetta del tiramisù?']],

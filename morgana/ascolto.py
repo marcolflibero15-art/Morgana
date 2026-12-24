@@ -65,9 +65,11 @@ def trascrivi_comando(campioni: np.ndarray, attese: str) -> str:
             suono = modello.encode(pad_or_trim(modello.feature_extractor(campioni), 1000))
             esito = modello.model.generate(suono, [inizio], beam_size=1, max_length=len(inizio) + 18,
                                            return_scores=True, return_no_speech_prob=True)[0]
-        if esito.scores[0] < -1.25 or esito.no_speech_prob > 0.45:
-            return ""
         testo = parole.decode([t for t in esito.sequences_ids[0] if t < parole.eot]).strip()
+        if esito.scores[0] < -1.25 or esito.no_speech_prob > 0.45:
+            # «no» è così corto che resta sempre un po' incerto: basta che sia di sicuro una voce
+            if not (re.fullmatch(r"(?:\W*no)+\W*", testo, re.I) and esito.scores[0] > -1.7 and esito.no_speech_prob < 0.1):
+                return ""
     except Exception as e:  # una versione diversa della libreria: come sempre
         log.debug("Ascolto dei comandi: %s", e)
         return trascrivi(campioni)

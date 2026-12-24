@@ -240,6 +240,11 @@ DOPPIONE_SECONDI = 180
 # il 3D e i video salgono sulla scheda video un pezzo alla volta e ci stanno accanto, la musica usa la modalità leggera.
 
 
+def solo_testa(nome: str, argomenti: dict) -> bool:
+    """Un modello a componenti si progetta e basta: la scheda video non serve, quindi va avanti anche durante una partita."""
+    return nome == "crea_modello_3d" and argomenti.get("modo") == "pezzi"
+
+
 async def _finito_di_parlare(massimo: float = 25):
     """Si comincia dopo che Morgana ha detto «ci metto qualche minuto», così la frase esce subito e fluida."""
     from .orecchio import orecchio
@@ -272,7 +277,8 @@ def rimanda(nome: str, argomenti: dict, ctx, motivo: str = "gioco") -> str:
                 await _finito_di_parlare()
             async with _fila:
                 for _ in range(5):  # se una partita lo interrompe, si riprova tra una partita e l'altra
-                    await aspetta_turno()
+                    if not solo_testa(nome, argomenti):
+                        await aspetta_turno()
                     nuovo = strumenti.Contesto(ctx.canale, ctx.parlante, ctx.livello)
                     nuovo.richiesta, nuovo.da_rimandato = ctx.richiesta, True  # se si ferma, ci pensa questo giro
                     in_corso[cosa] = time.time()
@@ -285,8 +291,10 @@ def rimanda(nome: str, argomenti: dict, ctx, motivo: str = "gioco") -> str:
                         continue
                     if nuovo.ui:  # se l'utente non è al PC lo sa anche dal telefono
                         # i pulsanti per continuare (es. «Aggiungi il piedistallo» dopo una statuina)
-                        seguiti = [{"etichetta": s, "comando": s} for s in strumenti.SUGGERIMENTI.get(nome, [])[:3]]
-                        await avvisi.notifica(f"Ecco {cosa} che mi avevi chiesto{' ' + quando if quando else ''}.",
+                        seguiti = [{"etichetta": s, "comando": s} for s in strumenti.SUGGERIMENTI.get(
+                            f"{nome} a pezzi" if solo_testa(nome, argomenti) else nome, [])[:3]]
+                        await avvisi.notifica(getattr(nuovo, "annuncio", "")
+                                              or f"Ecco {cosa} che mi avevi chiesto{' ' + quando if quando else ''}.",
                                               categoria="suggerimento", ui=nuovo.ui, telefono="importante",
                                               azioni=seguiti or None)
                     else:
@@ -307,6 +315,7 @@ def rimanda(nome: str, argomenti: dict, ctx, motivo: str = "gioco") -> str:
                 f"partita e l'altra e lo mostri con un avviso. Diglielo in una frase breve.")
     log.info("%s in sottofondo", cosa)
     in_fila = " (prima finisco quello che sto già facendo)" if _fila.locked() else ""
-    return (f"IN CORSO: stai preparando {cosa} in sottofondo{in_fila}, ci vuole {LUNGHI.get(nome, 'qualche minuto')}. "
+    return (f"IN CORSO: stai preparando {cosa} in sottofondo{in_fila}, ci vuole "
+            f"{'circa un minuto' if solo_testa(nome, argomenti) else LUNGHI.get(nome, 'qualche minuto')}. "
             f"Intanto l'utente può chiederti altro e tu gli rispondi a voce come sempre; quando è pronto glielo mostri "
             f"con un avviso. Diglielo in una frase breve e naturale.")

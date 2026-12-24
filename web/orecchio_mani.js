@@ -30,7 +30,7 @@ export function divisore({ suFrase, blocchiMassimi }) {
   };
 }
 
-export async function orecchioMani({ dove, suFrase }) {
+export async function orecchioMani({ dove, suFrase, pezzi: nomi = () => [] }) {  // nomi(): come si chiamano i pezzi del modello, adesso
   const pronto = await fetch('/api/mani/frase').then((r) => (r.ok ? r.json() : null)).catch(() => null);
   if (!pronto?.ok) throw new Error('Per la voce qui serve il PC acceso');
   let flusso;
@@ -45,7 +45,7 @@ export async function orecchioMani({ dove, suFrase }) {
     async suFrase(pezzi) {
       if (occupato || !vivo) return;
       occupato = true;
-      const d = await fetch(`/api/mani/frase?dove=${dove}`, { method: 'POST', headers: { 'Content-Type': 'audio/wav' }, body: inWav(pezzi, ctx.sampleRate) }).then((r) => r.json()).catch(() => null);
+      const d = await fetch(`/api/mani/frase?dove=${dove}&pezzi=${encodeURIComponent(nomi().slice(0, 40).join('|'))}`, { method: 'POST', headers: { 'Content-Type': 'audio/wav' }, body: inWav(pezzi, ctx.sampleRate) }).then((r) => r.json()).catch(() => null);
       occupato = false;
       if (vivo && d && (d.id || d.forse)) suFrase(d);
     },

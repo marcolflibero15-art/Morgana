@@ -52,7 +52,7 @@ export function mappatura(video, elemento) {
   return (p) => ({ x: (W - dw) / 2 + p.x * dw, y: (H - dh) / 2 + p.y * dh });
 }
 
-function leggiMano(lm, gesti, lato) {
+function leggiMano(lm, gesti, lato, spazio = null) {
   const specchio = specchiata ? (p) => ({ x: 1 - p.x, y: p.y }) : (p) => ({ x: p.x, y: p.y });
   const misura = dist(lm[0], lm[9]) || 0.1;
   const palmo = [0, 5, 9, 13, 17].reduce((s, i) => { const p = specchio(lm[i]); return { x: s.x + p.x / 5, y: s.y + p.y / 5 }; }, { x: 0, y: 0 });
@@ -62,6 +62,8 @@ function leggiMano(lm, gesti, lato) {
     pinzaValore: dist(lm[4], lm[8]) / misura,
     indiceSu: dist(lm[8], lm[0]) > dist(lm[6], lm[0]) * 1.12,
     gesto: gesto && gesto.score > 0.55 ? gesto.categoryName : 'None',
+    // gli stessi punti nello spazio, come si vedono sullo schermo: x a destra, y in su, z verso chi guarda
+    mondo: spazio?.length === 21 ? spazio.map((p) => ({ x: specchiata ? -p.x : p.x, y: -p.y, z: -p.z })) : null,
   };
 }
 
@@ -112,7 +114,7 @@ export async function avvia({ video, tela, suMani, altro = null, sopra = null })
         const ris = liscia.liscia(r.recognizeForVideo(video, adesso), adesso);
         passo.misura(adesso, performance.now());
         const mani = (ris.landmarks || []).map((lm, i) => leggiMano(lm, ris.gestures?.[i],
-          ris.handedness?.[i]?.[0]?.categoryName || String(i)));
+          ris.handedness?.[i]?.[0]?.categoryName || String(i), ris.worldLandmarks?.[i]));
         for (const m of mani) {
           // la pinza con un po' di margine, se no "sfarfalla" tra chiusa e aperta. Nel pugno pollice e indice sono
           // vicini anche loro (provato su foto: pugno 0,20, pinza 0,06): il pugno non è mai una pinza

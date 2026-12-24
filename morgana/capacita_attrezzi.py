@@ -503,21 +503,11 @@ def _normali(v, f):
     return n / np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-12)
 
 
-def ologramma(nome, pezzi):
-    """Un ologramma fatto di pezzi veri, che l'utente stacca, gira e guarda uno per uno. pezzi: [{"nome", "funzione" (cosa è o a
-    cosa serve, una frase), "colore": "#rrggbb", e la forma: "forma": "sfera" (centro, raggio), "scatola" (centro, misure
-    [x, y, z]), "cilindro" (da, a, raggio), "cono" (da, a, raggio alla base), "tubo" (punti, raggio); oppure "vertici" e
-    "facce"; oppure "parti": [più forme]}]. L'alto è y. Al massimo qualita("pezzi"): gli altri si uniscono all'ultimo."""
+def glb(pezzi, oggetto=None):
+    """I byte di un file 3D (GLB) con i pezzi separati, ognuno con il suo nome, a cosa serve e il suo colore. `oggetto`: le notizie
+    sull'insieme, per i modelli in millimetri da smontare (vedi modello_a_pezzi.py); la «scheda» di un pezzo va con lui."""
     import numpy as np
 
-    pezzi = [p for p in (pezzi or []) if isinstance(p, dict)]
-    if not pezzi:
-        return None
-    massimi = int(QUALITA["pezzi"])
-    if len(pezzi) > massimi:
-        resto = pezzi[massimi - 1:]
-        pezzi = pezzi[:massimi - 1] + [{"nome": "Altri pezzi", "funzione": f"{len(resto)} pezzi piccoli insieme",
-                                              "colore": resto[0].get("colore"), "parti": resto}]
     dati, viste, accessi, maglie, nodi, materiali = bytearray(), [], [], [], [], []
 
     def aggiungi(array, scopo):
@@ -548,20 +538,39 @@ def ologramma(nome, pezzi):
         titolo = str(p.get("nome") or f"Pezzo {i + 1}").strip()[:40]
         nodi.append({"mesh": len(maglie) - 1, "name": titolo,
                      "extras": {"morgana": 1, "nome": titolo, "funzione": str(p.get("funzione") or "").strip()[:200],
-                                "colore": colore}})
+                                "colore": colore, **({"scheda": p["scheda"]} if p.get("scheda") else {})}})
     if not nodi:
-        return None
-    gltf = {"asset": {"version": "2.0", "generator": "Morgana"}, "scene": 0, "scenes": [{"nodes": list(range(len(nodi)))}],
+        return b""
+    gltf = {"asset": {"version": "2.0", "generator": "Morgana"}, "scene": 0,
+            "scenes": [{"nodes": list(range(len(nodi))), **({"extras": {"oggetto": oggetto}} if oggetto else {})}],
             "nodes": nodi, "meshes": maglie, "materials": materiali, "accessors": accessi, "bufferViews": viste,
             "buffers": [{"byteLength": len(dati)}]}
     testa = json.dumps(gltf, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
     testa += b" " * (-len(testa) % 4)
     dati.extend(b"\0" * (-len(dati) % 4))
+    return (struct.pack("<III", 0x46546C67, 2, 12 + 8 + len(testa) + 8 + len(dati)) + struct.pack("<II", len(testa), 0x4E4F534A) + testa
+            + struct.pack("<II", len(dati), 0x004E4942) + bytes(dati))
+
+
+def ologramma(nome, pezzi):
+    """Un ologramma fatto di pezzi veri, che l'utente stacca, gira e guarda uno per uno. pezzi: [{"nome", "funzione" (cosa è o a
+    cosa serve, una frase), "colore": "#rrggbb", e la forma: "forma": "sfera" (centro, raggio), "scatola" (centro, misure
+    [x, y, z]), "cilindro" (da, a, raggio), "cono" (da, a, raggio alla base), "tubo" (punti, raggio); oppure "vertici" e
+    "facce"; oppure "parti": [più forme]}]. L'alto è y. Al massimo qualita("pezzi"): gli altri si uniscono all'ultimo."""
+    pezzi = [p for p in (pezzi or []) if isinstance(p, dict)]
+    if not pezzi:
+        return None
+    massimi = int(QUALITA["pezzi"])
+    if len(pezzi) > massimi:
+        resto = pezzi[massimi - 1:]
+        pezzi = pezzi[:massimi - 1] + [{"nome": "Altri pezzi", "funzione": f"{len(resto)} pezzi piccoli insieme",
+                                              "colore": resto[0].get("colore"), "parti": resto}]
+    dati = glb(pezzi)
+    if not dati:
+        return None
     destinazione = _nome_file(re.sub(r"\s+", "_", str(nome or "ologramma")), "ologramma") + ".glb"
-    Path(destinazione).write_bytes(struct.pack("<III", 0x46546C67, 2, 12 + 8 + len(testa) + 8 + len(dati))
-                                   + struct.pack("<II", len(testa), 0x4E4F534A) + testa
-                                   + struct.pack("<II", len(dati), 0x004E4942) + bytes(dati))
-    USCITA["ologrammi"].append({"file": destinazione, "nome": str(nome or "Ologramma")[:60], "pezzi": len(nodi)})
+    Path(destinazione).write_bytes(dati)
+    USCITA["ologrammi"].append({"file": destinazione, "nome": str(nome or "Ologramma")[:60], "pezzi": len(pezzi)})
     return destinazione
 
 

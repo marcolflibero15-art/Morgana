@@ -315,6 +315,7 @@ function mostraRisposta(r) {
       }
       if (u.file?.length) { const n = document.createElement('small'); n.textContent = `📄 Nel PC, in Progetti Morgana › Documenti: ${u.file.map((f) => f.nome).join(', ')}`; el.appendChild(n); }
     }
+    if (u.tipo === 'modello3d' && u.url) el.appendChild(tastoOlogramma(u));
     if (u.tipo === 'app_su_misura' && modo !== 'piccola') setTimeout(() => window.suMisura?.foglio(), 600);
     if (u.tipo === 'domande') (u.elenco || []).forEach(mostraDomanda);  // «cosa devo approvare?»
     if (u.tipo === 'fonti') {  // da dove viene la risposta (ricerca su internet fatta dal telefono)
@@ -446,6 +447,12 @@ function durataAParole(s) {
 const LABORATORIO = new RegExp(`${CHIAMA}(apri(?:mi)?|mostra(?:mi)?|fa(?:mmi|i) vedere|accendi|avvia|metti(?:mi)?|indossa|voglio(?: vedere)?|portami (?:nel|al))\\s+(?:il\\s+|la\\s+|lo\\s+|l['’]\\s*|i\\s+|gli\\s+|le\\s+|un\\s+|una\\s+)?(laboratorio(?: 3d| olografico)?|ologramma(?: 3d)?|mano robot(?:ica)?|braccio robot(?:ico)?|pezzi\\s+(?:dell['’]\\s*|dello\\s+|della\\s+|del\\s+)(?:ologramma|modello|braccio(?: robotico)?))(?=$|[\\s.,!?])(.*)$`, 'i');
 // il banco di montaggio: «smonta il braccio robotico», «componi il modello», «apri il banco di montaggio»
 const BANCO = new RegExp(`${CHIAMA}(?:(smonta(?:mi)?|scomponi(?:mi)?|componi|fa(?:mmi|i) (?:smontare|montare|comporre))\\s+(?:il\\s+|la\\s+|lo\\s+|l['’]\\s*|un\\s+)?(braccio(?: robotico)?|modello(?: 3d)?|ologramma|progetto(?: 3d)?)|(apri(?:mi)?|mostra(?:mi)?|portami (?:al|nel))\\s+(?:il\\s+)?banco(?: di montaggio)?)[\\s.,!?]*$`, 'i');
+function tastoOlogramma(u) {  // un modello 3D nuovo: si apre qui, e se è fatto di pezzi si smonta
+  const b = document.createElement('button'), pezzi = /\.glb($|\?)/i.test(u.url);
+  b.textContent = `🛸 ${u.nome || 'Modello 3D'}: ${pezzi ? 'aprilo e smontalo' : 'guardalo in ologramma'}`;
+  b.onclick = () => apriOlogramma({ modello: u.url, ...(pezzi ? { vista: 'componi' } : {}) });
+  return b;
+}
 function apriOlogramma(dettagli = {}) {
   location.href = '/static/ologramma.html?' + new URLSearchParams({ ...dettagli, torna: location.pathname + location.search });
 }
@@ -1054,7 +1061,9 @@ async function eventoDalPc(d) {
     const foto = (d.ui || []).find((u) => u.tipo === 'immagine');
     const domanda = (d.azioni || []).map((a) => DOMANDA.exec(a.comando || '')).find(Boolean)?.[2];
     if (!domanda || !messaggi.querySelector(`button[data-domanda="${domanda}"]`)) {
-      pulsantiAvviso(aggiungi('avviso', '💜 ' + d.testo, foto?.url ? await mediaPc(foto.url) : undefined), d.azioni);
+      const riga = aggiungi('avviso', '💜 ' + d.testo, foto?.url ? await mediaPc(foto.url) : undefined), solido = (d.ui || []).find((u) => u.tipo === 'modello3d' && u.url);
+      if (solido && riga) riga.appendChild(tastoOlogramma(solido));
+      pulsantiAvviso(riga, d.azioni);
       if (domanda) salvaL('domande_viste', [...leggiL('domande_viste', []), domanda].slice(-20));
     }
   }
