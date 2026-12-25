@@ -2,6 +2,9 @@
 import { TEMI, applicaTema } from '/static/temi.js';
 import { migliorie } from '/static/migliorie.js';
 import { capacita } from '/static/capacita.js';
+import { monta as montaLibreria } from '/static/libreria.js';
+import { monta as montaBlocchi } from '/static/blocchi.js';
+import { anelli } from '/static/anelli.js';
 
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -971,7 +974,8 @@ function gestisciUI(u, el) {
     case 'lista': case 'agenda': apriAgenda(u.lista); break;
       case 'posta': apriPosta(u); break;
     case 'trading': apriTrading(); break;
-    case 'lol': case 'giochi': apriGiochi(); break;
+    case 'lol': case 'giochi': apriGiochi(u.scelto || ''); break;
+    case 'scene': apriScene(); break;
     case 'spese': apriSpese(); break;
     case 'resoconto': apriResoconto(u); break;
     case 'concentrazione': apriConcentrazione(); break;
@@ -1143,19 +1147,30 @@ async function apriTrading() {
   pulisciPannello = () => clearInterval(timer);
 }
 
-// Giochi: l'allenatore di partite per ogni gioco (guarda, analizza, le ultime analisi), i giochi installati da avviare
-// (anche con l'allenatore) e League of Legends (la partita in corso con squadre, oggetti, timer di drago e Barone,
+// 🧩 Le scene a blocchi (blocchi.js)
+function apriScene() {
+  const box = document.createElement('div');
+  apriPannello('🧩 Scene', box);
+  montaBlocchi(box, { get, post, dillo: (t) => aggiungiMessaggio('notifica', t, { categoria: 'suggerimento' }) });
+}
+
+// Giochi: la libreria con le copertine, i quaderni e l'aiuto mentre giochi (libreria.js), l'allenatore di partite per ogni
+// gioco (guarda, analizza, le ultime analisi) e League of Legends (la partita in corso con squadre, oggetti, timer di drago e Barone,
 // e le ultime partite)
-async function apriGiochi() {
-  const box = document.createElement('div'); box.className = 'trading lol giochi';
+async function apriGiochi(scelto = '') {
+  const contenitore = document.createElement('div'); contenitore.className = 'trading lol giochi';
+  const zonaLibreria = document.createElement('div'), box = document.createElement('div');
+  contenitore.append(zonaLibreria, box);
+  box.innerHTML = '<p class="vuota">Guardo i giochi…</p>';
   const avvisi = document.createElement('button');
-  apriPannello('🎮 Giochi', box, [avvisi]);
+  apriPannello('🎮 Giochi', contenitore, [avvisi]);
   const tempo = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
   const azione = async (dati) => {
     const r = await post('/api/giochi', dati).catch(() => null);
     if (r?.messaggio) aggiungiMessaggio('notifica', r.messaggio, { categoria: 'suggerimento' });
     ridisegna(true);
   };
+  const libreria = montaLibreria(zonaLibreria, { get, post, azione, scelto });
   box.addEventListener('click', async (e) => {
     const b = e.target.closest('button[data-azione], [data-analisi]');
     if (!b) return;
@@ -1191,7 +1206,8 @@ async function apriGiochi() {
         <b>${esc(x.gioco || '')}</b> · ${esc(x.titolo || '')}<small>${esc(x.quando ? quando(x.quando) : '')} · ${esc(x.durata || '')} di gioco ·
         ✅ ${x.migliori} ❌ ${x.peggiori}</small><span>${esc((x.detto || '').slice(0, 160))}</span></li>`).join('')}</ul>`
       : '<p class="vuota">Nessuna partita analizzata: le trovi qui dopo la prima.</p>';
-    const giochi = g.giochi.length ? `<ul class="g-giochi">${g.giochi.map((n) => `<li><b>${esc(n)}</b>
+    const conCopertine = libreria.aggiorna(g);
+    const giochi = conCopertine ? '' : g.giochi.length ? `<ul class="g-giochi">${g.giochi.map((n) => `<li><b>${esc(n)}</b>
         <button data-azione="gioca" data-gioco="${esc(n)}" title="Avvia il gioco">▶ Gioca</button>
         <button data-azione="gioca_allenatore" data-gioco="${esc(n)}" title="Avvia il gioco e guarda la partita">🎯 Con l'allenatore</button></li>`).join('')}</ul>`
       : '<p class="vuota">Non trovo giochi di Steam, Epic o League of Legends installati.</p>';
@@ -1209,7 +1225,7 @@ async function apriGiochi() {
     const html = `<div class="t-griglia">${lolDalVivo}
       <section class="t-largo"><h3>🎯 Allenatore di partite</h3>${allenatore}</section>
       <section class="t-largo"><h3>Ultime analisi</h3>${analisi}</section>
-      <section class="t-largo"><h3>I tuoi giochi</h3>${giochi}</section>
+      ${conCopertine ? '' : `<section class="t-largo"><h3>I tuoi giochi</h3>${giochi}</section>`}
       ${ultimeLol ? `<section class="t-largo"><h3>League of Legends · ultime partite</h3>${ultimeLol}</section>` : ''}</div>`;
     if (html !== ultimoHtml) { ultimoHtml = html; box.innerHTML = html; }  // senza sfarfallii ogni 3 secondi
   };
@@ -2464,7 +2480,8 @@ async function apriEdificio(u) {
 let casaAperta = null;  // la funzione che lo ridisegna, se è aperto (si aggiorna da solo con l'evento «casa»)
 function apriCasa() {
   const box = document.createElement('div'); box.className = 'casa-pannello';
-  apriPannello('🏠 Casa', box);
+  const scene = document.createElement('button'); scene.textContent = '🧩 Scene'; scene.onclick = () => apriScene();
+  apriPannello('🏠 Casa', box, [scene]);
   casaAperta = casaMorgana.monta(box, { dillo: (t) => aggiungiMessaggio('notifica', t) }).ridisegna;
   pulisciPannello = () => { casaAperta = null; };
 }
@@ -2507,6 +2524,9 @@ const TUTORIAL = [
   ['🛰️', 'Il Visore', 'Quando sono in sottofondo e mi chiedi qualcosa da guardare (notizie, meteo, mappe, video, siti, posta, agenda, trading) lo apro nel Visore: un riquadro a lato dello schermo, sempre davanti, leggermente trasparente. Resta aperto finché non dici «chiudi il visore».', ['Mostrami le notizie', 'Che tempo fa domani?']],
   ['📈', 'Trading in autonomia', 'Gestisco da sola un conto di 10.000 € virtuali con prezzi veri (Bitcoin, Ethereum, Borsa di Milano, ETF…): compro e vendo quando vedo una tendenza, con stop loss e rischio limitato, e ti scrivo ogni operazione con il suo perché. Pulsante «Trading» per il grafico. È una simulazione: soldi veri non ne muovo.', ['Come va il trading?', 'Compra 500 euro di Bitcoin', 'Segui anche Apple', 'Metti in pausa il trading']],
   ['🎮', 'Giochi e allenatore', 'Per ogni gioco (Dead by Daylight, Phasmophobia, League of Legends…): dimmi «guarda la partita» prima di giocare e alla fine ti mostro i momenti migliori, gli errori e come poteva andare meglio, con le foto. Le foto le faccio solo quando il gioco è davanti. In League of Legends leggo anche i dati ufficiali della partita: drago, Barone, oro, oggetti. Pulsante «Giochi» per l\'allenatore, le analisi e per avviare i tuoi giochi.', ['Guarda la partita', 'Analizza la partita', 'Apri Dead by Daylight', 'Quanto oro ho?']],
+  ['🕹️', 'Accanto a te mentre giochi', 'Con un gioco davanti premi Alt+M: guardo quel momento e la risposta compare sopra il gioco, senza uscire. Con un microfono puoi parlarmi, altrimenti premilo due volte e scrivimi. Riconosco gli oggetti («questo lo tengo?»), leggo le guide e ricordo la tua build e a che punto sei. Niente anticipazioni della storia e niente trucchi. Tasto, voce e «Sempre attenta» si scelgono in 🎮 Giochi.', ['A cosa gioco stasera?', 'Aiutami mentre gioco', 'Apri la libreria dei giochi', 'Trova la mia ultima clip']],
+  ['🧩', 'Scene a blocchi', 'Più cose con una parola sola, montate a blocchi come un disegno: apri un\'app, zittisci Discord, metti la playlist, dico una frase, registro con OBS. Possono partire da sole quando apri o chiudi un gioco, o a un\'ora. La diretta parte solo con il tuo sì.', ['Apri le scene', 'Quando apro Dead by Daylight metti la playlist e silenzia Discord']],
+  ['🎭', 'Il mio carattere', 'Scegli come parlo: amica, ironica, professionale, carica o calma, con risposte brevi o dettagliate. Trovi anche gli stili pronti, con i colori abbinati, in ⚙️ Impostazioni.', ['Sii più ironica', 'Risposte più brevi', 'Torna al tuo carattere normale']],
   ['💶', 'Spese a voce', 'Dimmi cosa hai speso e lo segno con la categoria giusta (cibo, trasporti, svago…). Pulsante «Spese» per il mese con il grafico; se fissi un budget ti avviso quando ti ci avvicini.', ['Ho speso 12 euro di pizza', 'Quanto ho speso questo mese?', 'Il mio budget è 400 euro', 'Togli l\'ultima spesa']],
   ['🎯', 'Concentrazione', 'Per studiare o lavorare: blocchi di lavoro e pause (metodo del pomodoro), che ti dico io a voce. Nel frattempo suggerimenti e avvisi non urgenti restano scritti senza parlare; promemoria e timer no. Pulsante «Focus» per il conto alla rovescia.', ['Devo studiare matematica per un\'ora', 'Modalità concentrazione', 'Quanto manca alla pausa?', 'Basta concentrazione']],
   ['▶️', 'Riassunto dei video', 'Ti riassumo un video di YouTube in mezzo minuto leggendo i suoi sottotitoli (anche se è in inglese o in un\'altra lingua), poi puoi farmi domande su cosa dice. Il video: quello aperto nel Visore, un link, o dimmi il titolo e lo cerco.', ['Riassumimi questo video', 'Riassumi il video di Geopop sui buchi neri', 'A che minuto parla delle batterie?']],
@@ -3091,6 +3111,11 @@ $('#btn-trading').onclick = () => apriTrading();
 new ResizeObserver(() => document.documentElement.style.setProperty('--altezza-comandi', `${$('#comandi').offsetHeight}px`))
   .observe($('#comandi'));
 $('#btn-spese').onclick = () => apriSpese();
+if (!VISORE) {  // i timer in corso, come anelli che si consumano (anelli.js): si guardano anche a ogni messaggio nuovo
+  const timer = anelli($('#centro'), { get });
+  let poi = 0;
+  new MutationObserver(() => { clearTimeout(poi); poi = setTimeout(timer.aggiorna, 700); }).observe($('#messaggi'), { childList: true });
+}
 $('#btn-casa').onclick = () => apriCasa();
 $('#btn-focus').onclick = () => apriConcentrazione();
 $('#btn-diario').onclick = () => apriDiario();
@@ -3202,9 +3227,11 @@ async function apriImpostazioni() {
     <section class="imp-principali">
       <button type="button" id="imp-apri-voce"><span>🗣️</span><b>La mia voce</b><small>scegli come parlo e chi può darmi ordini</small></button>
       <button type="button" id="imp-apri-tutorial"><span>❓</span><b>Tutorial</b><small>cosa so fare, le chiavi e il codice del PC</small></button>
+      <button type="button" id="imp-apri-scene"><span>🧩</span><b>Scene</b><small>più cose con una parola, o da sole quando apri un gioco</small></button>
     </section>
     <section id="imp-agg" hidden></section>
     <section><h3>🎨 Tema</h3><div class="imp-temi">${temi}</div><p class="nota">Puoi anche dirmelo: «Morgana, metti il tema smeraldo».</p></section>
+    <section id="imp-carattere" hidden></section>
     <section><h3>✨ Il mio aspetto</h3>
       <div class="imp-forma"><button type="button" data-forma="ologramma" class="${imp.forma === 'ologramma' ? 'scelto' : ''}">🛸 Ologramma</button>${d.avatar?.vrm ? `<button type="button" data-forma="3d" class="${imp.forma === '3d' ? 'scelto' : ''}">🧊 3D</button>` : ''}<button type="button" data-forma="sfera" class="${imp.forma === 'sfera' ? 'scelto' : ''}">🔮 Sfera</button></div>
       ${d.avatar?.fronte ? `<div class="imp-avatar"><div class="imp-av scelto"><img src="${esc(d.avatar.fronte)}" alt=""><b>Morgana</b></div></div>` : ''}
@@ -3238,6 +3265,23 @@ async function apriImpostazioni() {
   const cambia = (dati) => post('/api/interfaccia', dati).then((r) => { applicaInterfaccia(r.impostazioni, r.avatar); apriImpostazioni(); }).catch(() => {});
   box.querySelector('#imp-apri-voce').onclick = () => apriVoci();
   box.querySelector('#imp-apri-tutorial').onclick = () => apriTutorial();
+  box.querySelector('#imp-apri-scene').onclick = () => apriScene();
+  const zonaCarattere = box.querySelector('#imp-carattere');
+  const mostraCarattere = (c) => {  // come parla: uno stile pronto, il modo, la lunghezza, due righe scritte da lui
+    const cambiaC = (dati) => post('/api/carattere', dati).then(mostraCarattere).catch(() => {});
+    zonaCarattere.hidden = false;
+    zonaCarattere.innerHTML = `<h3>🎭 Il mio carattere</h3>
+      <div class="imp-stili">${Object.entries(c.stili).map(([k, n]) => `<button type="button" data-stile="${k}" title="Colori e carattere insieme">${esc(n)}</button>`).join('')}</div>
+      <div class="imp-modi">${Object.entries(c.modi).map(([k, m]) => `<button type="button" data-modo-c="${k}" class="${k === c.scelto.modo ? 'scelto' : ''}"><b>${esc(m.nome)}</b><small>${esc(m.descrizione)}</small></button>`).join('')}</div>
+      <p class="nota">Risposte</p><div class="imp-forma">${Object.entries(c.lunghezze).map(([k, n]) => `<button type="button" data-lunghe="${k}" class="${k === c.scelto.lunghezza ? 'scelto' : ''}">${esc(n)}</button>`).join('')}</div>
+      <form class="imp-regole"><input maxlength="300" value="${esc(c.scelto.regole)}" placeholder="Come vuoi che ti parli? Es. chiamami capo, esempi pratici" aria-label="Come vuoi che ti parli"><button>Salva</button></form>
+      <p class="nota">Oppure dimmelo: «sii più ironica», «risposte più brevi», «torna al tuo carattere normale».</p>`;
+    zonaCarattere.querySelectorAll('[data-stile]').forEach((b) => { b.onclick = () => cambiaC({ stile: b.dataset.stile }); });
+    zonaCarattere.querySelectorAll('[data-modo-c]').forEach((b) => { b.onclick = () => cambiaC({ modo: b.dataset.modoC }); });
+    zonaCarattere.querySelectorAll('[data-lunghe]').forEach((b) => { b.onclick = () => cambiaC({ lunghezza: b.dataset.lunghe }); });
+    zonaCarattere.querySelector('form').onsubmit = (e) => { e.preventDefault(); cambiaC({ regole: e.target.querySelector('input').value }); };
+  };
+  get('/api/carattere').then(mostraCarattere).catch(() => {});
   sezioneAggiornamenti(box.querySelector('#imp-agg'));
   box.querySelectorAll('[data-tema]').forEach((b) => { b.onclick = () => cambia({ tema: b.dataset.tema }); });
   box.querySelectorAll('[data-forma]').forEach((b) => { b.onclick = () => cambia({ forma: b.dataset.forma }); });

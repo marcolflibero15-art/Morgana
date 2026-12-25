@@ -1,0 +1,121 @@
+/* La libreria dei giochi (libreria.js), le scene a blocchi (blocchi.js), gli anelli dei timer (anelli.js), il carattere */
+.lib { display: grid; gap: 16px; }
+.lib h2, .lib h3 { margin: 0; }
+.lib .vuota { margin: 4px 0; font-size: 13.5px; color: var(--testo-tenue); }
+.giochi .lib button { transition: background .15s, border-color .15s, transform .15s; }
+.giochi .lib button.primario, .blocchi button.primario { background: linear-gradient(135deg, var(--viola), var(--magenta)); border-color: transparent; color: #fff; font-weight: 600; }
+.lib :focus-visible, .blocchi :focus-visible, #anelli :focus-visible { outline: 2px solid var(--accento); outline-offset: 2px; }
+
+/* quello in grande */
+.lib-grande { position: relative; overflow: hidden; min-height: 250px; display: flex; align-items: flex-end; border-radius: 16px; isolation: isolate;
+  background: linear-gradient(120deg, hsl(var(--t) 45% 20%), hsl(calc(var(--t) + 40) 50% 9%)); }
+.lib-sfondo { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: 50% 30%; z-index: -2; }
+.lib-grande::after { content: ""; position: absolute; inset: 0; z-index: -1;
+  background: linear-gradient(90deg, rgba(var(--rgb-scuro), .92) 0%, rgba(var(--rgb-scuro), .62) 42%, rgba(var(--rgb-scuro), .05) 78%), linear-gradient(0deg, rgba(var(--rgb-scuro), .7), transparent 55%); }
+.lib-testo { padding: 22px 24px; display: grid; gap: 10px; max-width: min(520px, 92%); }
+.lib-testo h2 { font: 600 30px/1.1 "Exo 2", sans-serif; text-wrap: balance; }
+.lib-scritta { max-width: 260px; max-height: 96px; object-fit: contain; object-position: 0 100%; filter: drop-shadow(0 3px 14px rgba(0, 0, 0, .55)); }
+.lib-fatti { display: flex; flex-wrap: wrap; gap: 4px 16px; font-size: 13.5px; color: #ece4f7; }
+.lib-vivo { color: #8ff0c4; font-weight: 600; }
+.lib-vivo::before { content: ""; display: inline-block; width: 8px; height: 8px; margin-right: 7px; border-radius: 50%; background: #4ade80; }
+.lib-so { margin: 0; font-size: 13.5px; line-height: 1.45; color: #d9cfe9; }
+.lib-tasti { display: flex; flex-wrap: wrap; gap: 8px; }
+.giochi .lib .lib-tasti button { padding: 9px 18px; font-size: 14px; background-color: rgba(var(--rgb-scuro), .6); }
+
+/* le copertine */
+.lib-testata { display: flex; align-items: center; gap: 12px; }
+.lib-testata h3 { flex: 1; font: 600 17px "Exo 2", sans-serif; }
+.lib-testata h3 small { font-weight: 400; color: var(--testo-tenue); margin-left: 4px; }
+.lib input:not([type=checkbox]), .blocchi input:not([type=checkbox]), .blocchi select { font: inherit; font-size: 14px; color: var(--testo); background: rgba(var(--rgb-scuro), .6);
+  border: 1px solid var(--bordo); border-radius: 10px; padding: 8px 12px; min-width: 0; }
+.lib input::placeholder, .blocchi input::placeholder { color: var(--testo-tenue); opacity: .8; }
+.lib-griglia { display: grid; grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); gap: 14px; }
+.giochi .lib .lib-gioco { position: relative; display: block; padding: 0; border: none; background: none; border-radius: 10px; text-align: left; }
+.lib-gioco > img, .lib-finta { display: block; width: 100%; aspect-ratio: 2 / 3; object-fit: cover; border-radius: 10px; background: rgba(var(--rgb-primario), .2); }
+.giochi .lib .lib-gioco:hover { transform: translateY(-3px); background: none; }
+.lib-gioco.scelto > img, .lib-gioco.scelto > .lib-finta { outline: 2px solid var(--accento); outline-offset: 3px; }
+.lib-gioco small { display: block; margin-top: 7px; font-size: 12.5px; line-height: 1.3; color: var(--testo-tenue); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lib-gioco.scelto small { color: var(--testo); }
+.lib-finta { display: grid; place-content: center; justify-items: center; gap: 12px; padding: 12px; text-align: center; background: linear-gradient(160deg, hsl(var(--t) 48% 34%), hsl(calc(var(--t) + 45) 55% 14%)); }
+.lib-finta img { width: 64px; height: 64px; object-fit: contain; }
+.lib-finta b { font: 600 14px/1.25 "Exo 2", sans-serif; color: #fff; }
+.lib-punto { position: absolute; top: 9px; right: 9px; width: 11px; height: 11px; border-radius: 50%; background: #4ade80; box-shadow: 0 0 0 3px rgba(0, 0, 0, .45); }
+
+/* il quaderno e «mentre giochi» */
+.lib-quaderno, .lib-aiuto { padding: 16px 18px; border-radius: 14px; background: rgba(var(--rgb-scuro2), .55); display: grid; gap: 10px; justify-items: start; }
+.lib-quaderno h3, .lib-aiuto h3 { font: 600 16px "Exo 2", sans-serif; }
+.lib-quaderno ul { list-style: none; margin: 0; padding: 0; width: 100%; display: grid; gap: 2px; }
+.lib-quaderno li { display: flex; align-items: flex-start; gap: 10px; padding: 7px 0; font-size: 14px; border-bottom: 1px solid rgba(var(--rgb-chiaro), .1); }
+.lib-quaderno li span { flex: 1; min-width: 0; } .lib-quaderno li b { font-weight: 600; }
+.lib-quaderno li small { display: block; margin-top: 2px; color: var(--testo-tenue); font-size: 13px; line-height: 1.45; }
+.giochi .lib .lib-quaderno li button { padding: 2px 9px; background: none; border-color: transparent; color: var(--testo-tenue); }
+.lib-quaderno form { display: flex; gap: 8px; width: 100%; } .lib-quaderno form input { flex: 1; }
+.lib-quaderno details { width: 100%; } .lib-quaderno summary { cursor: pointer; font-size: 13.5px; color: var(--testo-tenue); }
+.lib-aiuto p { margin: 0; font-size: 14px; line-height: 1.55; max-width: 68ch; } .lib-aiuto p.nota { font-size: 12.5px; color: var(--testo-tenue); }
+.lib-aiuto kbd { font: 600 13px "Inter", sans-serif; padding: 2px 8px; border-radius: 6px; border: 1px solid var(--bordo); border-bottom-width: 3px; background: rgba(var(--rgb-scuro), .7); white-space: nowrap; }
+.lib-avviso { display: block; margin-top: 4px; color: var(--giallo); font-weight: 500; }
+.lib-riga { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; font-size: 14px; } .lib-riga > span { width: 74px; color: var(--testo-tenue); }
+.lib-scelte { display: flex; flex-wrap: wrap; gap: 6px; }
+.giochi .lib .lib-scelte button { background: rgba(var(--rgb-scuro), .5); } .giochi .lib .lib-scelte button.scelto { background: rgba(var(--rgb-secondario), .55); border-color: var(--accento); }
+.lib-si { display: flex; gap: 10px; align-items: flex-start; font-size: 14px; line-height: 1.45; cursor: pointer; }
+.lib-si input { accent-color: var(--viola); width: 17px; height: 17px; margin: 1px 0 0; flex: none; }
+
+/* le scene a blocchi */
+.blocchi { display: grid; gap: 14px; padding: 16px 18px 22px; align-content: start; }
+.blocchi button { font: inherit; font-size: 13.5px; padding: 8px 14px; border-radius: 999px; border: 1px solid var(--bordo); background: rgba(var(--rgb-primario), .3); color: var(--testo); }
+.blocchi button:hover { background: rgba(var(--rgb-secondario), .5); } .blocchi button:disabled { opacity: .45; cursor: default; }
+.bl-intro { margin: 0; max-width: 66ch; font-size: 14px; line-height: 1.55; color: var(--testo-tenue); }
+.bl-nuova { justify-self: start; }
+.bl-scena { padding: 14px 16px 16px; border-radius: 16px; background: rgba(var(--rgb-scuro2), .55); }
+.bl-scena.spenta .bl-fila { opacity: .45; }
+.bl-scena header { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 12px; }
+.bl-scena h3 { flex: 1; margin: 0; font: 600 18px "Exo 2", sans-serif; }
+.bl-scena label { display: flex; align-items: center; gap: 7px; font-size: 13px; color: var(--testo-tenue); margin-right: 6px; cursor: pointer; } .bl-scena label input { accent-color: var(--viola); width: 16px; height: 16px; }
+.bl-fila { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 10px 26px; }
+.bl { position: relative; display: flex; align-items: center; gap: 9px; min-height: 46px; padding: 8px 14px 8px 9px; border-radius: 12px; background: rgba(var(--rgb-primario), .28); font-size: 14px; max-width: 100%; }
+.bl > span { display: grid; place-items: center; flex: none; width: 30px; height: 30px; border-radius: 8px; background: rgba(var(--rgb-scuro), .55); font-size: 16px; }
+.bl > b { font-weight: 500; overflow-wrap: anywhere; }
+.bl::before { content: ""; position: absolute; left: -26px; top: 50%; width: 26px; height: 2px; background: rgba(var(--rgb-accento), .55); }
+.bl::after { content: ""; position: absolute; left: -7px; top: calc(50% - 3px); border: 4px solid transparent; border-left: 6px solid rgba(var(--rgb-accento), .9); border-right: 0; }
+.bl.parte { background: linear-gradient(135deg, rgba(var(--rgb-accento), .28), rgba(var(--rgb-accento), .12)); } .bl.parte::before, .bl.parte::after { content: none; }
+.bl.no { background: rgba(127, 29, 29, .45); } .bl.vuoto { color: var(--testo-tenue); padding-left: 14px; background: none; outline: 1.5px dashed var(--bordo); outline-offset: -2px; }
+.bl[draggable] { cursor: grab; } .bl.sopra { outline: 2px solid var(--accento); }
+.blocchi .bl button { padding: 0; width: 26px; height: 26px; border: none; background: none; color: var(--testo-tenue); }
+.bl-titolo { margin: 8px 0 0; font: 600 16px "Exo 2", sans-serif; }
+.bl-pronte { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 10px; }
+.blocchi .bl-pronte button { display: grid; grid-template-columns: auto 1fr; column-gap: 12px; align-items: center; text-align: left; padding: 12px 14px; border-radius: 14px; background: rgba(var(--rgb-primario), .16); }
+.bl-pronte span { grid-row: 1 / 3; font-size: 24px; } .bl-pronte b { font-weight: 600; font-size: 14.5px; } .bl-pronte small { color: var(--testo-tenue); font-size: 12.5px; line-height: 1.35; }
+.bl-banco { display: grid; gap: 14px; } .bl-nome input { width: min(420px, 100%); font: 600 20px "Exo 2", sans-serif; }
+.bl-quando, .bl-tavolozza, .bl-banco footer { display: flex; flex-wrap: wrap; gap: 8px; }
+.blocchi .bl-quando button.scelto { background: rgba(var(--rgb-accento), .24); border-color: var(--accento); }
+.bl-dettaglio { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; min-height: 38px; color: var(--testo-tenue); font-size: 13.5px; }
+.blocchi select option { background: var(--fondo-2); }
+.bl-banco > .bl-fila { padding: 18px 16px; border-radius: 16px; background: radial-gradient(rgba(var(--rgb-chiaro), .13) 1px, transparent 1.4px) 0 0 / 18px 18px, rgba(var(--rgb-scuro), .5); }
+.blocchi .bl-tavolozza button { border-radius: 12px; background: rgba(var(--rgb-scuro2), .7); }
+.bl-chiede { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px; } .bl-chiede label { display: grid; gap: 6px; font-size: 14px; flex: 1 1 260px; }
+.bl-errore { margin: 0; color: #fca5a5; font-size: 14px; }
+
+/* gli anelli dei timer */
+#anelli { position: absolute; left: 18px; bottom: calc(var(--altezza-comandi, 50px) + 30px); z-index: 3; display: flex; gap: 12px; } #anelli[hidden] { display: none; }
+#anelli button { position: relative; width: 96px; padding: 0; border: none; background: none; text-align: center; }
+#anelli svg { display: block; width: 96px; height: 96px; transform: rotate(-90deg); }
+#anelli circle { fill: rgba(var(--rgb-scuro), .55); stroke: rgba(var(--rgb-chiaro), .16); stroke-width: 7; }
+#anelli circle.resta { fill: none; stroke: var(--accento); stroke-linecap: round; }
+#anelli b { position: absolute; left: 0; right: 0; top: 36px; font: 600 19px "Exo 2", sans-serif; font-variant-numeric: tabular-nums; }
+#anelli small { display: block; margin-top: 4px; font-size: 12px; color: var(--testo-tenue); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#anelli .ultimi .resta, #anelli .certo .resta { stroke: var(--rosso); } #anelli .certo small { color: #fca5a5; }
+
+/* il carattere, nelle impostazioni */
+.imp-stili, .imp-modi { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 8px; }
+.imp-stili button, .imp-modi button { font: inherit; text-align: left; padding: 10px 13px; border-radius: 12px; border: 1px solid var(--bordo); background: rgba(var(--rgb-scuro), .45); color: var(--testo); }
+.imp-modi button b { display: block; font-weight: 600; font-size: 14px; } .imp-modi button small { display: block; margin-top: 2px; font-size: 12.5px; line-height: 1.35; color: var(--testo-tenue); }
+.imp-modi button.scelto { border-color: var(--accento); background: rgba(var(--rgb-secondario), .28); }
+.imp-stili { margin-bottom: 12px; } .imp-stili button { font-size: 14px; }
+.imp-regole { display: flex; gap: 8px; margin-top: 10px; } .imp-regole input { flex: 1; min-width: 0; font: inherit; font-size: 14px; color: var(--testo); background: rgba(var(--rgb-scuro), .6); border: 1px solid var(--bordo); border-radius: 10px; padding: 8px 12px; }
+
+@media (max-width: 620px) {
+  .lib-testo { padding: 18px; } .lib-griglia { grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 10px; } .bl-fila { gap: 10px 20px; } .bl::before { width: 20px; left: -20px; }
+}
+@media (prefers-reduced-motion: reduce) { .lib *, .blocchi * { transition: none !important; } }
+.imp-regole button { font: inherit; font-size: 14px; padding: 9px 16px; border-radius: 12px; border: 1px solid var(--bordo); background: rgba(var(--rgb-primario), .3); color: var(--testo); }
+.imp-regole button:hover { background: rgba(var(--rgb-secondario), .5); }

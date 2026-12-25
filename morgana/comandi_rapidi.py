@@ -358,6 +358,8 @@ PANNELLI = (
     ("spese", r"spese|budget", False),
     ("concentrazione", r"concentrazione|pomodoro|studio", True),
     ("giochi", r"giochi|partite|allenatore", True),
+    ("giochi", r"libreria( (dei |di )?(miei )?giochi)?|miei giochi|giochi (installati|che ho)", False),
+    ("scene", r"(mie |tue )?(scene|macro|routine|automazioni del pc)|blocchi", False),
     ("chiavi", r"chiavi|cervelli", False),
     ("app_necessarie", r"app (necessarie|da installare)|programmi da installare", False),
     ("tutorial", r"tutorial|guida( interattiva)?", False),
@@ -460,6 +462,25 @@ PARTITA = [
     ("mostra", re.compile(r"(mostrami|fammi vedere|apri|riapri|rivediamo|fammi rivedere)( l| la| il)? (analisi|resoconto)"
                           r"( della| dell)?( ultima)?( partita)?")),
 ]
+# i giochi: cosa giocare, il riquadro sopra il gioco, i consigli da sola, gli appunti sulla partita, l'ultima registrazione
+GIOCHI = [
+    ("gioco_proponi", re.compile(r"(a )?(che|cosa|quale)( gioco| videogioco)? (gioco|giochiamo|posso giocare|potrei giocare|mi consigli di giocare|"
+                                 r"mi fai giocare)( adesso| ora| oggi| stasera)?|(consigliami|proponimi|scegli(mi)?|scegli tu)( un| a che| a quale)? "
+                                 r"(gioco|videogioco)( da fare| a cui giocare| tra i miei)?( adesso| stasera)?|(che|quale) (gioco|videogioco) mi consigli( stasera)?")),
+    ("gioco_togli", re.compile(r"(togli|leva|nascondi|chiudi)( via)? (il |la |quel |questo |quella )?(consiglio|riquadro|scheda|scritta)"
+                               r"( sopra il gioco| dal gioco| dallo schermo| in alto)?")),
+    ("gioco_attenta_si", re.compile(r"(attiva|accendi|metti)( la)? modalit[aà] (sempre )?attenta|(stai|resta|rimani) (sempre )?attenta (mentre gioco|al gioco|alla partita)|"
+                                    r"(aiutami|dammi (dei )?consigli|consigliami|suggeriscimi)( da sola| tu)? mentre gioco")),
+    ("gioco_attenta_no", re.compile(r"(disattiva|spegni|togli)( la)? modalit[aà] (sempre )?attenta|"
+                                    r"(basta|smetti di darmi|non darmi( piu| più)?|niente)( dei)? (consigli|suggerimenti)( da sola)?( mentre gioco| sul gioco)?")),
+    ("gioco_voce_no", re.compile(r"(mentre gioco|quando gioco|nei giochi) (rispondi|scrivi|parla)(mi)? (solo )?(scritto|per iscritto|senza parlare|senza voce|in silenzio)|"
+                                 r"(rispondimi|scrivimi) (solo )?(scritto|senza voce|senza parlare) (mentre|quando) gioco")),
+    ("gioco_voce_si", re.compile(r"(mentre gioco|quando gioco|nei giochi) (rispondi|parla)(mi)? (anche )?(a voce|ad alta voce)|"
+                                 r"(rispondimi|parlami) (anche )?a voce (mentre|quando) gioco")),
+    ("clip", re.compile(r"(?P<v>trova(mi)?|apri(mi)?|mostra(mi)?|fammi (vedere|rivedere)|dov ?[eè]|dove sta|rivediamo|monta(mi)?)( la| l| le)?( mia| mie)?( ultim[ae])? "
+                        r"(clip|registrazion[ei]|cattura)( che ho (fatto|registrato))?( (di|a|su) (?P<gioco>.+))?")),
+]
+GIOCO_NOTA = re.compile(r"(segna(ti)?|annota(ti)?|ricorda(ti)?|appunta(ti)?)( nel quaderno| per questo gioco| nel gioco)?( che)? (?P<nota>.{4,140})")
 # il pulsante «🔊 Leggimela» della scheda (e a voce: «leggimi la spiegazione»)
 LEGGI_SCHEDA = re.compile(r"(leggimi|leggi|leggila|leggimela|rileggimi)( pure)?( ad alta voce)?( la| l| tutta la)? "
                           r"(scheda|spiegazione|ricerca|analisi)( completa| di prima| ad alta voce)?|leggimela( tutta)?")
@@ -522,7 +543,8 @@ _MODI = {nome: [(azione, re.compile(espr)) for azione, espr in elenco]
 DOMANDE_DOVE = re.compile(r"(?P<non>non )?(?:(?:manda|mandami|fammi|chiedimi|mandarmi|farmi) )?(?:tutte )?(?:le |tutte le )?(?:richieste|domande|approvazioni|conferme|richieste e le approvazioni)"
                           r"(?: (?:mandamele|fammele|mandale|falle|chiedimele|le voglio))? (?:anche )?(?P<solo>solo )?(?:sul|al|dal) (?:telefono|cellulare|(?P<pc>pc|computer))")
 # questi agiscono sui dati: solo con la trascrizione precisa e sapendo chi parla (non dal primo ascolto)
-CON_CHI_PARLA = {"crescita", "domande", "domande_si", "domande_no", "ricorda_luogo", "guida_si", "guida_no", "settimana", "mese","telefono_appunti", "novita", "scena", "apri_sito", "spesa", "diario_scrivi", "concentrazione_avvia", "concentrazione_ferma",
+CON_CHI_PARLA = {"gioco_proponi", "gioco_togli", "gioco_attenta_si", "gioco_attenta_no", "gioco_voce_si", "gioco_voce_no", "gioco_nota",
+                 "clip", "carattere", "crescita", "domande", "domande_si", "domande_no", "ricorda_luogo", "guida_si", "guida_no", "settimana", "mese","telefono_appunti", "novita", "scena", "apri_sito", "spesa", "diario_scrivi", "concentrazione_avvia", "concentrazione_ferma",
                  "concentrazione_stato", "tel_chiama", "tel_naviga", "tel_scrivi", "apri_app", "apri_e_cammina", "scheda_leggi",
                  "approfondisci_ricerca", "approfondisci_confronta", "approfondisci_procedimento",
                  "approfondisci_spiega", "seguito_semplice", "seguito_esempio", "partita_avvia", "partita_annulla",
@@ -603,6 +625,13 @@ def hud_dove(frase: str) -> str | None:
 
 HUD_GRANDEZZA = re.compile(_PER + r"((fatti|diventa)( un po)? (più|piu) (?P<verso>grande|grossa|piccola|piccolina)|"
                            r"(?P<verbo>ingrandisciti|rimpicciolisciti|rimpiccolisciti|cresci|rimpicciolisci ti))" + _FINE)
+# «siediti sulla finestra», «sali sulla finestra di Discord»; «torna sulla barra», «scendi dalla finestra»
+HUD_SIEDITI = re.compile(_PER + r"(siediti|siedi|sali|mettiti( seduta)?|metterti( seduta)?|sederti|salire|salta|accomodati|arrampicati) "
+                         r"(su|sulla|sopra|in cima)( a| alla| la| questa| quella)* ?finestra( aperta| davanti)?"
+                         r"( (di|del|della|dello) (?P<app>[\w .+-]{2,30}?))?" + _FINE)
+HUD_SCENDI = re.compile(_PER + r"((torna|tornare|rimettiti|siediti|sederti|vai|scendi|scendere)( seduta| giu| giù)? (sulla|sopra la|alla) barra"
+                        r"( delle app| delle applicazioni| in basso)?|(scendi|scendere|alzati|togliti)( giu| giù)? dalla finestra|scendi da (li|lì|la|là))" + _FINE)
+hud_azione = None  # la imposta main: si siede su una finestra, torna sulla barra, saluta (dice com'è andata)
 hud_sposta = None  # le imposta main: la figura cammina lungo la barra / cambia grandezza (False senza figura 3D)
 hud_grandezza = None
 finestra_misura = None  # la imposta main: una finestra un po' più grande o più piccola (sopra la figura, se c'è)
@@ -764,6 +793,10 @@ def riconosci(testo: str) -> tuple[str, str] | None:
         for nome, espressione in GESTI:
             if espressione.fullmatch(frase):
                 return f"gesto_{nome}", frase
+        if HUD_SIEDITI.fullmatch(frase):
+            return "hud_siediti", frase
+        if HUD_SCENDI.fullmatch(frase):
+            return "hud_scendi", frase
         if hud_dove(frase):
             return "hud_cammina", frase
         if HUD_GRANDEZZA.fullmatch(frase):
@@ -803,6 +836,20 @@ def riconosci(testo: str) -> tuple[str, str] | None:
         for nome, espressione in (("voce", SALUTO_VOCE), ("scritto", SALUTO_SCRITTO), ("niente", SALUTO_NIENTE)):
             if espressione.fullmatch(frase):
                 return f"saluto_{nome}", frase
+    from . import carattere
+
+    if len(frase.split()) <= 10 and carattere.capisci(frase):  # «sii più ironica», «risposte più brevi»
+        return "carattere", frase
+    if len(frase.split()) <= 14:
+        for nome, espressione in GIOCHI:
+            if espressione.fullmatch(frase):
+                return nome, frase
+    if len(frase.split()) <= 24 and GIOCO_NOTA.fullmatch(frase):
+        from . import gioco_aiuto
+
+        nota = re.sub(r"(?i)^\W*(morgana\W+)?(segna|annota|ricorda|appunta)(ti)?( nel quaderno| per questo gioco| nel gioco)?( che)?\W+", "", (testo or "").strip())
+        if gioco_aiuto.gioco_davanti() and gioco_aiuto.DEL_GIOCO.search(nota) and not gioco_aiuto.ALTRO.search(nota):
+            return "gioco_nota", nota
     m = SCENA.fullmatch(frase)
     if m:
         from . import scene
@@ -841,7 +888,7 @@ def riconosci(testo: str) -> tuple[str, str] | None:
         if espressione.fullmatch(frase):
             return f"seguito_{azione}", frase
     if len(frase.split()) <= 14:  # anche frasi un po' lunghe («metti la finestra piccola nell'angolo in alto a sinistra»)
-        if MANI_INDICA.fullmatch(frase) or (INDICA_BREVE.fullmatch(frase) and _telecamera_mani()):
+        if (MANI_INDICA.fullmatch(frase) and not _gioco_davanti()) or (INDICA_BREVE.fullmatch(frase) and _telecamera_mani()):
             return "mani_indica", frase
         for nome, espressione in FINESTRA:
             if nome in FINESTRA_LUNGHE and espressione.fullmatch(frase):
@@ -973,6 +1020,81 @@ def _voci(testo: str) -> list[str]:
     return voci
 
 
+def _gioco_davanti() -> bool:
+    from . import gioco_aiuto
+
+    try:
+        return bool(gioco_aiuto.gioco_davanti())
+    except Exception:  # noqa: BLE001
+        return False
+
+
+async def _esegui_gioco(intento: str, frase: str, ctx) -> str | dict | None:
+    """I comandi per i giochi (GIOCHI). Sono dell'utente: per gli altri decide il cervello."""
+    import asyncio
+
+    if ctx.livello != "proprietario":
+        return None
+    from . import gioco_aiuto, libreria_giochi
+    from .sopra_gioco import sopra
+
+    if intento == "gioco_togli":
+        if not sopra.visibili():
+            return None  # «chiudi la scheda»: è un'altra cosa
+        sopra.togli()
+        return "Tolto."
+    if intento in ("gioco_attenta_si", "gioco_attenta_no"):
+        si = intento.endswith("_si")
+        if not si and not gioco_aiuto.preferenze()["attenta"]:
+            return None
+        gioco_aiuto.imposta(attenta=si)
+        return ("Va bene: mentre giochi do un'occhiata ogni paio di minuti e, solo se serve, ti scrivo un consiglio in alto. In silenzio."
+                if si else "Ok, basta consigli da sola: mi chiedi tu quando vuoi.")
+    if intento in ("gioco_voce_si", "gioco_voce_no"):
+        gioco_aiuto.imposta(voce=intento.endswith("_si"))
+        return "Va bene: mentre giochi ti rispondo anche a voce." if intento.endswith("_si") else "Va bene: con il tasto, mentre giochi, ti rispondo solo scritto."
+    if intento == "gioco_nota":
+        gioco = gioco_aiuto.gioco_adesso()
+        if not gioco or not libreria_giochi.annota(gioco, frase):
+            return None
+        return f"Segnato nel quaderno di {gioco}."
+    if intento == "gioco_proponi":
+        g = await asyncio.to_thread(libreria_giochi.proposta)
+        if not g:
+            return None
+        quando = libreria_giochi.quanto_fa(g["ultima"])
+        come = ("non ci hai ancora giocato, è l'occasione giusta" if quando == "mai giocato" else
+                f"ci hai giocato {g['minuti'] // 60} ore e l'ultima volta è stata {quando}" if g["minuti"] >= 120 else f"l'ultima volta è stata {quando}")
+        nota = f" Eri qui: {g['note'][0]}." if g["note"] else ""
+        return {"testo": f"Direi {g['nome']}: {come}.{nota} Lo apro?", "ui": [{"tipo": "giochi", "scelto": g["nome"]}] if ctx.canale == "pc" else []}
+    # l'ultima registrazione: si apre, o si monta
+    m = next(e for n, e in GIOCHI if n == "clip").fullmatch(frase)
+    gioco = (m.group("gioco") or "").strip()
+    trovate = await asyncio.to_thread(libreria_giochi.clip, gioco, 1)
+    if not trovate:
+        dove = f" di {gioco}" if gioco else ""
+        return f"Non trovo registrazioni{dove}: guardo nella cartella Video e in quella che usi in OBS."
+    from . import strumenti
+
+    if (m.group("v") or "").startswith("monta"):
+        return {"testo": await strumenti.esegui("monta_video", {"file": str(trovate[0])}, ctx), "ui": []}
+    import time
+
+    if ctx.canale == "telefono":
+        return f"L'ultima è «{trovate[0].stem}», {libreria_giochi.quanto_fa(trovate[0].stat().st_mtime)}: è sul PC, nella cartella {trovate[0].parent.name}."
+    await asyncio.to_thread(apri_file, trovate[0])
+    minuti = int((time.time() - trovate[0].stat().st_mtime) / 60)
+    quando = "poco fa" if minuti < 3 else f"{minuti} minuti fa" if minuti < 90 else libreria_giochi.quanto_fa(trovate[0].stat().st_mtime)
+    return f"Eccola: «{trovate[0].stem}», {quando}. Se vuoi la monto io: dimmi «monta l'ultima clip»."
+
+
+def apri_file(percorso):
+    """Con il programma di sempre (i video nel lettore predefinito di Windows)."""
+    import os
+
+    os.startfile(str(percorso))
+
+
 async def esegui(intento: str, frase: str, ctx=None) -> str | dict | None:
     """La risposta (breve, stile Jarvis), oppure {"testo", "ui"} se c'è anche qualcosa da mostrare, oppure None se
     non si può fare al volo: allora decide il cervello. `ctx`: chi parla (per i permessi degli strumenti)."""
@@ -1028,6 +1150,17 @@ async def esegui(intento: str, frase: str, ctx=None) -> str | dict | None:
                 "scritto": "Va bene: all'accensione resto zitta e ti lascio il saluto scritto nella chat.",
                 "niente": ("Va bene: all'accensione niente saluto. Quando vuoi il punto della giornata, dimmi "
                            "«buongiorno».")}[modo]
+    if intento in ("hud_siediti", "hud_scendi"):
+        m = HUD_SIEDITI.fullmatch(frase) if intento == "hud_siediti" else None
+        app = (m.group("app") or "").strip() if m else ""
+        esito = await asyncio.to_thread(hud_azione, "siediti" if m else "barra", app) if hud_azione else "senza_figura"
+        if esito == "fatto":
+            return frasi.frase(intento)
+        return {"senza_finestra": f"Non vedo una finestra di {app} aperta." if app else "Non vedo finestre aperte su cui sedermi.",
+                "senza_posto": "Lì sopra non ci sto: la finestra è a tutto schermo o arriva in cima. Abbassala un po' e mi siedo.",
+                "gia_qui": "Sono già sulla barra."}.get(esito, "Per sedermi in giro mi serve il mio corpo 3D sulla barra delle app.")
+    if intento == "gesto_saluta" and hud_azione and ctx.canale not in ("telefono", "ospite"):
+        await asyncio.to_thread(hud_azione, "saluta", "")
     if intento.startswith("gesto_"):
         from . import strumenti
 
@@ -1168,7 +1301,7 @@ async def esegui(intento: str, frase: str, ctx=None) -> str | dict | None:
                 "delle sorveglianze", "sistema": "dello stato del PC", "trading": "del trading", "diario": "del diario",
                 "spese": "delle spese", "concentrazione": "della concentrazione", "giochi": "dei giochi", "chiavi":
                 "delle chiavi", "app_necessarie": "delle app da installare", "tutorial": "del tutorial",
-                "impostazioni": "delle impostazioni"}
+                "impostazioni": "delle impostazioni", "scene": "delle scene"}
         ui = {"tipo": tipo, **({"lista": lista} if lista else {})}
         return {"testo": f"Ecco il pannello {nomi.get(tipo, '')}.", "ui": [ui]}
     if intento == "apri_e_cammina":
@@ -1430,6 +1563,16 @@ async def esegui(intento: str, frase: str, ctx=None) -> str | dict | None:
             f"Sono Morgana, l'assistente personale di {n}. Mi ha creata {c}: vivo nel suo computer e lo seguo anche sul telefono.",
             f"Morgana, piacere. Mi ha creata {c} e mi occupo di tutto quello che serve a {n}: casa, PC, agenda, messaggi e qualche battuta.",
         ])
+    if intento == "carattere":
+        from . import carattere
+
+        if ctx.livello != "proprietario":
+            return None  # come parla lo sceglie l'utente
+        cambio = carattere.capisci(frase)
+        carattere.imposta(**cambio)
+        return carattere.detto(cambio)
+    if intento.startswith("gioco_") or intento == "clip":
+        return await _esegui_gioco(intento, frase, ctx)
     if intento == "scena":
         from . import scene
 

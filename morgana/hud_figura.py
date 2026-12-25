@@ -1,6 +1,6 @@
 """La figura piccola di Morgana per la barra delle app (l'HUD): i fotogrammi del suo modello 3D (il file .vrm in
-web/volto) in alcune pose: seduta, mentre parla, mentre ascolta, mentre pensa guardando in su, mentre si alza e
-mentre cammina. Li disegna una volta sola un browser invisibile (la pagina web/hud_figura.html, con lo stesso
+web/volto) in alcune pose: seduta, mentre parla, mentre ascolta, mentre pensa guardando in su, mentre saluta,
+mentre dondola le gambe, mentre si alza e mentre cammina. Li disegna una volta sola un browser invisibile (la pagina web/hud_figura.html, con lo stesso
 ologramma della finestra) e si tengono in %LOCALAPPDATA%\\Morgana\\hud_figura: l'HUD poi li mostra come una
 piccola animazione, leggera per il PC. Si rifanno da soli quando cambia il modello."""
 import asyncio
@@ -23,9 +23,9 @@ CARTELLA = Path(os.environ.get("LOCALAPPDATA", "")) / "Morgana" / "hud_figura"
 # posa: (fotogrammi, fotogrammi al secondo). Ogni posa ricomincia da capo, tranne «alzati» (si alza una volta;
 # all'indietro si siede)
 POSE = {"seduta": (36, 12), "parla": (24, 12), "ascolta": (30, 10), "pensa": (30, 10), "alzati": (14, 14),
-        "cammina": (18, 18)}
+        "cammina": (18, 18), "saluta": (30, 14), "dondola": (36, 12)}
 LARGO, ALTO = 240, 400
-VERSIONE = 3  # sale quando cambiano le pose o le luci: i fotogrammi vecchi si rifanno
+VERSIONE = 4  # sale quando cambiano le pose o le luci: i fotogrammi vecchi si rifanno
 
 
 def firma() -> str | None:
@@ -41,6 +41,17 @@ def pronte() -> Path | None:
     f = firma()
     cartella = CARTELLA / f if f else None
     return cartella if cartella and (cartella / "info.json").is_file() else None
+
+
+def di_prima() -> Path | None:
+    """I fotogrammi già fatti dello stesso modello con le pose di una versione passata: vanno bene finché si disegnano
+    quelli nuovi."""
+    f = firma()
+    if not f:
+        return None
+    modello = f.split("-", 1)[1]
+    vecchie = [c for c in CARTELLA.glob("v*-*") if c.name.split("-", 1)[1] == modello and (c / "info.json").is_file()]
+    return max(vecchie, key=lambda c: c.stat().st_mtime, default=None)
 
 
 def _browser() -> str | None:

@@ -50,6 +50,8 @@ VARIANTI = {
     "hud_destra": ["Vado a destra.", "Mi sposto a destra.", "Arrivo, vado di là."],
     "hud_sinistra": ["Vado a sinistra.", "Mi sposto a sinistra.", "Cammino un po' a sinistra."],
     "hud_centro": ["Vengo al centro.", "Mi metto in mezzo.", "Eccomi, al centro."],
+    "hud_siediti": ["Mi siedo qui sopra.", "Ecco, da quassù vedo tutto.", "Salgo io."],
+    "hud_scendi": ["Torno giù.", "Eccomi di nuovo sulla barra.", "Scendo."],
     "hud_grande": ["Un po' più grande.", "Eccomi più grande.", "Cresco un pochino."],
     "hud_piccola": ["Un po' più piccola.", "Mi faccio piccola.", "Eccomi più piccolina."],
     "gesto_allontanati": ["Faccio un passo indietro.", "Un po' più in là.", "Mi allontano un poco."],

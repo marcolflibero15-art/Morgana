@@ -43,8 +43,11 @@ def _ffmpeg() -> str:
 
 def trova_video(nome: str = "") -> Path:
     """Il video da montare: il percorso o il nome dato, se no l'ultimo video registrato o caricato."""
+    from . import libreria_giochi
+
     cartelle = [config.CARICATI, Path.home() / "Videos", Path.home() / "Videos" / "Captures", Path.home() / "Desktop",
                 Path.home() / "OneDrive" / "Desktop", Path.home() / "Downloads", config.GENERATI]
+    registrazioni = libreria_giochi.clip(quante=400)  # le cartelle vere dei video (anche OBS), con le sottocartelle
     nome = (nome or "").strip().strip('"«»')
     if nome:
         p = Path(nome).expanduser()
@@ -57,9 +60,12 @@ def trova_video(nome: str = "") -> Path:
             for f in sorted(c.iterdir(), key=lambda x: -x.stat().st_mtime):
                 if f.suffix.lower() in ESTENSIONI and chiave and chiave in re.sub(r"\W+", "", f.stem.lower()):
                     return f
+        for f in registrazioni:  # «l'ultima clip di Silksong»: il gioco sta nel nome del file o della cartella
+            if chiave and chiave in re.sub(r"\W+", "", f"{f.parent.name}{f.stem}".lower()):
+                return f
         raise FileNotFoundError(f"Non trovo un video che si chiama «{nome}» (guardo in Video, Desktop, Download e "
                                 "nei file che mi hai mandato).")
-    candidati = []
+    candidati = list(registrazioni)
     for c in cartelle:
         if c.is_dir():
             candidati += [f for f in c.iterdir() if f.is_file() and f.suffix.lower() in ESTENSIONI

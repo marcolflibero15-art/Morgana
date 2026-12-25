@@ -17,4 +17,6 @@ NOVITA = (
     (13, "🧩", "Modelli che si smontano davvero", "passo passo e nell'ordine giusto, con la scheda di ogni componente: a cosa serve, materiale, peso, come si toglie. Un modello tutto d'un pezzo si separa con «🪄 Dividi»"),
     (14, "📲", "L'ologramma nell'app anche a computer spento", "dalla 1.39 mani, pezzi, passo passo e schede funzionano nel telefono da solo; la voce si accende con «🎙️ Accendi» e le frasi le scrive Groq"),
     (15, "⚡", "Ologramma più scattante e modelli fatti meglio", "il modello segue le mani subito, anche con il telefono come fotocamera; gli oggetti nascono dalle foto vere, a colori e già divisi nei loro componenti, e li ricontrollo prima di darteli"),
+    (16, "🕹️", "Accanto a te mentre giochi", "premi Alt+M sopra il gioco: guardo quel momento e ti rispondo lì, senza uscire. In 🎮 Giochi c'è la libreria con le copertine e un quaderno per ogni gioco"),
+    (17, "🧩", "Scene a blocchi, timer ad anello e il mio carattere", "le scene partono anche da sole quando apri un gioco; in Impostazioni scegli come ti parlo; e dalla barra posso sedermi sulle finestre: «siediti sulla finestra»"),
 )

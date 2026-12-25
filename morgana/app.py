@@ -326,6 +326,8 @@ def dopo_apertura(attesa: float = 6.0):
 
 
 def _dopo_la_camminata():
+    if icona_hud.su_finestra:  # sta passeggiando sul bordo di una finestra: non si sposta niente
+        return
     if _finestra_seguita and _finestra_di_un_app(_finestra_seguita):
         metti_sopra_hud(_finestra_seguita)
     if _visore_visibile:
@@ -338,6 +340,37 @@ def hud_sposta(direzione: str) -> bool:
     if not (icona_hud and icona_hud.figura):
         return False
     return icona_hud.sposta(direzione, poi=_dopo_la_camminata)
+
+
+def hud_azione(cosa: str, app: str = "") -> str:
+    """«siediti» sulla finestra davanti (o di quell'app), «barra» per tornare giù, «saluta». Risponde fatto /
+    senza_figura / senza_finestra / senza_posto / gia_qui."""
+    if not (icona_hud and icona_hud.figura):
+        return "senza_figura"
+    if cosa == "saluta":
+        if _visibile:
+            return "gia_qui"  # nella finestra intera saluta l'ologramma grande
+        return "fatto" if icona_hud.saluta() else "senza_figura"
+    if cosa == "barra":
+        return "fatto" if icona_hud.torna_sulla_barra() else "gia_qui"
+    from . import finestre
+
+    if app:
+        candidate = [f.hwnd for f in finestre.di_app(app)]
+    else:
+        davanti = ctypes.windll.user32.GetForegroundWindow()
+        prima = finestre.finestra_precedente()
+        candidate = ([davanti] if _finestra_di_un_app(davanti) else []) + ([prima.hwnd] if prima else [])
+    if not candidate:
+        return "senza_finestra"
+    buona = next((h for h in candidate if icona_hud.c_e_posto(h)), 0)
+    if not buona:
+        return "senza_posto"
+    if _visibile:
+        nascondi()
+    if app:
+        finestre.porta_davanti(buona)
+    return "fatto" if icona_hud.siediti_su(buona) else "senza_posto"
 
 
 def hud_grandezza(fattore: float) -> bool:
@@ -870,6 +903,7 @@ NOMI_TIPI = {"youtube_video": "i video di YouTube", "shorts": "gli Shorts", "vid
 def _posto_visore() -> tuple[int, int, int, int]:
     """Sul lato dell'icona: sotto l'icona se è in alto, sopra se è in basso. Della misura giusta per ciò che mostra
     (con la correzione dell'utente per quel tipo), mai più grande dello schermo."""
+    icona_hud.torna_sulla_barra(subito=True)  # il Visore si apre sopra di lei: sulla barra c'è posto
     x_icona, y_icona, lato, _, angolo = icona_hud.rettangolo()
     area = icona_hud.area()
     scala = ctypes.windll.user32.GetDpiForSystem() / 96 or 1.0
@@ -1349,6 +1383,8 @@ def principale():
         if pronte:
             icona_hud.usa_figura(pronte)
             globals()["_figura_usata"] = hud_figura.firma()
+        elif hud_figura.di_prima():  # intanto che si disegnano le pose nuove
+            icona_hud.usa_figura(hud_figura.di_prima())
         threading.Thread(target=_figura_hud, name="figura_hud", daemon=True).start()
     except Exception as e:
         log.warning("HUD non disponibile: %s", e)
@@ -1367,6 +1403,7 @@ def principale():
                           "casella_visore": casella_visore,
                           "video_numero": video_numero, "misura_visore": cambia_misura_visore,
                           "dopo_apertura": dopo_apertura, "hud_sposta": hud_sposta, "hud_grandezza": hud_grandezza,
+                          "hud_azione": hud_azione,
                           "hud_figura": hud_figura_attiva, "finestra_misura": finestra_misura,
                           "sposta_su_schermo": sposta_su_schermo})
     avvia_icona_vicino_orologio()

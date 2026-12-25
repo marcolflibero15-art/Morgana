@@ -207,9 +207,25 @@ async def _voce_e_partita(pausa: bool, gioco: str):
         await voce.riprendi_la_voce_dopo_il_gioco()
 
 
+def _segna_partita(gioco: str):
+    """Quante volte e per quanto ci hai giocato (libreria_giochi.py); quando un gioco si apre o si chiude partono anche
+    le scene legate a lui (scene.py)."""
+    from . import libreria_giochi, scene
+
+    nome = gioco if gioco and not libreria_giochi.NON_GIOCHI.search(gioco) else ""
+    prima = libreria_giochi.in_corso()[0]
+    cosa = libreria_giochi.segna(nome)
+    if cosa:
+        asyncio.get_running_loop().create_task(scene.al_gioco(cosa, nome or prima))
+
+
 async def aggiorna(ripeti: bool = False):
     """Un controllo: lo fa il ciclo ogni 5 secondi, e subito dopo «comincia la partita» / «sono in lobby»."""
     pausa, gioco = await _in_partita()
+    try:
+        _segna_partita(gioco)
+    except Exception as e:  # noqa: BLE001
+        log.warning("Modalità gioco, partite contate: %s", e)
     if pausa and stato["pausa"] and ripeti:
         await _avvisa_scheda(True)  # il programma della scheda video potrebbe essere ripartito nel frattempo
     if pausa != stato["pausa"]:

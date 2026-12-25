@@ -10,7 +10,7 @@ from datetime import datetime
 from pathlib import Path
 from urllib.parse import urlparse
 
-from . import (apprendimento, approvazioni, capacita, codice_pc, comandi_rapidi, config, conoscenze, frasi, interprete, llm, memoria,
+from . import (apprendimento, approvazioni, capacita, carattere, codice_pc, comandi_rapidi, config, conoscenze, frasi, interprete, llm, memoria,
                parlato, quiz, riservato, salute, servizi, sistema, strumenti, toni)
 
 try:  # l'orologio Nova è facoltativo: senza il suo modulo Morgana fa semplicemente a meno di lui
@@ -302,6 +302,8 @@ def prompt_sistema(ctx: strumenti.Contesto, nomi_strumenti=None) -> str:
     ]
     if tono := toni.per_cervello():
         righe.append(tono)
+    if stile := carattere.per_cervello():
+        righe.append(stile)
     # Nova, l'orologio: se la domanda ne parla (o arriva da lì) sai cos'è e cosa fa; se è collegato, sai che c'è
     if ctx.livello == "proprietario" and nova is not None:
         from . import telefono_app
@@ -399,11 +401,11 @@ def prompt_risposta(ctx: strumenti.Contesto) -> str:
     """Per la seconda domanda, quella che dopo gli strumenti scrive solo la risposta: carattere, modo di parlare e
     memoria bastano (un terzo dei token del prompt intero: senza le regole degli strumenti)."""
     adesso = datetime.now()
-    carattere = PERSONALITA.split("\nREGOLA FONDAMENTALE")[0].format(nome=config.NOME_UTENTE, creatore=config.CREATORE)
+    chi_e = PERSONALITA.split("\nREGOLA FONDAMENTALE")[0].format(nome=config.NOME_UTENTE, creatore=config.CREATORE)
     fatti = [apprendimento.testo_profilo(compatto=True, massimo=1200)] if apprendimento.profilo() else \
         [f"- {f}" for f in memoria.elenco_fatti(25)]
     return "\n".join([
-        carattere, "",
+        chi_e, "",
         "Hai già usato gli strumenti: ora rispondi a parole usando i loro risultati. Per i fatti usa solo quelli, "
         "non inventare niente; se uno strumento non ha funzionato, dillo con semplicità.",
         "NUMERI, PREZZI, NOMI E DATI: SOLO se sono scritti nei risultati qui sopra. Se i risultati dicono solo «fatto» "
@@ -423,6 +425,7 @@ def prompt_risposta(ctx: strumenti.Contesto) -> str:
         *([f"Le tue ultime risposte cominciavano così: {a}. Comincia in un altro modo."]
           if (a := _aperture_recenti(ctx.canale)) else []),
         *([t] if (t := toni.per_cervello()) else []),
+        *([t] if (t := carattere.per_cervello()) else []),
     ])
 
 
@@ -717,6 +720,19 @@ async def rispondi(testo: str, canale: str = "pc", parlante: str | None = None, 
         memoria.aggiungi_messaggio(canale, "assistant", risposta)
         log.info("Quiz: %s -> %s", testo, risposta)
         return _risultato(risposta, ctx)
+
+    # 2c) Sta giocando e chiede una cosa del gioco («come lo batto?», «questo lo tengo?»): la risposta, breve, compare anche
+    #     sopra il gioco (gioco_aiuto.py). Guarda lo schermo, quindi solo per l'utente
+    if not immagine and livello == "proprietario" and not in_chiamata:
+        from . import gioco_aiuto
+
+        if gioco_aiuto.riguarda(testo):
+            risposta = await gioco_aiuto.rispondi(testo, canale)
+            if risposta:
+                memoria.registra_uso("gioco:domanda")
+                memoria.aggiungi_messaggio(canale, "user", testo, parlante)
+                memoria.aggiungi_messaggio(canale, "assistant", risposta)
+                return {**_risultato(risposta, ctx), "aiuto_gioco": True}
 
     # 3) Conversazione con l'IA
     # solo gli strumenti che c'entrano (più quelli di base): metà dei "token" per domanda, meno limiti superati.

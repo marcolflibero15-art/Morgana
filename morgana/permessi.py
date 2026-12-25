@@ -32,7 +32,7 @@ LIVELLI = ("proprietario", "fidato", "ospite")
 # quale categoria serve per ogni strumento (gli altri seguono solo il livello, come prima)
 STRUMENTI = {"messaggio": "messaggi_mandare", "posta": "messaggi_leggere", "arrivi": "messaggi_leggere",
              "computer": "pc", "usa_pc": "pc", "file": "pc", "guarda_schermo": "pc", "schermo": "pc", "comando": "pc",
-             "documenti": "pc", "aggiornamenti": "pc"}
+             "documenti": "pc", "aggiornamenti": "pc", "giochi": "pc"}
 
 
 def _personali() -> dict:

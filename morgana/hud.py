@@ -6,13 +6,15 @@ sola circa 30 volte al secondo, non prende mai la tastiera e con il doppio clic 
 
 Con il modello 3D (i fotogrammi di hud_figura) è Morgana in persona, piccola, seduta sul bordo della barra delle
 app: si trascina lungo la barra, la rotellina del mouse la ingrandisce o la rimpicciolisce, a voce si alza e
-cammina a destra o a sinistra e si risiede. Senza modello è la sfera di sempre, in un angolo (trascinata, scivola
-nell'angolo più vicino).
+cammina a destra o a sinistra e si risiede. Compare e sparisce componendosi in particelle, ogni tanto saluta o
+dondola le gambe, e può sedersi sul bordo di una finestra e seguirla. Senza modello è la sfera di sempre, in un
+angolo (trascinata, scivola nell'angolo più vicino).
 """
 import ctypes
 import json
 import logging
 import math
+import random
 import threading
 import time
 from ctypes import wintypes
@@ -26,6 +28,7 @@ log = logging.getLogger("morgana.hud")
 user32 = ctypes.WinDLL("user32", use_last_error=True)
 gdi32 = ctypes.WinDLL("gdi32")
 kernel32 = ctypes.WinDLL("kernel32")
+dwmapi = ctypes.WinDLL("dwmapi")
 
 LRESULT = ctypes.c_ssize_t
 WNDPROC = ctypes.WINFUNCTYPE(LRESULT, wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM)
@@ -80,6 +83,13 @@ user32.MonitorFromWindow.argtypes = [wintypes.HWND, wintypes.DWORD]
 user32.MonitorFromWindow.restype = wintypes.HMONITOR
 user32.GetMonitorInfoW.argtypes = [wintypes.HMONITOR, ctypes.POINTER(MONITORINFO)]
 user32.GetWindowRect.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.RECT)]
+for _f in (user32.IsWindow, user32.IsWindowVisible, user32.IsIconic, user32.IsZoomed):
+    _f.argtypes = [wintypes.HWND]
+user32.WindowFromPoint.argtypes = [wintypes.POINT]
+user32.WindowFromPoint.restype = wintypes.HWND
+user32.GetAncestor.argtypes = [wintypes.HWND, wintypes.UINT]
+user32.GetAncestor.restype = wintypes.HWND
+dwmapi.DwmGetWindowAttribute.argtypes = [wintypes.HWND, wintypes.DWORD, ctypes.c_void_p, wintypes.DWORD]
 user32.GetCursorPos.argtypes = [ctypes.POINTER(wintypes.POINT)]
 user32.ShowWindow.argtypes = [wintypes.HWND, ctypes.c_int]
 user32.LoadCursorW.argtypes = [wintypes.HINSTANCE, wintypes.LPVOID]
@@ -195,6 +205,9 @@ class Disegno:
 
 
 # --- La figura: i fotogrammi del modello 3D (vedi hud_figura.py) -------------------------------------------------
+WM_ENTERSIZEMOVE = 0x0231
+
+
 class Figura:
     """I fotogrammi di Morgana piccola, alla grandezza scelta e girati verso destra o verso sinistra, già pronti da
     consegnare a Windows (i colori premoltiplicati, in ordine BGRA)."""
@@ -204,10 +217,10 @@ class Figura:
         self.largo, self.alto, self.linea = info["largo"], info["alto"], info["linea"]
         self.pose = {}
         for nome, d in info["pose"].items():
-            self.pose[nome] = ([Image.open(Path(cartella) / f"{nome}_{i:03d}.png").convert("RGBA")
-                                for i in range(d["fotogrammi"])], d["fps"])
+            # i file si aprono solo quando servono: tenerli tutti aperti occupava decine di megabyte
+            self.pose[nome] = ([Path(cartella) / f"{nome}_{i:03d}.png" for i in range(d["fotogrammi"])], d["fps"])
         # dov'è la testa da seduta (per mettere le finestre appena sopra di lei)
-        bbox = self.pose["seduta"][0][0].getchannel("A").point(lambda v: 255 if v > 40 else 0).getbbox()
+        bbox = Image.open(self.pose["seduta"][0][0]).convert("RGBA").getchannel("A").point(lambda v: 255 if v > 40 else 0).getbbox()
         self.cima = bbox[1] if bbox else 0
         self._cache, self._scala = {}, None
 
@@ -219,7 +232,7 @@ class Figura:
             self._cache, self._scala = {}, scala
         chiave = (nome, i, specchia)
         if chiave not in self._cache:
-            img = self.pose[nome][0][i % len(self.pose[nome][0])]
+            img = Image.open(self.pose[nome][0][i % len(self.pose[nome][0])]).convert("RGBA")
             if specchia:
                 img = img.transpose(Image.FLIP_LEFT_RIGHT)
             img = img.resize(self.misura(scala), Image.LANCZOS)
@@ -230,7 +243,74 @@ class Figura:
         return self._cache[chiave]
 
 
+class Particelle:
+    """La figura che si compone (o si scompone) in granelli di luce: k = 0 non c'è ancora, k = 1 è tutta lì. Si forma
+    dai piedi alla testa; i granelli di un pezzo che si sta formando arrivano da sopra e di lato."""
+    FASCIA = 0.3  # quanto dura il volo di un granello, rispetto a tutta la comparsa
+
+    def __init__(self):
+        self._misura = None
+
+    def _prepara(self, w: int, h: int):
+        caso = np.random.default_rng(11)
+        grana = max(2, round(w / 60))
+
+        def rumore():
+            piccolo = caso.random((h // grana + 1, w // grana + 1), dtype=np.float32)
+            return np.repeat(np.repeat(piccolo, grana, 0), grana, 1)[:h, :w]
+
+        # tutto a quadretti (anche la salita): così un granello vola intero, senza sfilacciarsi
+        salita = 1 - (np.arange(h, dtype=np.float32) // grana * grana / h)[:, None]
+        self._soglia = 0.62 * salita + 0.38 * rumore()
+        self._dx, self._dy = (rumore() - 0.5) * w * 0.7, -rumore() * h * 0.3 - h * 0.03
+        self._misura = (w, h)
+
+    def __call__(self, dati: bytes, w: int, h: int, k: float) -> bytes:
+        if k >= 1:
+            return dati
+        if self._misura != (w, h):
+            self._prepara(w, h)
+        a = np.frombuffer(dati, np.uint8).reshape(h, w, 4)
+        fatto = max(0.0, k) * (1 + self.FASCIA) - self._soglia
+        esito = a * (fatto >= self.FASCIA)[..., None]
+        ys, xs = np.nonzero((fatto > 0) & (fatto < self.FASCIA) & (a[..., 3] > 30))
+        if len(ys):
+            lontano = 1 - fatto[ys, xs] / self.FASCIA
+            x = (xs + self._dx[ys, xs] * lontano ** 1.5).astype(np.int32)
+            y = (ys + self._dy[ys, xs] * lontano ** 1.5).astype(np.int32)
+            dentro = (x >= 0) & (x < w) & (y >= 0) & (y < h)
+            forza = (1 - 0.35 * lontano)[:, None]
+            luce = np.array([255, 235, 150, 255], dtype=np.float32)  # azzurro chiaro (BGRA)
+            colore = (a[ys, xs] * (1 - 0.65 * lontano[:, None]) + luce * 0.65 * lontano[:, None]) * forza
+            colore[:, :3] = np.minimum(colore[:, :3], colore[:, 3:4])  # colori premoltiplicati: mai oltre l'alfa
+            y, x, colore = y[dentro], x[dentro], colore[dentro].astype(np.uint8)
+            esito[y, x] = np.maximum(esito[y, x], colore)
+        return esito.tobytes()
+
+
 # --- La finestra -----------------------------------------------------------------------------
+COMPARSA, SPARIZIONE = 0.95, 0.6  # secondi per comporsi e per dissolversi
+SALUTO_OGNI = 2 * 3600            # da sola saluta quando ricompare dopo tanto
+
+
+def cornice(hwnd: int) -> wintypes.RECT:
+    """I bordi che si vedono di una finestra (senza l'ombra invisibile che Windows le mette intorno)."""
+    r = wintypes.RECT()
+    if dwmapi.DwmGetWindowAttribute(hwnd, 9, ctypes.byref(r), ctypes.sizeof(r)) != 0:
+        user32.GetWindowRect(hwnd, ctypes.byref(r))
+    return r
+
+
+def ci_si_siede(hwnd: int) -> bool:
+    """Una finestra su cui sedersi: aperta, non a tutto schermo né ridotta a icona, su questo desktop."""
+    if not hwnd or not user32.IsWindow(hwnd) or not user32.IsWindowVisible(hwnd) or user32.IsIconic(hwnd) \
+            or user32.IsZoomed(hwnd):
+        return False
+    velata = wintypes.DWORD()
+    dwmapi.DwmGetWindowAttribute(hwnd, 14, ctypes.byref(velata), 4)
+    return not velata.value
+
+
 class Hud:
     def __init__(self, lato_logico: int = 92, leggi_angolo=lambda: "bd", salva_angolo=lambda a: None,
                  al_doppio_clic=None, allo_spostamento=None, leggi_posto=lambda: {}, salva_posto=lambda d: None):
@@ -254,6 +334,15 @@ class Hud:
         self.scala = min(1.3, max(0.35, float(posto.get("scala", 0.62))))
         self._azione = None  # la camminata in corso
         self._specchia = False
+        self._particelle = Particelle()
+        self._sparisce = None  # si sta dissolvendo (da quando)
+        self._saluto, self._ultimo_saluto = 0.0, 0.0
+        self._dondolo = time.time() + 20
+        # la finestra su cui è seduta ({"hwnd", "x": 0..1}); None = sulla barra delle app
+        self._posatoio: dict | None = None
+        self._salto = None      # il passaggio in corso da un posto all'altro, in particelle
+        self._coperta = 0.0     # da quando un'altra finestra copre quella su cui sta
+        self._trascina = False
 
     # chiamate da qualunque filo
     def avvia(self):
@@ -278,6 +367,8 @@ class Hud:
         except Exception as e:  # noqa: BLE001 - fotogrammi rovinati: resta la sfera
             log.warning("HUD: figura non caricata: %s", e)
             self.figura = None
+        if not self.figura:
+            self._posatoio = self._salto = None
         if self.hwnd:
             user32.PostMessageW(self.hwnd, RIPOSIZIONA, 0, 0)
 
@@ -291,9 +382,76 @@ class Hud:
         self.mostra()
         return True
 
+    @property
+    def su_finestra(self) -> int:
+        """La finestra su cui è seduta (0 = sulla barra delle app)."""
+        return self._posatoio["hwnd"] if self._posatoio else 0
+
+    def c_e_posto(self, hwnd: int) -> bool:
+        """Sopra quella finestra ci sta seduta senza uscire dallo schermo?"""
+        if not self.figura or not ci_si_siede(hwnd):
+            return False
+        r, area = cornice(hwnd), self.area(hwnd)
+        testa = r.top - (self.figura.linea - self.figura.cima) * self._px(hwnd)
+        return testa >= area.top - 6 and r.right - r.left > self.figura.largo * self._px(hwnd) * 0.6
+
+    def siediti_su(self, hwnd: int, x: float = 0.8) -> bool:
+        """Si siede sul bordo di sopra di una finestra (che non si muove) e la segue. False se lì non c'è posto."""
+        if not self.c_e_posto(hwnd):
+            return False
+        verso = {"hwnd": hwnd, "x": min(0.95, max(0.05, x))}
+        self._azione = None
+        if self.visibile:
+            self._salto = {"t0": time.time(), "verso": verso}
+        else:
+            self._posatoio = verso
+            self.mostra()
+        return True
+
+    def torna_sulla_barra(self, subito: bool = False) -> bool:
+        """Lascia la finestra e torna sulla barra delle app (False se c'era già)."""
+        if not self._posatoio and not (self._salto and self._salto["verso"]):
+            return False
+        self._azione = None
+        if self.visibile and not subito:
+            self._salto = {"t0": time.time(), "verso": None}
+            return True
+        self._posatoio = self._salto = None
+        if self.hwnd and self.visibile:
+            user32.PostMessageW(self.hwnd, RIPOSIZIONA, 0, 0)
+        return True
+
+    def saluta(self) -> bool:
+        """Fa ciao con la mano (False senza figura o con i fotogrammi vecchi)."""
+        if not self.figura or "saluta" not in self.figura.pose:
+            return False
+        self._saluto = time.time() + (0 if self.visibile else COMPARSA)
+        self._ultimo_saluto = self._saluto
+        self.mostra()
+        return True
+
+    @property
+    def _frazione(self) -> float:
+        return self._posatoio["x"] if self._posatoio else self.x_frazione
+
+    @_frazione.setter
+    def _frazione(self, valore: float):
+        if self._posatoio:
+            self._posatoio["x"] = valore
+        else:
+            self.x_frazione = valore
+
+    def _corsia(self) -> tuple[int, int]:
+        """Da dove a dove può camminare: tutta la barra, o il bordo della finestra su cui sta."""
+        if self._posatoio:
+            r = cornice(self._posatoio["hwnd"])
+            return r.left, r.right
+        area = self.area()
+        return area.left, area.right
+
     def sposta(self, direzione: str, poi=None) -> bool:
         """«destra» / «sinistra» (un quarto di schermo), «centro», o «tutto a destra / tutto a sinistra»."""
-        x = self._azione["a"] if self._azione else self.x_frazione
+        x = self._azione["a"] if self._azione else self._frazione
         voluto = {"destra": x + 0.25, "sinistra": x - 0.25, "centro": 0.5, "tutto_destra": 0.95,
                   "tutto_sinistra": 0.05}.get(direzione, x)
         return self.cammina_verso(voluto, poi)
@@ -309,6 +467,7 @@ class Hud:
         centrata su di lei e dentro lo schermo. Le finestre a tutto schermo o ridotte a icona non si toccano."""
         if not self.figura or not hwnd or not user32.IsWindow(hwnd) or user32.IsZoomed(hwnd) or user32.IsIconic(hwnd):
             return False
+        self.torna_sulla_barra(subito=True)  # la finestra va sopra di lei: prima scende da dov'è seduta
         r = wintypes.RECT()
         user32.GetWindowRect(hwnd, ctypes.byref(r))
         largo, alto = r.right - r.left, r.bottom - r.top
@@ -339,7 +498,7 @@ class Hud:
         x = int(min(area.right - largo, max(area.left, cx - largo / 2)))
         y = int(min(area.bottom - alto, max(area.top, fondo - alto)))
         fatto = bool(user32.SetWindowPos(hwnd, 0, x, y, largo, alto, 0x0004 | 0x0010))
-        if fatto and self.figura and self.visibile:
+        if fatto and self.figura and self.visibile and not self.su_finestra:
             self.metti_sopra(hwnd)
         return fatto
 
@@ -358,28 +517,33 @@ class Hud:
         x, y, lato = self._posto(self.leggi_angolo())
         return x, y, lato, lato, self.leggi_angolo()
 
-    def area(self) -> wintypes.RECT:
-        """Lo schermo (senza la barra delle applicazioni) su cui sta l'icona."""
+    def area(self, hwnd: int = 0) -> wintypes.RECT:
+        """Lo schermo (senza la barra delle applicazioni) su cui sta l'icona, o quella finestra."""
         info = MONITORINFO(cbSize=ctypes.sizeof(MONITORINFO))
-        if self.hwnd and user32.GetMonitorInfoW(user32.MonitorFromWindow(self.hwnd, 2), ctypes.byref(info)):
+        hwnd = hwnd or self.hwnd
+        if hwnd and user32.GetMonitorInfoW(user32.MonitorFromWindow(hwnd, 2), ctypes.byref(info)):
             return info.rcWork
         area = wintypes.RECT()
         user32.SystemParametersInfoW(0x30, 0, ctypes.byref(area), 0)
         return area
 
     # dentro il filo dell'HUD
-    def _px(self) -> float:
+    def _px(self, hwnd: int = 0) -> float:
         """Fattore dai pixel dei fotogrammi ai pixel veri dello schermo (grandezza scelta × ingrandimento di Windows)."""
-        return self.scala * ((user32.GetDpiForWindow(self.hwnd) if self.hwnd else 96) / 96 or 1.0)
+        hwnd = hwnd or self.hwnd
+        return self.scala * ((user32.GetDpiForWindow(hwnd) if hwnd else 96) / 96 or 1.0)
 
     def _rettangolo_figura(self, frazione: float | None = None) -> tuple[int, int, int, int]:
         """Dove sta la finestra della figura: il bordo della barra (il basso dello spazio utile) passa per la riga
-        dei fotogrammi dove si siede; le gambe pendono davanti alla barra."""
-        area = self.area()
+        dei fotogrammi dove si siede; le gambe pendono davanti alla barra. Su una finestra, il suo bordo di sopra."""
+        posatoio = self._posatoio
+        area = self.area(posatoio["hwnd"] if posatoio else 0)
         w, h = self.figura.misura(self._px())
-        cx = area.left + (area.right - area.left) * (self.x_frazione if frazione is None else frazione)
+        sinistra, destra = self._corsia()
+        cx = sinistra + (destra - sinistra) * (self._frazione if frazione is None else frazione)
         x = int(min(area.right - w * 0.62, max(area.left - w * 0.38, cx - w / 2)))
-        y = int(area.bottom - self.figura.linea * self._px())
+        bordo = cornice(posatoio["hwnd"]).top if posatoio else area.bottom
+        y = int(bordo - self.figura.linea * self._px())
         return x, y, w, h
 
     def _salva(self):
@@ -427,6 +591,9 @@ class Hud:
                 if self.al_doppio_clic:
                     threading.Thread(target=self.al_doppio_clic, daemon=True).start()
                 return 0
+            if messaggio == WM_ENTERSIZEMOVE:
+                self._trascina = True
+                return 0
             if messaggio == WM_MOVING and self.figura:
                 # trascinata: solo lungo la barra (resta seduta sul bordo)
                 r = ctypes.cast(lparam, ctypes.POINTER(wintypes.RECT)).contents
@@ -438,11 +605,12 @@ class Hud:
                 self.ridimensiona(1.12 ** giri)
                 return 0
             if messaggio == WM_EXITSIZEMOVE:
+                self._trascina = False
                 if self.figura:
                     r = wintypes.RECT()
                     user32.GetWindowRect(self.hwnd, ctypes.byref(r))
-                    area = self.area()
-                    self.x_frazione = min(0.95, max(0.05, ((r.left + r.right) / 2 - area.left) / max(1, area.right - area.left)))
+                    sinistra, destra = self._corsia()
+                    self._frazione = min(0.95, max(0.05, ((r.left + r.right) / 2 - sinistra) / max(1, destra - sinistra)))
                     self._salva()
                     if self.allo_spostamento:  # il Visore e la finestra aperta la seguono
                         threading.Thread(target=self.allo_spostamento, args=("b",), daemon=True).start()
@@ -454,11 +622,13 @@ class Hud:
                 return 0
             if messaggio == RIPOSIZIONA:
                 if self.visibile:
-                    self._mostra()
+                    self._mostra(da_capo=False)
                 return 0
             if messaggio == NASCONDI:
-                user32.KillTimer(hwnd, 1)
-                user32.ShowWindow(hwnd, 0)
+                if self.figura and self.visibile:  # si dissolve; il disegno poi la nasconde
+                    self._sparisce = time.time()
+                else:
+                    self._via()
                 self.visibile = False
                 return 0
             if messaggio == WM_DESTROY:
@@ -468,11 +638,24 @@ class Hud:
             log.warning("HUD: %s", e)
         return user32.DefWindowProcW(hwnd, messaggio, wparam, lparam)
 
-    def _mostra(self):
+    def _via(self):
+        user32.KillTimer(self.hwnd, 1)
+        user32.ShowWindow(self.hwnd, 0)
+        self._sparisce = None
+
+    def _mostra(self, da_capo: bool = True):
+        self._sparisce = None
         if self.figura:
+            if self._posatoio and not ci_si_siede(self._posatoio["hwnd"]):
+                self._posatoio = None
             x, y, w, h = self._rettangolo_figura()
             user32.SetWindowPos(self.hwnd, -1, x, y, w, h, 0x0010)
-            self._comparsa, self._ultimo = 0.0, time.time()
+            adesso = time.time()
+            if da_capo:
+                self._comparsa = 0.0
+                if adesso - self._ultimo_saluto > SALUTO_OGNI and "saluta" in self.figura.pose:
+                    self._saluto = self._ultimo_saluto = adesso + COMPARSA
+            self._ultimo = adesso
             self._disegna(posizione=(x, y))
         else:
             x, y, lato = self._posto(self.leggi_angolo())
@@ -505,7 +688,24 @@ class Hud:
     def _disegna_figura(self, adesso: float, dt: float, posizione=None):
         """Sceglie la posa (seduta, parla, ascolta, pensa; oppure si alza, cammina, si risiede) e il fotogramma."""
         f = self.figura
-        self._comparsa = min(1.0, self._comparsa + dt * 2.2)
+        self._comparsa = min(1.0, self._comparsa + dt / COMPARSA)
+        k = self._comparsa
+        if self._sparisce:
+            k = min(k, 1 - (adesso - self._sparisce) / SPARIZIONE)
+            if k <= 0:
+                self._via()
+                return
+        elif self._salto:  # da un posto all'altro: si dissolve qui e si ricompone là
+            k = min(k, 1 - (adesso - self._salto["t0"]) / SPARIZIONE)
+            if k <= 0:
+                self._posatoio, self._salto, self._comparsa, k = self._salto["verso"], None, 0.0, 0.0
+                if self._posatoio and not ci_si_siede(self._posatoio["hwnd"]):
+                    self._posatoio = None
+                x, y, w, h = self._rettangolo_figura()
+                posizione = (x, y)
+                self._coperta = 0.0
+        elif self._posatoio:
+            posizione = self._segui_finestra(adesso) or posizione
         area = self.area()
         mezzo = (area.left + area.right) / 2
         azione = self._azione
@@ -514,20 +714,21 @@ class Hud:
             alzati, fps_a = f.pose["alzati"]
             durata_alzati = len(alzati) / fps_a
             if azione["fase"] == "alzati":
-                self._specchia = azione["a"] < self.x_frazione
+                self._specchia = azione["a"] < self._frazione
                 i = min(len(alzati) - 1, int(trascorso * fps_a))
                 nome = "alzati"
                 if trascorso >= durata_alzati:
                     azione.update(fase="cammina", t0=adesso)
             elif azione["fase"] == "cammina":
-                larghezza = max(1, area.right - area.left)
+                sinistra, destra = self._corsia()
+                larghezza = max(1, destra - sinistra)
                 passo = 150 * self._px() * dt / larghezza  # circa 150 pixel dei fotogrammi al secondo
-                differenza = azione["a"] - self.x_frazione
-                self.x_frazione += max(-passo, min(passo, differenza))
+                differenza = azione["a"] - self._frazione
+                self._frazione += max(-passo, min(passo, differenza))
                 self._specchia = differenza < 0
                 fotogrammi, fps = f.pose["cammina"]
                 nome, i = "cammina", int(trascorso * fps)
-                if abs(azione["a"] - self.x_frazione) < 1e-4:
+                if abs(azione["a"] - self._frazione) < 1e-4:
                     azione.update(fase="siediti", t0=adesso)
                 x, y, _, _ = self._rettangolo_figura()
                 posizione = (x, y)
@@ -541,19 +742,57 @@ class Hud:
                         threading.Thread(target=azione["poi"], daemon=True).start()
         else:
             nome = {"parla": "parla", "ascolto": "ascolta", "pensa": "pensa"}.get(self.stato_attuale, "seduta")
+            inizio = self._t0
+            if nome != "parla" and 0 <= adesso - self._saluto < 30 and self._dura("saluta", adesso - self._saluto):
+                nome, inizio = "saluta", self._saluto
+            elif nome == "seduta" and adesso > self._dondolo:  # ogni tanto dondola le gambe e si guarda intorno
+                if self._dura("dondola", adesso - self._dondolo):
+                    nome, inizio = "dondola", self._dondolo
+                else:
+                    self._dondolo = adesso + random.uniform(18, 45)
             fotogrammi, fps = f.pose[nome]
-            i = int((adesso - self._t0) * fps)
+            i = int((adesso - inizio) * fps)
             # seduta si gira verso il centro dello schermo
             r = wintypes.RECT()
             user32.GetWindowRect(self.hwnd, ctypes.byref(r))
             self._specchia = (r.left + r.right) / 2 > mezzo
         dati, w, h = f.fotogramma(nome, i, self._specchia, self._px())
+        dati = self._particelle(dati, w, h, k)
         p = wintypes.POINT()
         user32.GetCursorPos(ctypes.byref(p))
         r = wintypes.RECT()
         user32.GetWindowRect(self.hwnd, ctypes.byref(r))
         sopra = r.left <= p.x < r.right and r.top <= p.y < r.bottom
-        self._consegna(dati, w, h, int((255 if sopra else 235) * self._comparsa), posizione)
+        self._consegna(dati, w, h, 255 if sopra else 235, posizione)
+
+    def _dura(self, posa: str, trascorso: float) -> bool:
+        """Quella posa c'è e, cominciata da tanto così, non è ancora finita?"""
+        fotogrammi, fps = self.figura.pose.get(posa, ([], 1))
+        return bool(fotogrammi) and 0 <= trascorso < len(fotogrammi) / fps
+
+    def _segui_finestra(self, adesso: float) -> tuple[int, int] | None:
+        """Seduta su una finestra: la segue quando si muove; se si chiude, va a tutto schermo o resta coperta, torna
+        sulla barra."""
+        hwnd = self._posatoio["hwnd"]
+        if not ci_si_siede(hwnd):
+            self._salto = {"t0": adesso, "verso": None}
+            return None
+        x, y, w, _ = self._rettangolo_figura()
+        r = cornice(hwnd)
+        # appena di lato a lei (le sue gambe stanno davanti alla finestra)
+        di_lato = x - 8 if x - 8 > r.left else x + w + 8
+        davanti = user32.WindowFromPoint(wintypes.POINT(int(min(r.right - 4, di_lato)), r.top + 10))
+        if davanti and user32.GetAncestor(davanti, 2) == hwnd:
+            self._coperta = 0.0
+        elif not self._coperta:
+            self._coperta = adesso
+        elif adesso - self._coperta > 1.5:
+            self._salto = {"t0": adesso, "verso": None}
+        if self._trascina:
+            return None
+        q = wintypes.RECT()
+        user32.GetWindowRect(self.hwnd, ctypes.byref(q))
+        return (x, y) if (q.left, q.top) != (x, y) else None
 
     def _aggiorna(self, img: Image.Image, opacita: int, posizione=None):
         """Consegna l'immagine a Windows: colori "premoltiplicati" per la trasparenza, in ordine BGRA."""

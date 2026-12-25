@@ -399,6 +399,19 @@ export async function avviaAvatar(tela, { leggi, sprite = false } = {}) {
       p.add('head', 0.05, 0.03 * Math.sin(w), 0.14).add('spine', 0.03); e.happy = 0.15;
     } else if (nome === 'pensa') {   // guarda in su, verso la finestra che apre sopra di sé
       p.add('head', -0.32 + 0.03 * Math.sin(w), 0.06 * Math.sin(w), -0.08).add('neck', -0.08).add('chest', -0.04);
+    } else if (nome === 'saluta') {   // da seduta: alza il braccio e fa ciao
+      const k = campana(f, 0, 1), ciao = Math.sin(f * Math.PI * 7) * liscio(0.2, 0.35, f) * (1 - liscio(0.75, 0.9, f));
+      g.yaw = 0.6 - 0.75 * k;   // si gira verso chi guarda, se no il braccio resta nascosto dai capelli
+      p.add('rightUpperArm', -0.15 * k, 0, -2.0 * k).add('rightLowerArm', 0, -0.25 * k, -0.95 * k + 0.45 * ciao);
+      p.add('rightHand', 0, 0, 0.25 * ciao).add('rightShoulder', 0, 0, -0.14 * k);
+      p.add('head', 0, 0.05 * k, 0.1 * k).add('chest', 0, 0, 0.04 * k);
+      e.happy = 0.75 * k;
+    } else if (nome === 'dondola') {   // le gambe vanno avanti e indietro una alla volta, intanto si guarda intorno
+      const k = campana(f, 0, 1), d = Math.sin(3 * w);
+      p.add('rightLowerLeg', -0.34 * k * d).add('leftLowerLeg', 0.34 * k * d);
+      p.add('rightFoot', 0.12 * k * d).add('leftFoot', -0.12 * k * d);
+      p.add('head', -0.05 * k, 0.32 * k * Math.sin(w), 0.05 * k).add('spine', 0, 0.06 * k * Math.sin(w), 0);
+      e.happy = 0.3 * k;
     } else if (nome === 'cammina') {   // di tre quarti verso destra (verso sinistra la HUD specchia l'immagine)
       g.yaw = 1.1;
       const s = Math.sin(w), c = Math.cos(w);

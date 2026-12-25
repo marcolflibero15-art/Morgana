@@ -378,12 +378,23 @@ SCHEMI = [
                     "abbassa le tapparelle e spegni le luci» (nome = cinema, passi = i comandi, uno per voce, con le "
                     "sue parole); con nome uscita / notte / rientro / buongiorno la scena parte insieme a «sto "
                     "uscendo», «buonanotte», «sono tornato», «buongiorno» («quando esco spegni tutte le luci»). "
-                    "esegui: falla partire; elenca; togli. Nei passi solo casa, musica, volume, app, siti, timer: "
-                    "quelli che non si possono fare li dice lei.",
+                    "esegui: falla partire; elenca; togli. Può partire da sola con un gioco o a un'ora (campo quando: «quando apro "
+                    "Dead by Daylight metti la playlist e silenzia Discord»). Nei passi solo casa, musica, volume, app, siti, "
+                    "timer, «silenzia Discord», «volume di Spotify al 30», «aspetta 5 secondi», «registra con OBS», «vai in "
+                    "diretta con OBS», «di' «Siamo in diretta»»: quelli che non si possono fare li dice lei.",
            {"azione": {"type": "string", "enum": ["crea", "esegui", "elenca", "togli"]},
             "nome": {**S, "description": "obbligatorio: il nome, es. «cinema» per «modalità cinema», «uscita» per "
                                          "«quando esco»"},
+            "quando": {**S, "description": "solo se deve partire da sola: «apro <gioco>», «apro un gioco», «chiudo il gioco», "
+                                           "«alle 21:30», «ogni sera alle 23»"},
             "passi": {"type": "array", "items": S}}, ["azione", "nome"])),
+    (2, _f("giochi", "I videogiochi dell'utente sul PC. elenco = quali ha, ore giocate, ultima volta, appunti sulla sua partita; "
+                     "proponi = a cosa giocare; annota = segna una cosa duratura della sua partita (build, livello, capitolo) nel quaderno "
+                     "di quel gioco; aiuto = una domanda sul gioco che ha aperto adesso (la risposta compare sopra il gioco); clip = l'ultima "
+                     "registrazione. Per avviare un gioco: computer apri_app.",
+           {"azione": {"type": "string", "enum": ["elenco", "proponi", "annota", "aiuto", "clip"]},
+            "gioco": {**S, "description": "il nome del gioco, se lo dice"},
+            "testo": {**S, "description": "per annota: la nota; per aiuto: la domanda"}}, ["azione"])),
     (1, _f("memoria", "Memoria a lungo termine sull'utente: ricorda SOLO fatti duraturi su di lui (gusti, persone, "
                       "progetti, abitudini), MAI richieste del momento, comandi o impostazioni di Morgana; "
                       "dimentica su richiesta; elenca cosa sai («cosa sai di me?»). cancella_conversazioni: «cancella le conversazioni "
@@ -825,11 +836,12 @@ SCHEMI = [
     (0, _f("barra", "La tua figura piccola in 3D seduta sulla barra delle app di Windows (compare quando ti chiamano "
                     "e Morgana è in sottofondo): destra / sinistra = ti alzi e cammini lungo la barra da quella parte "
                     "(un quarto di schermo), centro, tutto_destra / tutto_sinistra = fino in fondo; la finestra che "
-                    "hai aperto ti segue e si rimette sopra di te. piu_grande / piu_piccola = cambi grandezza. Usalo "
+                    "hai aperto ti segue e si rimette sopra di te. piu_grande / piu_piccola = cambi grandezza; siediti = ti siedi sul bordo della finestra davanti e la segui, barra = torni giù, saluta = fai ciao. Usalo "
                     "SEMPRE (non computer) quando ti chiede di spostarti o di spostare «la HUD» a destra, a sinistra, "
                     "al centro o nell'angolo, anche dentro una richiesta con altro («apri Steam e spostati a destra»: "
                     "prima apri, poi barra).",
            {"azione": {"type": "string", "enum": ["destra", "sinistra", "centro", "tutto_destra", "tutto_sinistra",
+                    "siediti", "barra", "saluta",
                                                   "piu_grande", "piu_piccola"]}}, ["azione"])),
     (1, _f("stato_app", "Lo stato dei programmi sul PC, anche quando l'utente te lo chiede dal telefono: download e "
                         "aggiornamenti di Steam (a che punto sono, velocità, quanto manca, in coda o in pausa), e quali "
@@ -997,6 +1009,7 @@ INDIZI = [
     ("quiz", r"interroga|quiz|domande su|verific|esame|ripass|test su|mettimi alla prova"),
     ("cucina", r"cucin|ricett|preparo|prepar|cosa mangio|cena|pranzo|ingredient|frigo|forno|pasta|piatto|dolce|torta"),
     ("partita", r"partit|gioc|giocat|allenator|coach|analizz|resoconto|dead by|phasmo|resident|spider"),
+    ("giochi", r"\bgioc|videogioc|\bclip\b|registrazion|\bbuild\b|\bboss\b|steam|epic games"),
     ("approfondisci", r"spieg|cos [eè]|che cos|cosa sono|come funzion|perch[eé]|come si (fa|calcol|risolv|usa|fanno)|"
                       r"passo (per|dopo) passo|procediment|ricerc|approfond|analizz|analisi|confront|differenz|"
                       r"pro e contro|vantagg|svantagg|meglio .+ o |concett|teori|formul|significa|capire|insegn|"
@@ -1077,7 +1090,7 @@ FASI = {
     "memoria": "🧠 Guardo nella memoria", "salute": "💜 Controllo la salute", "promemoria": "⏰ Sistemo i promemoria", "scadenze": "⏳ Guardo le scadenze",
     "sistema": "🖥️ Controllo il PC", "posta": "📧 Guardo la posta", "computer": "🪄 Uso il PC",
     "messaggio": "💬 Preparo il messaggio", "telefono": "📲 Uso il telefono", "visore": "🪟 Preparo il visore",
-    "partita": "🎮 Guardo la partita", "guarda_schermo": "👁️ Guardo lo schermo", "file": "📁 Cerco tra i file",
+    "partita": "🎮 Guardo la partita", "giochi": "🎮 Guardo i tuoi giochi", "guarda_schermo": "👁️ Guardo lo schermo", "file": "📁 Cerco tra i file",
     "laboratorio": "🧪 Calcolo nel laboratorio", "sorveglia": "👁️ Imposto la sorveglianza", "liste": "📋 Aggiorno le liste",
     "appunti": "📋 Leggo gli appunti", "musica": "🎵 Sistemo la musica", "trading": "📈 Controllo il trading",
     "lol": "🎮 Analizzo la partita", "spese": "💶 Controllo le spese", "diario": "📔 Apro il diario",
@@ -1657,6 +1670,32 @@ async def _novita(a, ctx):
     return "Novità di oggi per l'utente (dal web):\n" + "\n".join(f"- [{r['tema']}] {r['testo']} ({r['fonte']})" for r in righe)
 
 
+async def _giochi(a, ctx):
+    from . import comandi_rapidi, gioco_aiuto, libreria_giochi
+
+    azione, gioco, testo = a.get("azione") or "elenco", (a.get("gioco") or "").strip(), (a.get("testo") or "").strip()
+    if azione == "elenco":
+        return await asyncio.to_thread(libreria_giochi.riassunto)
+    if azione == "proponi":
+        r = await comandi_rapidi.esegui("gioco_proponi", "a cosa gioco", ctx)
+        if isinstance(r, dict):
+            ctx.ui.extend(r["ui"])
+            r = r["testo"]
+        return r or "Non trovo giochi installati."
+    if azione == "clip":
+        return await comandi_rapidi.esegui("clip", "trova l ultima clip" + (f" di {comandi_rapidi.pulisci(gioco)}" if gioco else ""), ctx) or "Nessuna registrazione."
+    nomi = [g["nome"] for g in await asyncio.to_thread(libreria_giochi.elenco)]
+    aperto = gioco_aiuto.gioco_adesso()
+    nome = next((n for n in nomi if gioco and gioco.lower() in n.lower()), "") or (aperto if not gioco else "")
+    if azione == "annota":
+        if not nome:
+            return "NON FATTO: non so di quale gioco parli: chiedilo."
+        return f"Segnato nel quaderno di {nome}." if libreria_giochi.annota(nome, testo) else "NON FATTO: manca cosa segnare."
+    if not aperto:
+        return "NON FATTO: nessun gioco aperto adesso. Rispondi con cerca_web."
+    return await gioco_aiuto.rispondi(testo or ctx.richiesta, ctx.canale) or "NON FATTO: rispondi con cerca_web."
+
+
 async def _scena(a, ctx):
     from . import permessi, scene
 
@@ -1692,7 +1731,8 @@ async def _scena(a, ctx):
     frase = (getattr(ctx, "richiesta", "") or "")
     if not passi and nome and nome.lower() in frase.lower():  # senza passi: quello che segue il nome nella frase
         passi = scene.dividi(frase[frase.lower().index(nome.lower()) + len(nome):].strip(" ,:.;"))
-    esito = scene.crea(nome, passi)
+    quando = scene.leggi_quando(a.get("quando") or "") or scene.leggi_quando(frase)
+    esito = scene.crea(nome or (quando or {}).get("gioco") or "gioco", passi, quando)
     if esito.get("troppe"):
         return f"NON FATTO: ci sono già {scene.MAX_SCENE} scene: chiedi quale togliere."
     if not esito["passi"]:
@@ -1703,6 +1743,8 @@ async def _scena(a, ctx):
     quando = {"uscita": "parte quando dici «sto uscendo»", "rientro": "parte quando dici «sono tornato»",
               "notte": "parte con la buonanotte", "buongiorno": "parte con il buongiorno"}.get(
         k, f"si attiva dicendo «modalità {k}»")
+    if esito.get("quando"):
+        quando = f"parte da sola {scene.quando_a_parole(esito['quando'])}"
     testo = f"Scena salvata ({quando}): " + ", ".join(esito["passi"]) + "."
     if esito["scartati"]:
         testo += " Questi passi non li posso fare da sola e li ho lasciati fuori: " + ", ".join(esito["scartati"]) + "."
@@ -3414,7 +3456,13 @@ async def _barra(a, ctx):
     if not figura_barra:
         return "NON FATTO: la figura sulla barra c'è solo nel programma sul PC."
     fatto = await asyncio.to_thread(figura_barra, azione)
-    if not fatto:
+    if azione in ("siediti", "barra", "saluta") and fatto != "senza_figura":
+        return {"fatto": {"siediti": "Fatto: sei seduta sul bordo della finestra davanti e la segui.",
+                          "barra": "Fatto: sei tornata sulla barra.", "saluta": "Fatto: saluti con la mano."}[azione],
+                "senza_finestra": "NON FATTO: non c'è una finestra aperta su cui sederti.",
+                "senza_posto": "NON FATTO: quella finestra è a tutto schermo o arriva in cima, sopra non c'è posto.",
+                "gia_qui": "Eri già lì."}.get(fatto, "NON FATTO.")
+    if not fatto or fatto == "senza_figura":
         return ("NON FATTO: per stare sulla barra delle app serve il corpo 3D (web\\volto\\morgana.vrm). Diglielo con "
                 "naturalezza.")
     return {"piu_grande": "Fatto: sei un po' più grande.", "piu_piccola": "Fatto: sei un po' più piccola."}.get(

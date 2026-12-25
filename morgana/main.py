@@ -24,10 +24,10 @@ from fastapi import FastAPI, File, Form, Request, UploadFile, WebSocket, WebSock
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 
-from . import (aggiornamenti_pc, app_necessarie, app_su_misura, apprendimento, approvazioni, crescita, dispositivo, arrivi, ascolto, aspetto, avvisi, capacita, cellulare, cervello,
+from . import (aggiornamenti_pc, app_necessarie, app_su_misura, apprendimento, approvazioni, crescita, dispositivo, arrivi, ascolto, aspetto, avvisi, capacita, carattere, cellulare, cervello,
                chiavi, codice_pc, conoscenze, github_rilasci,
                casa_marche, casa_regole, casa_voce, documenti, domotica,
-               giochi_attivi, permessi,
+               gioco_aiuto, giochi_attivi, libreria_giochi, permessi,
                comandi_rapidi,
                computer, concentrazione, config, creativita, cucina, diario, lettura, interprete, llm, lol, memoria, migliorie,
                modello_leggero,
@@ -470,6 +470,9 @@ async def ciclo_vita(app: FastAPI):
         # chiude da solo dopo 10 minuti senza lavoro
         # modalità gioco: durante le partite la scheda video è del gioco (morgana/giochi_attivi.py)
         asyncio.create_task(_sicuro(giochi_attivi.ciclo(), "modalità gioco")),
+        # accanto all'utente mentre gioca: il tasto rapido e le risposte sopra il gioco (morgana/gioco_aiuto.py)
+        asyncio.create_task(_sicuro(gioco_aiuto.ciclo(), "aiuto nei giochi")),
+        asyncio.create_task(_sicuro(scene.ciclo(), "scene a un'ora precisa")),
         # la pagina «INSTALLA SU UN ALTRO PC.html» resta uguale alla lista delle app (morgana/app_necessarie.py)
         asyncio.create_task(_sicuro(asyncio.to_thread(app_necessarie.scrivi_pagina), "pagina delle app")),
     ]
@@ -1034,12 +1037,21 @@ comandi_rapidi.video_numero = _video_numero
 # la figura 3D seduta sulla barra delle app (vedi app.py): cammina e cambia grandezza; False se non c'è
 comandi_rapidi.hud_sposta = lambda dove: bool(finestra.get("hud_sposta") and finestra["hud_sposta"](dove))
 comandi_rapidi.hud_grandezza = lambda f: bool(finestra.get("hud_grandezza") and finestra["hud_grandezza"](f))
+comandi_rapidi.hud_azione = lambda cosa, app="": (finestra["hud_azione"](cosa, app) if finestra.get("hud_azione")
+                                                 else "senza_figura")
 comandi_rapidi.finestra_misura = lambda h, f: bool(finestra.get("finestra_misura") and finestra["finestra_misura"](h, f))
 # «spostati sull'altro schermo»: senza la finestra dell'app (Morgana nel browser) non c'è niente da spostare
 comandi_rapidi.sposta_su_schermo = lambda h, q: (finestra["sposta_su_schermo"](h, q) if finestra.get("sposta_su_schermo")
                                                  else {"ok": False})
-strumenti.figura_barra = lambda azione: (comandi_rapidi.hud_grandezza(1.25 if azione == "piu_grande" else 0.8)
-                                          if azione.startswith("piu_") else comandi_rapidi.hud_sposta(azione))
+def _figura_barra(azione: str):
+    if azione.startswith("piu_"):
+        return comandi_rapidi.hud_grandezza(1.25 if azione == "piu_grande" else 0.8)
+    if azione in ("siediti", "barra", "saluta"):
+        return comandi_rapidi.hud_azione(azione)
+    return comandi_rapidi.hud_sposta(azione)
+
+
+strumenti.figura_barra = _figura_barra
 voce.diretta_iniziata = lettura.iniziato  # la lettura ad alta voce sa a che paragrafo è arrivata
 
 
@@ -1206,6 +1218,8 @@ async def gestisci_frase(audio, per_me: bool = False):
     forse_non_per_me = not ascolto.nome_in_chiamata(testo) if not conversazione else not ascolto.contiene_parola(testo)
     if forse_non_per_me and (per_me or (conversazione and not interpretando and _continua_il_discorso(testo, chi))):
         forse_non_per_me = False
+    if gioco_aiuto.arrivata_una_frase():  # ha premuto il tasto sopra il gioco: è per lei
+        forse_non_per_me = False
     testo = _togli_parola_attivazione(testo)
     # una voce che non conosce, in una frase vera: se la ricorda, e dopo qualche volta chiede come si chiama
     voce_nuova = None
@@ -1221,9 +1235,12 @@ async def gestisci_frase(audio, per_me: bool = False):
     t_risposta = time.time()
     if risposta.get("silenzio"):
         log.info("Non era rivolta a me: resto zitta (%.1fs)", t_risposta - t_pensa)
+        gioco_aiuto.lascia_stare()
         orecchio.occupata_fino = 0.0
         await avvisi.invia_al_pc({"tipo": "ascolto", "stato": "riposo"})
         return
+    if not risposta.get("aiuto_gioco"):  # con un gioco davanti la risposta si legge anche sopra il gioco
+        gioco_aiuto.dice(risposta.get("testo") or "")
     if risposta.get("rapido") in comandi_rapidi.MUSICALI:  # musica/volume: la musica torna su appena ha risposto
         orecchio.conversazione_breve = True
     await _smista_ui(risposta)  # finestra intera se è aperta, Visore se Morgana è in sottofondo
@@ -2701,6 +2718,37 @@ async def api_cambia_interfaccia(dati: dict):
     return await api_interfaccia()
 
 
+@app.get("/api/carattere")
+async def api_carattere():
+    return carattere.tutto()
+
+
+@app.post("/api/carattere")
+async def api_cambia_carattere(dati: dict):
+    """Come parla (modo, lunghezza, due righe scritte da lui) oppure uno stile pronto: tema e carattere insieme."""
+    stile = carattere.STILI.get(dati.get("stile"))
+    if stile:
+        carattere.imposta(modo=stile[1]["modo"], lunghezza=stile[1]["lunghezza"])
+        aspetto.aggiorna(tema=stile[1]["tema"])
+        await _avvisa_interfaccia()
+    else:
+        carattere.imposta(**{k: dati[k] for k in ("modo", "lunghezza", "regole") if isinstance(dati.get(k), str)})
+    return carattere.tutto()
+
+
+@app.get("/api/timer")
+async def api_timer():
+    """I timer in corso, per gli anelli nella pagina."""
+    return {"adesso": time.time(), "timer": gioco_aiuto.timer_attivi()}
+
+
+@app.delete("/api/timer/{ident}")
+async def api_ferma_timer(ident: int):
+    if any(t["id"] == ident for t in gioco_aiuto.timer_attivi()):
+        memoria.cancella_impegno(ident)
+    return await api_timer()
+
+
 # --- Le migliorie: i pezzi che Morgana aggiunge alla sua finestra quando glieli chiedi (vedi migliorie.py) ----------------
 @app.get("/api/migliorie")
 async def api_migliorie():
@@ -2924,6 +2972,42 @@ async def api_casa_ponte(dati: dict):
     except Exception as e:  # noqa: BLE001
         log.info("Ponte %s non collegato: %s", tipo, type(e).__name__)
         return {"errore": f"{casa_marche.NOMI[tipo]} non risponde: è acceso e collegato alla stessa rete del PC?"}
+
+
+@app.get("/api/scene")
+async def api_scene():
+    """Il pannello 🧩 Scene: quelle salvate a blocchi, quelle pronte, i giochi che le possono far partire."""
+    giochi = await asyncio.to_thread(_giochi_installati)
+    return {"scene": scene.elenco(), "giochi": giochi, "giorni": scene.GIORNI_DETTI, "massimo": scene.MAX_PASSI,
+            "modelli": [{**m, "blocchi": [scene.blocco(p) for p in m["passi"]], "quando_testo": scene.quando_a_parole(m["quando"])} for m in scene.MODELLI]}
+
+
+@app.post("/api/scene")
+async def api_cambia_scene(dati: dict):
+    """Dal pannello: capisci (che blocco è questo passo?), salva, accendi/spegni, togli, prova."""
+    azione, nome = dati.get("azione"), str(dati.get("nome") or "").strip()[:40]
+    if azione == "capisci":
+        return {"blocchi": [scene.blocco(p) for p in scene.dividi(str(dati.get("testo") or "")[:400])]}
+    if azione == "salva":
+        passi = [str(p)[:200] for p in dati.get("passi") or [] if str(p).strip()]
+        if not nome or not passi:
+            return {"errore": "Servono un nome e almeno un blocco."}
+        esito = scene.crea(nome, passi, dati.get("quando"), al_posto_di=str(dati.get("chiave") or ""))
+        if esito.get("troppe"):
+            return {"errore": f"Ci sono già {scene.MAX_SCENE} scene: togline una."}
+        if not esito["passi"]:
+            return {"errore": "Nessuno di questi blocchi si può fare da solo."}
+        await _casa_cambiata()
+        return {**await api_scene(), "scartati": esito["scartati"], "chiave": esito["chiave"]}
+    if azione == "accendi":
+        scene.accendi(nome, bool(dati.get("si")))
+    elif azione == "togli":
+        scene.togli(nome)
+    elif azione == "prova":
+        testo = await scene.esegui(nome, strumenti.Contesto("pc", config.NOME_UTENTE, "proprietario"))
+        return {"testo": testo}
+    await _casa_cambiata()
+    return await api_scene()
 
 
 @app.post("/api/casa/scena")
@@ -3731,7 +3815,55 @@ async def api_giochi():
                   "aspetta": partita_modulo.attiva() and not s.get("pid"),
                   "minuti": int((time.time() - s["inizio"]) // 60) if s.get("inizio") and partita_modulo.attiva() else 0}
     return {"allenatore": allenatore, "giochi": await asyncio.to_thread(_giochi_installati),
+            "libreria": await asyncio.to_thread(libreria_giochi.elenco), "aiuto": gioco_aiuto.stato(),
             "analisi": _analisi_salvate(), "lol": lol.tabellone(await lol.leggi_partita())}
+
+
+@app.get("/api/giochi/immagine/{cosa}/{ident}")
+async def api_immagine_gioco(cosa: str, ident: str):
+    """La copertina, lo sfondo o il titolo disegnato di un gioco di Steam (dai file che Steam ha già sul PC)."""
+    f = await asyncio.to_thread(libreria_giochi.immagine_steam, ident, cosa)
+    if not f:
+        return JSONResponse({"errore": "nessuna immagine"}, status_code=404)
+    return FileResponse(f, headers={"Cache-Control": "max-age=86400"})
+
+
+@app.get("/api/giochi/icona")
+async def api_icona_gioco(gioco: str):
+    f = await asyncio.to_thread(libreria_giochi.icona, gioco)
+    if not f:
+        return JSONResponse({"errore": "nessuna icona"}, status_code=404)
+    return FileResponse(f, headers={"Cache-Control": "max-age=86400"})
+
+
+@app.get("/api/giochi/quaderno")
+async def api_quaderno_gioco(gioco: str):
+    return await asyncio.to_thread(libreria_giochi.quaderno, gioco)
+
+
+@app.post("/api/giochi/quaderno")
+async def api_cambia_quaderno(dati: dict):
+    """Gli appunti su un gioco: aggiungi o togli una riga; le anticipazioni della storia sì o no."""
+    gioco = str(dati.get("gioco") or "").strip()[:80]
+    if not gioco:
+        return {"errore": "Quale gioco?"}
+    if dati.get("aggiungi"):
+        libreria_giochi.annota(gioco, str(dati["aggiungi"]))
+    if dati.get("togli"):
+        libreria_giochi.togli_nota(gioco, str(dati["togli"]))
+    if isinstance(dati.get("anticipazioni"), bool):
+        libreria_giochi.anticipazioni(gioco, dati["anticipazioni"])
+    return libreria_giochi.quaderno(gioco)
+
+
+@app.post("/api/giochi/aiuto")
+async def api_aiuto_giochi(dati: dict):
+    """Le preferenze del riquadro sopra il gioco (tasto, voce, lato, consigli da sola) e «fammi vedere com'è»."""
+    if dati.get("prova"):
+        gioco_aiuto.esempio()
+        return gioco_aiuto.stato()
+    gioco_aiuto.imposta(**{k: v for k, v in dati.items() if k in gioco_aiuto.PREDEFINITE})
+    return gioco_aiuto.stato()
 
 
 @app.get("/api/giochi/analisi/{ident}")
