@@ -1986,7 +1986,7 @@ const OPZIONI_OLOGRAMMA = {  // aperta con un comando: il laboratorio, i pezzi, 
   indossa: { modello: 'braccio', stile: 'laboratorio', indossa: 'braccio' }, mano_robotica: { mano: '1' },
   componi: { vista: 'componi' }, esploso: { vista: 'componi' }, smonta: { vista: 'smonta' }, avvicina: { zoom: '2.5' },
   telefono: { fotocamera: 'telefono' }, taglia: { vista: 'componi', taglia: '1' },
-  vetrina: { vetrina: '1' }, fila: { vista: 'componi', fila: '1' },
+  vetrina: { vetrina: '1' }, fila: { vista: 'componi', fila: '1' }, colori: { stile: 'colori' },
   passo: { vista: 'componi', passo: '1' }, dividi: { vista: 'componi', dividi: '1' }, nomi: { vista: 'componi', nomi: '1' },
 };
 // con l'ologramma già aperto il comando va alla pagina aperta: niente ripartenza da capo, resta quello che si stava facendo
@@ -1996,7 +1996,7 @@ const COMANDI_OLOGRAMMA = {
   pezzi: [{ tipo: 'pezzi' }], laboratorio: [{ tipo: 'stile', valore: 'laboratorio' }, { tipo: 'pezzi' }],
   indossa: [{ tipo: 'indossa' }], mano_robotica: [{ tipo: 'mano_robotica' }],
   telefono: [{ tipo: 'fotocamera_telefono' }], taglia: [{ tipo: 'taglia' }],
-  vetrina: [{ tipo: 'vetrina' }], fila: [{ tipo: 'fila' }],
+  vetrina: [{ tipo: 'vetrina' }], fila: [{ tipo: 'fila' }], colori: [{ tipo: 'stile', valore: 'colori' }],
   passo: [{ tipo: 'passo' }], dividi: [{ tipo: 'dividi' }], nomi: [{ tipo: 'nomi' }],
 };
 function apriOlogramma(modello, opzione, pezzo) {

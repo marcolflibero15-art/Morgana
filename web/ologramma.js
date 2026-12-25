@@ -10,7 +10,7 @@ import { STLLoader } from 'three/addons/loaders/STLLoader.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { OBJLoader } from 'three/addons/loaders/OBJLoader.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { saldaVertici, spigoliVivi, leggiLeggero } from './maglia.js';
+import { saldaVertici, spigoliVivi, leggiLeggero, normaliMorbide } from './maglia.js';
 import { lisciatoreMani, previsore, ritmo, scia, VIDEO_MANI, VIDEO_TELEFONO } from './mani_lisce.js';
 import { lettoreGesti } from './gesti_mani.js';
 import { capisciMani, giroDelPolso, scriviParole } from './intenzioni_mani.js';
@@ -41,6 +41,9 @@ const salvaL = (k, v) => { try { localStorage.setItem(k, v); } catch { /* memori
 const STILI = {
   scansione: { nome: '🔷 Scansione', titolo: 'SCANSIONE', a: '#0ea5e9', b: '#a5f3fc',
                anelli: ['#7dd3fc', '#0284c7', '#bae6fd', '#38bdf8'], cono: '#4cc3ff', linee: false, tavolo: false, righe: true },
+  // la scansione con i colori veri del modello (quelli dell'immagine da cui è nato, o dei suoi pezzi), fatti di luce
+  colori: { nome: '🎨 Colori veri', titolo: 'A COLORI', a: '#0ea5e9', b: '#a5f3fc',
+            anelli: ['#7dd3fc', '#0284c7', '#bae6fd', '#38bdf8'], cono: '#4cc3ff', linee: false, tavolo: false, righe: true, dipinta: true },
   olografico: { nome: '✦ Olografico', titolo: 'OLOGRAMMA', a: '#22d3ee', b: '#e879f9',
                 anelli: ['#67e8f9', '#a855f7', '#f0abfc', '#22d3ee'], cono: '#66d9ff', linee: false, tavolo: false },
   laboratorio: { nome: '🟩 Laboratorio', titolo: 'LABORATORIO', a: '#22c55e', b: '#d9f99d',
@@ -241,6 +244,10 @@ function nuovoMaterialeLinee() {
 // leggero tremolio, e quando il modello arriva si costruisce dal basso verso l'alto («comparsa», con la riga accesa
 // sul fronte). Le righe stanno ferme sul modello (seguono la sua altezza), non sullo schermo. Ogni tanto il segnale
 // «salta»: una fascia sottile si accende e le sue righe scivolano per un attimo.
+// La forma si legge dalla luce: una lampada in alto a sinistra di chi guarda schiarisce le parti rivolte verso di lei, gli
+// incavi restano scuri e i rilievi piccoli (una bocca, una piega, una cucitura) si accendono sul filo. Sulle facce
+// piatte verso l'alto le righe orizzontali non passano (sarebbe tutta una riga sola): lì vanno di traverso.
+// «dipinta» = 1: ogni punto ha il suo colore vero (quello dell'immagine da cui è nato), fatto di luce.
 // «riflesso» = 1: la stessa pelle capovolta sotto il pavimento (vedi materialeRiflesso), tenue e che svanisce scendendo;
 // «specchio» = come è girata la figura, per sapere quanto ogni punto sta sopra il pavimento
 const RIGHE = 60.0;  // righe per unità di altezza: circa 95 su tutta la figura
@@ -250,12 +257,13 @@ function nuovoMaterialePelle() {
     extensions: { derivatives: true },
     uniforms: { tempo: { value: 0 }, colA: { value: new THREE.Color() }, colB: { value: new THREE.Color() }, opacita: { value: 0.08 },
                 quota: { value: 0 }, scelta: { value: 0 }, righe: { value: 0 }, comparsa: { value: 1.15 },
-                riflesso: { value: 0 }, specchio: { value: new THREE.Matrix4() },
+                riflesso: { value: 0 }, specchio: { value: new THREE.Matrix4() }, dipinta: { value: 0 },
                 centro: { value: new THREE.Vector3(0, ALTEZZA / 2, 0) }, ampiezza: { value: ALTEZZA * 0.6 } },
     vertexShader: `
+      attribute vec3 tinta;
       uniform float tempo, quota, ampiezza; uniform mat4 specchio; uniform vec3 centro;
-      varying float vAlto; varying float vLuce; varying float vBordo; varying float vY; varying float vSotto; varying float vRaggio;
-      varying float vVicino;
+      varying float vAlto; varying float vLuce; varying vec3 vN; varying vec3 vOcchio; varying float vY; varying float vSotto; varying float vRaggio;
+      varying float vVicino; varying float vPiano; varying float vTraverso; varying vec3 vTinta;
       void main() {
         vY = position.y + quota;
         vAlto = clamp(vY / ${ALTEZZA.toFixed(2)}, 0.0, 1.0);
@@ -265,22 +273,31 @@ function nuovoMaterialePelle() {
         vec4 mv = modelViewMatrix * vec4(position, 1.0);
         // la profondità: le parti più vicine all'occhio un po' più accese, quelle in fondo più tenui
         vVicino = clamp(((modelViewMatrix * vec4(centro, 1.0)).z - mv.z) / -ampiezza, -1.0, 1.0);
-        vec3 n = normalize(normalMatrix * normal);
-        vBordo = pow(1.0 - abs(dot(n, normalize(-mv.xyz))), 2.0);
+        vN = normalMatrix * normal; vOcchio = -mv.xyz; vTinta = tinta;
+        vPiano = abs(normal.y); vTraverso = position.x * 0.5 + position.z * 0.866;
         gl_Position = projectionMatrix * mv;
       }`,
     fragmentShader: `
-      uniform vec3 colA, colB; uniform float opacita, scelta, tempo, righe, comparsa, riflesso;
-      varying float vAlto; varying float vLuce; varying float vBordo; varying float vY; varying float vSotto; varying float vRaggio;
-      varying float vVicino;
+      uniform vec3 colA, colB; uniform float opacita, scelta, tempo, righe, comparsa, riflesso, dipinta;
+      varying float vAlto; varying float vLuce; varying vec3 vN; varying vec3 vOcchio; varying float vY; varying float vSotto; varying float vRaggio;
+      varying float vVicino; varying float vPiano; varying float vTraverso; varying vec3 vTinta;
       void main() {
         float altoVero = vY / ${ALTEZZA.toFixed(2)};
         if (righe > 0.5 && altoVero > comparsa) discard;
         if (riflesso > 0.5 && vSotto < 0.0) discard;
-        vec3 col = mix(colA, colB, vAlto);${SCELTA_GLSL}
+        vec3 n = normalize(vN), occhio = normalize(vOcchio);
+        float verso = dot(n, occhio);
+        if (verso < 0.0) { n = -n; verso = -verso; }
+        float vBordo = (1.0 - verso) * (1.0 - verso);
+        // il rilievo: la lampada, la luce che rimbalza dal pavimento, e il filo acceso dove la superficie piega in fretta
+        float lampada = max(0.0, dot(n, normalize(vec3(-0.45, 0.7, 0.62)))), rimbalzo = max(0.0, -n.y) * 0.25;
+        float forma = 0.16 + lampada * lampada * 0.5 + lampada * 0.52 + rimbalzo;
+        vec3 piega = fwidth(n);
+        float filo = smoothstep(0.22, 0.9, piega.x + piega.y + piega.z) * (1.0 - smoothstep(0.55, 0.95, 1.0 - verso));
+        vec3 col = mix(mix(colA, colB, vAlto), vTinta, dipinta);${SCELTA_GLSL}
         // a righe il pezzo scelto resta di luce (appena più caldo), non diventa bianco
         forza = mix(forza, 1.0 + su * 0.2 - giu * 0.4, righe);
-        col = mix(col, mix(mix(colA, colB, vAlto), vec3(1.0, 0.93, 0.62), su * 0.16), righe);
+        col = mix(col, mix(mix(mix(colA, colB, vAlto), vTinta, dipinta), vec3(1.0, 0.93, 0.62), su * 0.16), righe);
         float velo = opacita * (0.35 + vBordo * 1.4 + vLuce * 0.7);
         // il segnale che salta: sei volte al secondo si tira a sorte, circa una volta ogni due secondi e mezzo tocca
         float scatto = floor(tempo * 6.0);
@@ -290,11 +307,17 @@ function nuovoMaterialePelle() {
         float r = vY * ${RIGHE.toFixed(1)} + disturbo * 0.5, aa = fwidth(r), d = abs(fract(r) - 0.5);
         float riga = 1.0 - smoothstep(0.22 - aa, 0.22 + aa, d);
         riga = mix(riga, 0.44, smoothstep(0.2, 0.5, aa));
+        float r2 = vTraverso * ${RIGHE.toFixed(1)}, a2 = fwidth(r2), d2 = abs(fract(r2) - 0.5);
+        float riga2 = mix(1.0 - smoothstep(0.22 - a2, 0.22 + a2, d2), 0.44, smoothstep(0.2, 0.5, a2));
+        riga = mix(riga, riga2, smoothstep(0.90, 0.985, vPiano));
         float fronte = righe * (1.0 - smoothstep(0.0, 0.025, comparsa - altoVero));
         float tremolio = 0.92 + 0.08 * sin(tempo * 31.0 + vY * 2.0);
-        float scansione = opacita * (0.06 + riga * 0.42 + vBordo * 0.95 + vLuce * 0.6 + disturbo * 0.5) * tremolio
+        float corpo = mix((0.07 + riga * 0.62) * forma, (0.34 + riga * 0.5) * (0.35 + forma * 0.75), dipinta);
+        float scansione = opacita * (corpo + vBordo * mix(0.95, 0.5, dipinta) + filo * mix(0.5, 0.22, dipinta) + vLuce * 0.6 + disturbo * 0.5) * tremolio
                           * (1.0 + vVicino * 0.3);
-        col += vec3(0.55) * vLuce * righe + vec3(0.9) * fronte + vec3(0.35) * disturbo;
+        // il bordo resta della luce dell'ologramma anche quando la figura ha i suoi colori
+        col = mix(col, mix(colA, colB, 0.65), dipinta * smoothstep(0.35, 0.9, vBordo) * 0.75 * righe);
+        col += vec3(0.32) * lampada * lampada * lampada * righe * (1.0 - dipinta) + vec3(0.55) * vLuce * righe + vec3(0.9) * fronte + vec3(0.35) * disturbo;
         float a = min(1.0, (mix(velo, scansione, righe) + fronte) * forza);
         a *= mix(1.0, exp(-vSotto * 2.2) * (1.0 - smoothstep(0.7, 1.25, vRaggio)) * 0.32, riflesso);
         gl_FragColor = vec4(col, a);
@@ -305,12 +328,16 @@ function nuovoMaterialePelle() {
 // (non quella dietro, né le particelle e gli anelli nascosti dalla figura), come un oggetto vero fatto di luce
 const materialeProfondita = new THREE.MeshBasicMaterial({ colorWrite: false, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 2 });
 function ombraDi(gp) { const o = new THREE.Mesh(gp, materialeProfondita); o.renderOrder = -1; return o; }
+const LIMITE_LISCIA = TELEFONO ? 200000 : 900000;  // triangoli: oltre, lisciare farebbe aspettare (e le facce sono già minuscole)
 const LIMITE_PELLE = TELEFONO ? 350000 : 1500000;  // triangoli: oltre, la pelle peserebbe troppo (restano particelle e linee)
 function geometriaPelle(geo) {  // le stesse posizioni (niente copie), con le normali per il velo
   if (triangoli(geo) > LIMITE_PELLE) return null;
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', geo.getAttribute('position'));
-  g.computeVertexNormals();
+  if (triangoli(geo) <= LIMITE_LISCIA) g.setAttribute('normal', new THREE.BufferAttribute(normaliMorbide(geo.getAttribute('position').array), 3));
+  else g.computeVertexNormals();
+  const tinte = geo.userData.tinta;  // i colori veri, se il modello li ha (se no il disegno non li guarda)
+  if (tinte?.length === geo.getAttribute('position').array.length) g.setAttribute('tinta', new THREE.BufferAttribute(tinte, 3, true));
   return g;
 }
 const materiale = nuovoMaterialePunti(TELEFONO ? 2.6 : 2.2);
@@ -466,6 +493,75 @@ function soloPosizioni(geometria, matrice) {
 }
 const triangoli = (g) => g.getAttribute('position').count / 3;
 
+// --- I colori veri ----------------------------------------------------------------------------------------------------
+// Stanno in userData.tinta: rosso, verde, blu di ogni punto, nello stesso ordine delle posizioni (non un attributo della
+// forma: così unire e tagliare i pezzi funziona come prima, e chi non li ha si vede con la luce dell'ologramma).
+// Una luce non può fare il nero: le parti scure restano un'ombra azzurra, e i colori sono un po' più vivi
+function accendiTinte(t) {
+  for (let i = 0; i + 2 < t.length; i += 3) {
+    const grigio = t[i] * 0.3 + t[i + 1] * 0.59 + t[i + 2] * 0.11, buio = Math.max(0, 1 - grigio / 84);
+    t[i] = tra(grigio + (t[i] - grigio) * 1.22 + buio * 14, 0, 255);
+    t[i + 1] = tra(grigio + (t[i + 1] - grigio) * 1.22 + buio * 48, 0, 255);
+    t[i + 2] = tra(grigio + (t[i + 2] - grigio) * 1.22 + buio * 78, 0, 255);
+  }
+  return t;
+}
+async function tinteVere(url, punti) {  // «nome.colori.png» accanto allo STL (morgana/colori_3d.py): il primo pixel dice quanti punti sono
+  if (!url.startsWith('/media/')) return null;
+  try {
+    const r = await fetch(url.replace(/\.stl(?=$|\?)/i, '.colori.png'));
+    if (!r.ok) return null;
+    const img = await createImageBitmap(await r.blob(), { premultiplyAlpha: 'none', colorSpaceConversion: 'none' });
+    if (img.width * img.height < punti + 1) return null;
+    const c = document.createElement('canvas'); c.width = img.width; c.height = img.height;
+    const g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(img, 0, 0);
+    const d = g.getImageData(0, 0, img.width, img.height).data;
+    if ((d[0] << 16 | d[1] << 8 | d[2]) !== punti) return null;  // lo STL è cambiato: questi colori non sono più i suoi
+    const t = new Uint8Array(punti * 3);
+    for (let i = 0; i < punti; i++) { const k = (i + 1) * 4; t[i * 3] = d[k]; t[i * 3 + 1] = d[k + 1]; t[i * 3 + 2] = d[k + 2]; }
+    return accendiTinte(t);
+  } catch { return null; }
+}
+const tintaUnica = (punti, colore) => {  // un pezzo di un colore solo
+  const c = new THREE.Color(colore).getHex(), t = new Uint8Array(punti * 3);
+  for (let i = 0; i < t.length; i += 3) { t[i] = c >> 16; t[i + 1] = c >> 8 & 255; t[i + 2] = c & 255; }
+  return accendiTinte(t);
+};
+function tinteInsieme(intero, pezzi) {  // il modello intero è fatto dei suoi pezzi uno dopo l'altro: anche i colori
+  if (!pezzi.length || pezzi.some((p) => !p.geometria.userData.tinta)) return;
+  const t = new Uint8Array(intero.getAttribute('position').array.length);
+  let o = 0;
+  for (const p of pezzi) { if (o + p.geometria.userData.tinta.length > t.length) return; t.set(p.geometria.userData.tinta, o); o += p.geometria.userData.tinta.length; }
+  if (o === t.length) intero.userData.tinta = t;
+}
+// un pezzo appena tagliato: ogni punto riprende il colore che aveva lì il pezzo di prima (la faccia nuova del taglio
+// quello dei punti più vicini)
+function ridaiTinte(nuova, vecchia) {
+  const tinte = vecchia.userData.tinta, da = vecchia.getAttribute('position').array, a = nuova.getAttribute('position').array;
+  if (!tinte || tinte.length !== da.length) return;
+  vecchia.computeBoundingBox();
+  const b = vecchia.boundingBox, lato = Math.max(...b.getSize(new THREE.Vector3()).toArray(), 1e-6) / 72, L = 74, medie = new Map();
+  const cella = (p, i) => (Math.floor((p[i] - b.min.x) / lato) * L + Math.floor((p[i + 1] - b.min.y) / lato)) * L + Math.floor((p[i + 2] - b.min.z) / lato);
+  for (let i = 0; i < da.length; i += 3) {
+    const k = cella(da, i); let m = medie.get(k);
+    if (!m) medie.set(k, m = [0, 0, 0, 0]);
+    m[0] += tinte[i]; m[1] += tinte[i + 1]; m[2] += tinte[i + 2]; m[3]++;
+  }
+  const { numero, quanti } = saldaVertici(da), esatti = new Map(), chiave = (p, i) => `${Math.round(p[i] * 1e4)},${Math.round(p[i + 1] * 1e4)},${Math.round(p[i + 2] * 1e4)}`;
+  const visto = new Uint8Array(quanti);
+  for (let i = 0; i < numero.length; i++) if (!visto[numero[i]]) { visto[numero[i]] = 1; esatti.set(chiave(da, i * 3), i * 3); }
+  const t = new Uint8Array(a.length), ultimo = [120, 160, 190];
+  for (let i = 0; i < a.length; i += 3) {
+    const e = esatti.get(chiave(a, i));
+    if (e !== undefined) { t[i] = tinte[e]; t[i + 1] = tinte[e + 1]; t[i + 2] = tinte[e + 2]; continue; }
+    const k = cella(a, i); let r = 0, g = 0, z = 0, n = 0;
+    for (let x = -1; x < 2; x++) for (let y = -1; y < 2; y++) for (let w = -1; w < 2; w++) { const m = medie.get(k + (x * L + y) * L + w); if (m) { r += m[0]; g += m[1]; z += m[2]; n += m[3]; } }
+    if (n) { ultimo[0] = r / n; ultimo[1] = g / n; ultimo[2] = z / n; }
+    t.set(ultimo, i);
+  }
+  nuova.userData.tinta = t;
+}
+
 function nomeDi(o, i) {  // il nome del pezzo nel file (se c'è), leggibile
   const n = String(o.name || o.parent?.name || '').replace(/[_.\-]+/g, ' ').replace(/\s+\d+$/, '').trim();
   return n ? n[0].toUpperCase() + n.slice(1, 28) : `Pezzo ${i + 1}`;
@@ -489,11 +585,12 @@ function dividiInPezzi(geo) {
     g.push(t);
   }
   if (gruppi.size < 2) return [{ nome: 'Pezzo unico', geometria: geo.clone() }];
-  const sorgente = geo.getAttribute('position').array, soglia = n * 0.005, minuterie = [], grandi = [];
+  const sorgente = geo.getAttribute('position').array, soglia = n * 0.005, minuterie = [], grandi = [], tinte = geo.userData.tinta;
   const fai = (tri) => {
     const a = new Float32Array(tri.length * 9);
     tri.forEach((t, k) => a.set(sorgente.subarray(t * 9, t * 9 + 9), k * 9));
     const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(a, 3));
+    if (tinte?.length === sorgente.length) { const c = g.userData.tinta = new Uint8Array(a.length); tri.forEach((t, k) => c.set(tinte.subarray(t * 9, t * 9 + 9), k * 9)); }
     return g;
   };
   for (const tri of gruppi.values()) {
@@ -509,7 +606,8 @@ function riordinaPezzi(pezzi) {
   pezzi.sort((a, b) => triangoli(b.geometria) - triangoli(a.geometria));
   if (pezzi.length > MAX_PEZZI) {
     const resto = pezzi.splice(MAX_PEZZI - 1);
-    pezzi.push({ nome: 'Altri pezzi', geometria: mergeGeometries(resto.map((p) => p.geometria)) });
+    const altri = mergeGeometries(resto.map((p) => p.geometria)); tinteInsieme(altri, resto);
+    pezzi.push({ nome: 'Altri pezzi', geometria: altri });
     resto.forEach((p) => p.geometria.dispose());
   }
   const visti = {};  // nomi uguali: un numero per distinguerli
@@ -536,10 +634,11 @@ async function leggiLeggera(url) {  // null: qui non serve, o il PC dice di legg
     const pezzi = l.pezzi.map((p) => {
       const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(p.pos, 3));
       g.userData.gradi = l.pezzi.reduce((s, x) => s + x.n, 0) < l.facce ? 28 : 20;  // con meno facce le curve fanno angoli più larghi
+      if (p.tinta) g.userData.tinta = accendiTinte(p.tinta);
       return { nome: p.nome, geometria: g, lati: p.lati };
     });
     const geometria = pezzi.length === 1 ? pezzi[0].geometria.clone() : mergeGeometries(pezzi.map((p) => p.geometria));
-    geometria.userData.gradi = pezzi[0].geometria.userData.gradi;
+    geometria.userData.gradi = pezzi[0].geometria.userData.gradi; tinteInsieme(geometria, pezzi);
     // le misure sono quelle del modello vero (non cambiano di un pelo con i triangoli): tagli e composizioni combaciano
     return { geometria, pezzi, facceVere: l.facce, scatola: new THREE.Box3(new THREE.Vector3(...l.min), new THREE.Vector3(...l.max)) };
   } catch (e) { console.warn('versione leggera', e); return null; }
@@ -551,7 +650,8 @@ async function leggiModello(url, tipo, intero = false) {
   if (tipo === 'stl') {
     const g = await new STLLoader().loadAsync(url);
     g.rotateX(-Math.PI / 2);  // gli STL da stampare hanno l'alto lungo Z
-    const geometria = soloPosizioni(g); g.dispose();
+    const geometria = soloPosizioni(g), tinta = await tinteVere(url, geometria.getAttribute('position').count); g.dispose();
+    if (tinta) geometria.userData.tinta = tinta;
     return { geometria, pezzi: riordinaPezzi(dividiInPezzi(geometria)) };
   }
   const radice = tipo === 'obj' ? await new OBJLoader().loadAsync(url) : (await new GLTFLoader().loadAsync(url)).scene;
@@ -562,12 +662,18 @@ async function leggiModello(url, tipo, intero = false) {
     if (!o.isMesh || !o.geometry?.getAttribute('position')) return;
     const d = o.userData?.morgana ? o.userData : null, geometria = soloPosizioni(o.geometry, o.matrixWorld);
     suoi = suoi && !!d;
+    const tinto = d ? /^#[0-9a-f]{6}$/i.test(d.colore) && d.colore : o.material?.color && !o.material.map && o.material.color.getHSL({}).s > 0.08 && o.material.color;
+    if (tinto) geometria.userData.tinta = tintaUnica(geometria.getAttribute('position').count, tinto);
     pezzi.push(d ? { nome: String(d.nome || `Pezzo ${pezzi.length + 1}`).slice(0, 40), funzione: String(d.funzione || '').slice(0, 200),
                      colore: /^#[0-9a-f]{6}$/i.test(d.colore) ? d.colore : '', scheda: d.scheda && typeof d.scheda === 'object' ? d.scheda : null, geometria } : { nome: nomeDi(o, pezzi.length), geometria });
   });
   if (!pezzi.length) throw new Error('nel file non ci sono forme');
   const geometria = pezzi.length === 1 ? pezzi[0].geometria.clone() : mergeGeometries(pezzi.map((p) => p.geometria));
   if (!geometria) throw new Error('i pezzi del file non si uniscono');
+  if (pezzi.some((p) => p.geometria.userData.tinta)) {  // qualche pezzo senza colore: per lui un grigio chiaro
+    for (const p of pezzi) p.geometria.userData.tinta ||= tintaUnica(p.geometria.getAttribute('position').count, '#aab4c0');
+    tinteInsieme(geometria, pezzi);
+  }
   // progettato a componenti, in millimetri: si smonta davvero e ha già dentro tutte le informazioni
   if (suoi) return { geometria, pezzi, suoi, oggetto: radice.userData?.oggetto || null };
   geometria.computeBoundingBox();
@@ -795,6 +901,10 @@ async function carica(url, tipo, nome, { banco: versoBanco = null } = {}) {
   if (eraBanco) apriBanco();
   else if (eraParete) apriParete(); else { svuotaParete(); aggiornaVisibilita(); aggiornaTasti(); }
   riconosciPezzi(url);  // in sottofondo: i nomi veri dei pezzi e a cosa servono
+  if (modello.geometria.userData.tinta && !STILI[stile].dipinta && !leggiL('ologramma_colori_detto')) {  // una volta sola
+    salvaL('ologramma_colori_detto', '1');
+    setTimeout(() => suggerisci('Questo modello ha i suoi colori veri: di\' «a colori», o cambia stile in ⋯ Altro.', 7), 6500);
+  }
 }
 
 let modelli = [], pcRaggiunto = false;
@@ -1096,6 +1206,7 @@ function cambiaStile(nuovo) {
   salvaL('ologramma_stile', stile);
   applicaStile();
 }
+const dipinta = (pelle) => (STILI[stile].dipinta && pelle?.geometry.getAttribute('tinta') ? 1 : 0);
 function aggiornaVisibilita() {
   const s = STILI[stile], figuraSi = (vista === 'intero' || vista === 'pezzo') && !robot, lineare = s.linee && !!disegno.linee;
   if (disegno.sup) disegno.sup.visible = figuraSi && !lineare;
@@ -1104,7 +1215,9 @@ function aggiornaVisibilita() {
   if (disegno.pelle) disegno.pelle.visible = figuraSi;
   if (disegno.ombra) disegno.ombra.visible = false;
   aggiornaRighe();
+  materialePelle.uniforms.dipinta.value = dipinta(disegno.pelle);
   for (const pz of pezziBanco) {
+    pz.mat.pelle.uniforms.dipinta.value = dipinta(pz.parti.pelle);
     const lin = s.linee && !!pz.parti.linee, pieno = !!s.righe && !!pz.parti.pelle;
     pz.parti.sup.visible = !lin && !pieno;
     if (pz.parti.linee) { pz.parti.linee.visible = lin || pieno; pz.parti.bordi.visible = lin; }
@@ -1299,6 +1412,7 @@ function nuovoPezzoBanco(nome, geoModello, { fonte = 'base', indice = -1, aggiun
   const gp = geometriaPelle(geo);
   if (gp) { parti.pelle = new THREE.Mesh(gp, mat.pelle); parti.ombra = ombraDi(gp); }
   mat.pelle.uniforms.comparsa.value = 1.15; mat.pelle.uniforms.righe.value = STILI[stile].righe ? 1 : 0;
+  mat.pelle.uniforms.dipinta.value = dipinta(parti.pelle);
   mat.pelle.uniforms.centro.value.set(0, 0, 0); mat.pelle.uniforms.ampiezza.value = Math.max(geo.boundingSphere.radius, 0.05);
   const pieno = !!STILI[stile].righe && !!parti.pelle, lin = STILI[stile].linee && !!parti.linee;
   parti.sup.visible = !lin && !pieno;
@@ -1417,7 +1531,7 @@ function animaBanco(dt, t) {
     const nuovo = sc + (Math.max(voluto, pz.luce) - sc) * Math.min(1, dt * 12);
     for (const m of Object.values(pz.mat)) { m.uniforms.tempo.value = t; m.uniforms.scelta.value = nuovo; }
     pz.mat.pelle.uniforms.opacita.value = righe ? 0.9 : opacitaPelle() * 1.4 + 0.03;
-    pz.mat.linee.uniforms.opacita.value = righe ? 0.5 : 1;  // a righe gli spigoli sono un filo sopra la superficie
+    pz.mat.linee.uniforms.opacita.value = dipinta(pz.parti.pelle) ? 0.16 : righe ? 0.5 : 1;  // a righe gli spigoli sono un filo sopra la superficie (a colori, quasi niente: li coprirebbero)
   }
   if (fila) animaBasette(t, centro);
   mirinoPezzo.anima(dt, t);
@@ -2539,6 +2653,7 @@ function tagliaPezzoModello(i, piano, nomi = null) {
     if (!nomi?.[k]) { let n = 2; const base = nome; while (esistenti.has(nome)) nome = `${base} ${n++}`; }
     esistenti.add(nome);
     const voce = { nome, geometria: pt.g, verso: pt.verso };
+    ridaiTinte(pt.g, vecchio.geometria);
     pt.g.userData.gradi = vecchio.geometria.userData.gradi;
     if (k === 0) { modello.pezzi[i] = voce; return i; }
     modello.pezzi.push(voce); return modello.pezzi.length - 1;
@@ -2553,7 +2668,7 @@ function dividiPezzoModello(i, campo, nomi = null) {
   if (parti.length < 2) return null;
   const indici = parti.map((pos, k) => {
     const geometria = new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(pos, 3)), voce = { nome: nomi?.[k] || `${vecchio.nome} (${k + 1})`, geometria, verso: 1 };
-    geometria.userData.gradi = vecchio.geometria.userData.gradi;
+    geometria.userData.gradi = vecchio.geometria.userData.gradi; ridaiTinte(geometria, vecchio.geometria);
     if (k === 0) { modello.pezzi[i] = voce; return i; }
     modello.pezzi.push(voce); return modello.pezzi.length - 1;
   });
@@ -3820,7 +3935,7 @@ function comandoVoce(d) {
     annulla: () => { if (vista === 'banco' && (storia.length || guida?.n)) annulla(); else suggerisci('Non c\'è niente da annullare.', 2); },
     esplodi: () => { if (vista === 'banco') vistaEsplosa(true); else esplodi(true); }, ricomponi: () => { if (vista === 'banco') { if (puzzle || pezziBanco.some((p) => !p.aggiunto && !p.aPosto)) rimonta(); else vistaEsplosa(false); } else { esplodi(false); sciame(false); } },
     esploso: banco(() => vistaEsplosa(true)), componi: banco(), smonta: banco(() => smonta()), rimonta: () => { if (vista === 'banco') rimonta(); else tornaIntero(); },
-    fila: banco(() => impostaFila(true)), pezzi: () => apriParete(), prossimo: pagina(1), precedente: pagina(-1), intero: () => { tornaIntero(); resetVista(); }, stile: () => cambiaStile(),
+    fila: banco(() => impostaFila(true)), pezzi: () => apriParete(), prossimo: pagina(1), precedente: pagina(-1), intero: () => { tornaIntero(); resetVista(); }, stile: () => cambiaStile(), colori: () => cambiaStile('colori'), stile_luce: () => cambiaStile('scansione'),
     leggenda: () => leggenda?.mostra(true), leggenda_via: () => leggenda?.mostra(false), aiuto: () => { leggenda?.mostra(true); leggenda?.elenco(true); },
     chiudi: () => $('#chiudi').click(),
     cose: () => raccontaPezzo(), materiale: () => raccontaPezzo('materiale'), misure: () => raccontaPezzo('misure'), come_smonta: () => { if (modello?.pezzi.length > 1) apriGuida(); else raccontaPezzo('smontaggio'); },
@@ -4441,7 +4556,7 @@ renderer.setAnimationLoop((_, fotogrammaXR) => {
   materiale.uniforms.esplosione.value = stato.esplosione;
   materiale.uniforms.sciame.value = stato.sciame;
   // esplode: restano le particelle; a righe gli spigoli sono un filo di luce sopra la superficie
-  materialeLinee.uniforms.opacita.value = (STILI[stile].righe ? 0.5 : 1) * (1 - Math.max(stato.esplosione, stato.sciame) * 0.9);
+  materialeLinee.uniforms.opacita.value = (dipinta(disegno.pelle) ? 0.16 : STILI[stile].righe ? 0.5 : 1) * (1 - Math.max(stato.esplosione, stato.sciame) * 0.9);
   materialePelle.uniforms.opacita.value = opacitaPelle();
   // a righe: il modello che arriva (o si ricompone) si costruisce dal basso, mentre le particelle arrivano
   materialePelle.uniforms.comparsa.value = 1.15 - stato.esplosione * 1.3;

@@ -19,4 +19,5 @@ NOVITA = (
     (15, "⚡", "Ologramma più scattante e modelli fatti meglio", "il modello segue le mani subito, anche con il telefono come fotocamera; gli oggetti nascono dalle foto vere, a colori e già divisi nei loro componenti, e li ricontrollo prima di darteli"),
     (16, "🕹️", "Accanto a te mentre giochi", "premi Alt+M sopra il gioco: guardo quel momento e ti rispondo lì, senza uscire. In 🎮 Giochi c'è la libreria con le copertine e un quaderno per ogni gioco"),
     (17, "🧩", "Scene a blocchi, timer ad anello e il mio carattere", "le scene partono anche da sole quando apri un gioco; in Impostazioni scegli come ti parlo; e dalla barra posso sedermi sulle finestre: «siediti sulla finestra»"),
+    (18, "🎨", "Creo meglio immagini, video, modelli 3D e ologrammi", "immagini più grandi e ripassate nei dettagli, video più nitidi e senza scatti, modelli 3D colorati da ogni lato e ologrammi anche a colori veri: dimmi «mettilo a colori»"),
 )

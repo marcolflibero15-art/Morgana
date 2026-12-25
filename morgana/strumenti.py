@@ -185,7 +185,8 @@ def _f(nome, descrizione, proprieta, richiesti=()):
 S = {"type": "string"}
 # le cose che l'ologramma sa fare a comando (la pagina web/ologramma.html, sul PC e sul telefono)
 OPZIONI_OLOGRAMMA = ("laboratorio", "pezzi", "braccio", "indossa", "mano_robotica", "componi", "esploso", "smonta",
-                     "rimonta", "avvicina", "allontana", "intero", "telefono", "taglia", "vetrina", "fila", "passo", "dividi", "nomi")
+                     "rimonta", "avvicina", "allontana", "intero", "telefono", "taglia", "vetrina", "fila", "passo", "dividi", "nomi",
+                     "colori")
 SCHEMI = [
     (0, _f("meteo", "Meteo attuale e previsioni di una città. Aggiorna anche il riquadro meteo a schermo. Le ore "
                     "dette senza «di notte» o «di mattina» («dalle 2 alle 5», «verso le 4») sono del pomeriggio.",
@@ -596,7 +597,8 @@ SCHEMI = [
                    "luminosa, da scorrere uno a uno («mettimi i pezzi in fila», «fammeli vedere uno per uno»); passo = lo "
                    "smonta passo passo nell'ordine giusto, spiegando ogni pezzo («smontalo passo passo», «come si smonta?», "
                    "«come si apre?»); dividi = un modello in un blocco unico si divide da solo nelle sue parti («dividilo», "
-                   "«separa la testa dal corpo»); nomi = i nomi accanto ai pezzi («che pezzi sono?», «mettimi i nomi»). pezzo = "
+                   "«separa la testa dal corpo»); nomi = i nomi accanto ai pezzi («che pezzi sono?», «mettimi i nomi»); colori = "
+                   "l'ologramma con i colori veri del modello invece che tutto azzurro («a colori»). pezzo = "
                    "il nome di un pezzo da far vedere da vicino («fammi vedere il palmo»). Se l'ologramma è già aperto "
                    "il comando va lì (non riparte da capo). Senza webcam sul PC, finestre e modella usano da sole la "
                    "fotocamera del telefono. ferma = spegne la telecamera.",
@@ -3551,6 +3553,9 @@ async def _mani(a, ctx):
         if opzione == "dividi":
             return ("Lo divido nelle sue parti 🪄 seguendo la forma: la testa, le braccia, le ruote, il manico... Dopo qualche secondo "
                     "provo a dare un nome a ognuna. ↶ annulla.")
+        if opzione == "colori":
+            return ("Ecco l'ologramma con i suoi colori veri 🎨 (se il modello li ha: quelli creati da un'immagine sì). «Togli i "
+                    "colori» e torna azzurro.")
         if opzione == "nomi":
             return "Ecco i nomi accanto ai pezzi 🏷️: toccane uno per la sua scheda."
         if opzione in ("avvicina", "allontana"):

@@ -6,7 +6,8 @@ pezzi, con gli stessi nomi e nello stesso ordine di quelli che trova la pagina, 
 differenza (gli spigoli restano vivi). Pesa meno di un mega, si fa una volta sola e resta pronta.
 
 I vertici vicini si uniscono in uno solo, messo dove si incontrano le facce attorno (non a metà strada: così un cubo resta
-un cubo). La pagina la legge in un attimo: un'intestazione in JSON, poi le posizioni in numeri a 16 bit.
+un cubo). La pagina la legge in un attimo: un'intestazione in JSON, poi le posizioni in numeri a 16 bit e, se il modello ha i
+suoi colori (vedi colori_3d.py), un rosso, un verde e un blu per ogni punto.
 """
 import hashlib
 import json
@@ -20,7 +21,7 @@ import numpy as np
 from . import config
 
 log = logging.getLogger("morgana")
-VERSIONE = 1
+VERSIONE = 2
 MAX_PEZZI = 12              # come nella pagina (ologramma.js): i pezzi più grandi, gli altri insieme in «Altri pezzi»
 MAX_DIVISIBILI = 200_000    # oltre, la pagina non cerca i pezzi: è un pezzo unico
 MASSIMO_TRIANGOLI = 6_000_000
@@ -129,6 +130,23 @@ def leggi(percorso: Path) -> np.ndarray:
     return t
 
 
+def _tinte(percorso: Path, quanti: int) -> np.ndarray | None:
+    """I colori veri accanto allo STL, un punto alla volta (n, 3, 3); None se non ci sono o sono di un'altra versione."""
+    file = percorso.with_name(percorso.stem + ".colori.png")
+    if percorso.suffix.lower() != ".stl" or not file.is_file():
+        return None
+    try:
+        from PIL import Image
+
+        with Image.open(file) as i:
+            c = np.asarray(i.convert("RGB")).reshape(-1, 3)
+        punti = int(c[0, 0]) << 16 | int(c[0, 1]) << 8 | int(c[0, 2])
+        return c[1:punti + 1].reshape(-1, 3, 3) if punti == quanti * 3 and len(c) > punti else None
+    except Exception as e:  # noqa: BLE001 - senza colori l'ologramma si vede lo stesso
+        log.info("Ologramma: colori di «%s» non letti (%s)", percorso.name, e)
+        return None
+
+
 # --- I pezzi: le parti che non si toccano tra loro (le stesse regole di dividiInPezzi e riordinaPezzi nella pagina) ----
 def _salda(punti: np.ndarray) -> tuple[np.ndarray, int]:
     """Per ogni vertice il suo numero: quelli nello stesso posto (a un decimillesimo) hanno lo stesso."""
@@ -210,10 +228,10 @@ def _celle(t: np.ndarray, di: np.ndarray, lato: float) -> tuple[np.ndarray, np.n
     return np.flatnonzero(vivi)[np.sort(uno)], cella, k
 
 
-def alleggerisci(t: np.ndarray, di: np.ndarray, facce: int) -> tuple[np.ndarray, np.ndarray]:
-    """(triangoli, di quale pezzo) con al massimo circa `facce` triangoli."""
+def alleggerisci(t: np.ndarray, di: np.ndarray, facce: int, tinte: np.ndarray | None = None) -> tuple:
+    """(triangoli, di quale pezzo, i loro colori) con al massimo circa `facce` triangoli."""
     if len(t) <= facce:
-        return t, di
+        return t, di, tinte
     lungo = float((t.reshape(-1, 3).max(0) - t.reshape(-1, 3).min(0)).max()) or 1.0
     piccolo, grande, buono = lungo / 2000, lungo / 12, None
     for _ in range(9):  # si cerca la misura della cella: la più fine che sta nel numero voluto
@@ -247,7 +265,11 @@ def alleggerisci(t: np.ndarray, di: np.ndarray, facce: int) -> tuple[np.ndarray,
     lungo_spinta = np.linalg.norm(spinta, axis=1)
     spinta *= np.minimum(1, lato * 0.9 / np.maximum(lungo_spinta, 1e-30))[:, None]
     fuori = (medio + spinta).astype(np.float32)[cella.reshape(-1, 3)[restano]]
-    return fuori, di[restano]
+    if tinte is not None:  # il colore di una cella è la media di quelli che c'erano
+        c = tinte.reshape(-1, 3).astype(np.float64)
+        media = np.stack([np.bincount(cella, c[:, i], k) for i in range(3)], 1) / quanti[:, None]
+        tinte = np.clip(np.rint(media), 0, 255).astype(np.uint8)[cella.reshape(-1, 3)[restano]]
+    return fuori, di[restano], tinte
 
 
 # --- Il file leggero ----------------------------------------------------------------------------------------------------
@@ -257,16 +279,23 @@ def crea(percorso: Path, facce: int) -> bytes:
     di = np.zeros(len(t), np.int64)
     for i, (_, quali) in enumerate(pezzi):
         di[quali] = i
-    leggeri, suoi = alleggerisci(t, di, facce)
+    vere = _tinte(percorso, len(t))
+    leggeri, suoi, tinte = alleggerisci(t, di, facce, vere)
     basso, alto = t.reshape(-1, 3).min(0), t.reshape(-1, 3).max(0)
     ordine = np.argsort(suoi, kind="stable")
     conta = np.bincount(suoi, minlength=len(pezzi))
     leggeri = leggeri[ordine]
+    tinte = tinte[ordine] if tinte is not None else None
     vuoti = [i for i in range(len(pezzi)) if not conta[i]]  # un pezzo sparito del tutto (minuscolo): i suoi triangoli veri
     if vuoti:
-        parti = np.split(leggeri, np.cumsum(conta)[:-1])
-        for i in vuoti:
-            parti[i] = t[pezzi[i][1]][:2000]
+        def riempi(quelli, interi):
+            parti = np.split(quelli, np.cumsum(conta)[:-1])
+            for i in vuoti:
+                parti[i] = interi[pezzi[i][1]][:2000]
+            return parti
+
+        parti = riempi(leggeri, t)
+        tinte = np.concatenate(riempi(tinte, vere)) if tinte is not None else None
         leggeri, conta = np.concatenate(parti), np.array([len(x) for x in parti])
     passo = np.maximum(alto - basso, 1e-9) / 65535
     q = np.clip(np.rint((leggeri.reshape(-1, 3) - basso) / passo), 0, 65535).astype("<u2")
@@ -275,17 +304,21 @@ def crea(percorso: Path, facce: int) -> bytes:
         v = t[quali].reshape(-1, 3)
         return [round(float(x), 5) for x in v.max(0) - v.min(0)]
 
-    testa = json.dumps({"facce": int(len(t)), "min": [float(x) for x in basso], "max": [float(x) for x in alto],
+    testa = json.dumps({"facce": int(len(t)), "tinte": tinte is not None, "min": [float(x) for x in basso], "max": [float(x) for x in alto],
                         "pezzi": [{"nome": nome, "n": int(c), "lati": lati(quali)}
                                   for (nome, quali), c in zip(pezzi, conta)]}, ensure_ascii=False).encode("utf-8")
     testa += b" " * (-len(testa) % 4)
-    return b"MLEG" + struct.pack("<I", len(testa)) + testa + q.tobytes()
+    return b"MLEG" + struct.pack("<I", len(testa)) + testa + q.tobytes() + (tinte.astype(np.uint8).tobytes() if tinte is not None else b"")
 
 
 def leggero(percorso: Path, facce: int) -> Path | None:
     """Il file leggero (fatto adesso o già pronto); None se il modello è già piccolo o va letto intero."""
     s = percorso.stat()
-    nome = hashlib.sha1(f"{VERSIONE}|{percorso}|{s.st_size}|{s.st_mtime_ns}|{facce}".encode()).hexdigest()[:24]
+    try:  # i colori arrivano qualche secondo dopo il modello: con loro la versione leggera va rifatta
+        colori = percorso.with_name(percorso.stem + ".colori.png").stat().st_mtime_ns if percorso.suffix.lower() == ".stl" else 0
+    except OSError:
+        colori = 0
+    nome = hashlib.sha1(f"{VERSIONE}|{percorso}|{s.st_size}|{s.st_mtime_ns}|{colori}|{facce}".encode()).hexdigest()[:24]
     cartella = config.DATI / "modelli_leggeri"
     fatto, no = cartella / f"{nome}.mlg", cartella / f"{nome}.no"
     if fatto.is_file():

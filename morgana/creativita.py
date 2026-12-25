@@ -2,6 +2,7 @@
 modelli 3D (STL)."""
 import asyncio
 import base64
+import io
 import logging
 import random
 import re
@@ -109,7 +110,6 @@ VOTO_BUONO = 7
 
 async def controlla_immagine(percorso: Path, richiesta: str, descrizione: str) -> dict | None:
     """{"voto", "problemi", "correzioni"} oppure None se nessun cervello che vede è disponibile."""
-    import io
     import json as _json
 
     try:
@@ -146,34 +146,68 @@ async def controlla_immagine(percorso: Path, richiesta: str, descrizione: str) -
 
 async def genera_immagine(descrizione: str, formato: str = "quadrato", seme: int | None = None,
                           richiesta: str = "", riferimento: str | Path | None = None, forza: float = 0.6,
-                          precedente: str = "", controllo: bool = True, suffisso: str = "") -> Path:
+                          precedente: str = "", controllo: bool = True, suffisso: str = "", definita: bool = True) -> Path:
     """`richiesta`: le parole dell'utente, per una descrizione fedele (vedi prompt_fedele). `riferimento`: l'immagine
     da modificare (si parte da lei), `forza` quanto cambiarla, `precedente` la sua descrizione. Con `controllo` un
     cervello che vede la controlla e, se serve, la si rifà (al massimo tre tentativi in tutto). `suffisso`: parole
-    da aggiungere sempre in fondo (es. lo sfondo bianco per i modelli 3D)."""
+    da aggiungere sempre in fondo (es. lo sfondo bianco per i modelli 3D). `definita`: quella scelta passa una seconda
+    volta sulla scheda video, più grande e con i dettagli ridisegnati (vedi _definisci)."""
     descrizione = await prompt_fedele(richiesta, descrizione, precedente) + suffisso
     seme = seme or random.randint(1, 999_999_999)
-    migliore, voto_migliore, tentativi = None, -1, 3 if controllo else 1
+    migliore, voto_migliore, seme_migliore, tentativi = None, -1, seme, 3 if controllo else 1
     for tentativo in range(tentativi):
-        percorso = await _disegna(descrizione, formato, seme + tentativo * 7919, riferimento, forza)
-        if not controllo:
-            return percorso
-        esito = await controlla_immagine(percorso, richiesta, descrizione)
-        if esito is None:  # nessuno che possa guardarla: si consegna così
-            return percorso
-        if esito["voto"] > voto_migliore:
+        qui = seme + tentativo * 7919
+        percorso = await _disegna(descrizione, formato, qui, riferimento, forza)
+        usata = descrizione
+        esito = await controlla_immagine(percorso, richiesta, descrizione) if controllo else None
+        if esito is None and migliore is None:  # niente controllo, o nessuno che possa guardarla: si consegna così
+            migliore, seme_migliore, scelta = percorso, qui, usata
+            break
+        voto = esito["voto"] if esito else -1  # quella di prima almeno era stata guardata
+        if voto > voto_migliore:
             if migliore:
                 migliore.unlink(missing_ok=True)
-            migliore, voto_migliore = percorso, esito["voto"]
+            migliore, voto_migliore, seme_migliore, scelta = percorso, voto, qui, usata
         else:
             percorso.unlink(missing_ok=True)
-        if esito["voto"] >= VOTO_BUONO and not esito["grave"]:  # piccoli difetti: si consegna
+        if esito is None or (voto >= VOTO_BUONO and not esito["grave"]):  # piccoli difetti: si consegna
             break
         if esito["correzioni"] and esito["correzioni"].lower() not in descrizione.lower():
             descrizione = f"{descrizione} {esito['correzioni'].strip().rstrip('.')}."
-        log.info("Immagine da rifare (tentativo %d, voto %d): %s", tentativo + 1, esito["voto"], esito["problemi"])
-    globals()["ultima_descrizione"] = descrizione
+        log.info("Immagine da rifare (tentativo %d, voto %d): %s", tentativo + 1, voto, esito["problemi"])
+    if definita and migliore.name in _dal_pc["file"]:
+        await _definisci(migliore, scelta, seme_migliore)
+    globals()["ultima_descrizione"] = scelta
     return migliore
+
+
+_dal_pc: dict = {"file": []}  # le ultime immagini disegnate dalla scheda video di questo PC (le altre arrivano dal web)
+
+
+async def _definisci(percorso: Path, descrizione: str, seme: int) -> bool:
+    """L'immagine già scelta, una volta e mezza più grande: la scheda video la ripassa partendo da poco rumore, così la
+    scena resta quella e i particolari piccoli (visi lontani, foglie, pietre, scritte sottili) si definiscono davvero.
+    Se la scheda è occupata, è un modello vecchio o si sta giocando, resta com'è."""
+    inizio = time.time()
+    try:
+        async with giochi_attivi.Lavoro(), httpx.AsyncClient(timeout=300) as c:
+            r = await c.post(f"http://127.0.0.1:{config.VOCE_LOCALE_PORTA}/definisci",
+                             json={"immagine": str(percorso), "descrizione": descrizione, "seme": seme % 2**31})
+        if r.status_code != 200 or len(r.content) < 10_000:
+            log.info("Immagine non ripassata (%s)", r.status_code if r.status_code == 204 else f"{r.status_code} {r.text[:120]}")
+            return False
+        provvisoria = percorso.with_name(percorso.stem + "_def.jpg")
+        provvisoria.write_bytes(r.content)
+        with Image.open(provvisoria) as i:  # intera e leggibile, prima di prendere il posto dell'altra
+            i.load()
+            misura = i.size
+        provvisoria.replace(percorso)
+        log.info("Immagine definita: %dx%d in %.0f s", *misura, time.time() - inizio)
+        return True
+    except Exception as e:  # noqa: BLE001 - quella di prima va già bene
+        log.info("Immagine non ripassata: %s", e)
+        percorso.with_name(percorso.stem + "_def.jpg").unlink(missing_ok=True)
+        return False
 
 
 ultima_descrizione = ""  # la descrizione davvero usata per l'ultima immagine (per modificarla dopo)
@@ -203,6 +237,8 @@ async def _disegna(descrizione: str, formato: str, seme: int, riferimento=None, 
                                            "formato": formato, "riferimento": str(riferimento or ""), "forza": forza})
                 if r.status_code == 200:
                     destinazione.write_bytes(r.content)
+                    if (stato or {}).get("z_image"):
+                        _dal_pc["file"] = [*_dal_pc["file"][-9:], destinazione.name]
                     return destinazione
                 errori.append(f"PC {r.status_code}: {r.text[:120]}")
         except Exception as e:
@@ -307,9 +343,9 @@ async def _prompt_video(richiesta: str, descrizione: str, n: int = 1) -> list[st
 
 
 async def _video_vero(descrizione: str, secondi: int, richiesta: str) -> Path:
-    """Clip vere (LTX-Video): la prima immagine con Z-Image (controllata), poi ogni clip riparte dall'ultimo fotogramma
-    della precedente con la sua parte della scena, e alla fine si uniscono e si rifiniscono."""
-    prima = await genera_immagine(descrizione, "orizzontale", richiesta=richiesta)
+    """Clip vere (LTX-Video): la prima immagine con Z-Image (controllata), poi ogni clip continua il movimento della
+    precedente (ne rivede gli ultimi fotogrammi) con la sua parte della scena, e alla fine si uniscono e si rifiniscono."""
+    prima = await genera_immagine(descrizione, "orizzontale", richiesta=richiesta, definita=False)
     quante = max(1, min(3, round(secondi / 4)))  # da 4 a 12 secondi
     movimenti = await _prompt_video(richiesta, ultima_descrizione or descrizione, quante)
     for i, m in enumerate(movimenti):
@@ -321,7 +357,8 @@ async def _video_vero(descrizione: str, secondi: int, richiesta: str) -> Path:
         async with giochi_attivi.Lavoro(), httpx.AsyncClient(timeout=1800) as c:
             r = await c.post(f"http://127.0.0.1:{config.VOCE_LOCALE_PORTA}/video",
                              json={"immagine": str(partenza), "descrizione": movimenti[i], "uscita": str(uscita),
-                                   "fotogrammi": 97, "seme": random.randint(1, 2**31 - 1)})
+                                   "fotogrammi": 97, "seme": random.randint(1, 2**31 - 1),
+                                   "continua": str(clip[-1]) if clip else ""})
         if r.status_code != 200:
             if clip:
                 break  # le clip già fatte bastano
@@ -331,7 +368,8 @@ async def _video_vero(descrizione: str, secondi: int, richiesta: str) -> Path:
         partenza = Path(esito["ultimo"])
     destinazione = _nome_file("video", "mp4")
     try:
-        await asyncio.to_thread(_rifinisci_video, clip, destinazione)
+        # con la «coda» ogni clip comincia già dopo la precedente: niente fotogramma doppio da togliere
+        await asyncio.to_thread(_rifinisci_video, clip, destinazione, 24, not esito.get("coda"))
     except Exception as e:  # noqa: BLE001  la rifinitura è un di più: se non riesce, le clip unite come sono
         log.warning("Rifinitura del video non riuscita (%s %s): unisco le clip come sono", e,
                     str(getattr(e, "stderr", "") or "")[-300:])
@@ -339,6 +377,7 @@ async def _video_vero(descrizione: str, secondi: int, richiesta: str) -> Path:
     for p in clip:
         p.unlink(missing_ok=True)
         p.with_name(p.stem + "_ultimo.jpg").unlink(missing_ok=True)
+        p.with_name(p.stem + "_coda.npz").unlink(missing_ok=True)
     return destinazione
 
 
@@ -372,24 +411,31 @@ def _misura_video(percorso: Path) -> tuple[int, int, float]:
     return int(misura.group(1)), int(misura.group(2)), secondi
 
 
-def _rifinisci_video(clip: list[Path], destinazione: Path, fps: int = 24) -> None:
-    """Le clip unite in un video solo e rifinito: dalla seconda clip in poi si toglie il primo fotogramma (è uguale
-    all'ultimo della clip prima: con il doppione, a ogni giunta il video «inciampava»), poi si porta a 720 righe
-    (1280x720 circa), si toglie il leggero tremolio dei granelli, un velo di nitidezza, una breve dissolvenza in
-    chiusura e una compressione di qualità che parte subito anche sul telefono."""
+def _rifinisci_video(clip: list[Path], destinazione: Path, fps: int = 24, doppione: bool = True) -> None:
+    """Le clip unite in un video solo e rifinito: se dalla seconda clip in poi il primo fotogramma è uguale all'ultimo
+    della clip prima (`doppione`: a ogni giunta il video «inciampava») si toglie, poi si porta a 720 righe (1280x720 se
+    la forma è quella, senza bande), si toglie il leggero tremolio dei granelli, un velo di nitidezza (di meno se il
+    video è già nato grande), una breve dissolvenza in chiusura e una compressione di qualità che parte subito anche
+    sul telefono."""
     import imageio_ffmpeg
 
     misure = [_misura_video(p) for p in clip]
     larghezza, altezza, _ = misure[0]
-    totale = sum(s for _, _, s in misure) - (len(clip) - 1) / fps
+    totale = sum(s for _, _, s in misure) - ((len(clip) - 1) / fps if doppione else 0)
     lato = "-2:720" if larghezza >= altezza else "720:-2"
+    ritaglio = ""
+    for w, h in ((1280, 720), (720, 1280)):  # quasi 16:9: la misura esatta, togliendo un filo ai bordi
+        if abs(larghezza / altezza / (w / h) - 1) < 0.04:
+            lato, ritaglio = f"{w}:{h}:force_original_aspect_ratio=increase", f"crop={w}:{h},"
+    grande = larghezza * altezza > 700_000  # ridisegnato in grande (vedi voce_locale_server): è già nitido
+    pulizia = "hqdn3d=0.6:0.6:2:2,unsharp=3:3:0.3:3:3:0" if grande else "hqdn3d=1.2:1.2:3:3,unsharp=5:5:0.55:5:5:0"
     ingressi, filtri = [], []
     for i, p in enumerate(clip):
         ingressi += ["-i", str(p)]
-        filtri.append(f"[{i}:v]{'trim=start_frame=1,' if i else ''}setpts=PTS-STARTPTS,fps={fps},"
+        filtri.append(f"[{i}:v]{'trim=start_frame=1,' if i and doppione else ''}setpts=PTS-STARTPTS,fps={fps},"
                       f"scale={larghezza}:{altezza},setsar=1[c{i}]")
     unite = "".join(f"[c{i}]" for i in range(len(clip))) + f"concat=n={len(clip)}:v=1:a=0[u]"
-    finale = (f"[u]scale={lato}:flags=lanczos,hqdn3d=1.2:1.2:3:3,unsharp=5:5:0.55:5:5:0,"
+    finale = (f"[u]scale={lato}:flags=lanczos,{ritaglio}{pulizia},"
               f"fade=t=out:st={max(0.0, totale - 0.45):.2f}:d=0.45,format=yuv420p[v]")
     provvisorio = destinazione.with_name(destinazione.stem + "_rifinito.mp4")
     try:
@@ -628,6 +674,28 @@ def apri_in_blender(percorso: str | Path) -> bool:
     return True
 
 
+def _pittore(cosa: str):
+    """Chi dipinge un lato nascosto di un modello 3D (vedi colori_3d.colora): il generatore di immagini, partendo dal
+    modello com'è colorato finora. Restituisce None quando non può (scheda video occupata, una partita)."""
+    from . import colori_3d
+
+    def dipingi(vista: Image.Image, da_dove: str, quanto: float):
+        file = _nome_file("lato", "png")
+        vista.save(file)
+        try:
+            r = httpx.post(f"http://127.0.0.1:{config.VOCE_LOCALE_PORTA}/immagine", timeout=600, json={
+                "descrizione": colori_3d.frase_lato(cosa, da_dove), "formato": "quadrato", "seme": 5,
+                "riferimento": str(file), "forza": quanto})
+            if r.status_code != 200:
+                log.info("Lato del modello non dipinto (%s): %s", r.status_code, r.text[:120])
+                return None
+            return Image.open(io.BytesIO(r.content)).convert("RGB")
+        finally:
+            file.unlink(missing_ok=True)
+
+    return dipingi
+
+
 async def modello_3d_ia(descrizione: str, richiesta: str = "", altezza_mm: float = 100,
                         immagine: str | Path | None = None, base: bool = False, foto_vera: bool = False,
                         dritta: bool = False) -> dict:
@@ -641,10 +709,12 @@ async def modello_3d_ia(descrizione: str, richiesta: str = "", altezza_mm: float
     if not (stato or {}).get("modello3d"):
         raise RuntimeError("sto ancora scaricando il modello per il 3D (circa 8 GB, si scarica da solo in "
                            "sottofondo): riprova più tardi, oppure per un pezzo tecnico uso OpenSCAD")
+    cosa = "" if foto_vera else descrizione
     if immagine is None:
         immagine = await genera_immagine(descrizione, "quadrato", richiesta=(
             f"{richiesta} (è l'immagine da cui fare un modello 3D: un solo oggetto intero su sfondo bianco)"
-            if richiesta else ""), suffisso=PER_IL_3D)
+            if richiesta else ""), suffisso=PER_IL_3D, definita=False)
+        cosa = ultima_descrizione or descrizione
     # il nome dei file (a parte da «base», che dice solo se mettere il piedistallo)
     file_base = _nome_file(_slug(descrizione.split(",")[0]), "3d").with_suffix("")
     # la voce resta sulla scheda video: il 3D lavora a pezzi e le sta accanto
@@ -667,12 +737,17 @@ async def modello_3d_ia(descrizione: str, richiesta: str = "", altezza_mm: float
     try:  # i colori veri, ripresi dall'immagine da cui è nato (vedi colori_3d): li mostra il visore 3D
         from . import colori_3d
 
-        colori = await asyncio.to_thread(colori_3d.colora, stl, Path(foto.get("file") or immagine),
-                                         foto.get("piedistallo") or bool(base and blender), foto.get("vista"))
+        # i lati che l'immagine non mostra li dipinge il generatore di immagini (di una persona vera no: il suo aspetto
+        # non si inventa, si sfumano solo i colori che ci sono)
+        pittore = None if foto.get("persona") else _pittore(cosa)
+        async with giochi_attivi.Lavoro():
+            colori = await asyncio.to_thread(colori_3d.colora, stl, Path(foto.get("file") or esito.get("ritaglio") or immagine),
+                                             foto.get("piedistallo") or bool(base and blender), foto.get("vista"), pittore)
     except Exception as e:  # noqa: BLE001
         log.info("Colori del modello 3D non riusciti: %s", e)
-    if foto.get("file"):  # il ritaglio serviva solo a questo
-        Path(foto["file"]).unlink(missing_ok=True)
+    for ritaglio in (foto.get("file"), esito.get("ritaglio")):  # serviva solo a questo
+        if ritaglio:
+            Path(ritaglio).unlink(missing_ok=True)
     log.info("Modello 3D (IA%s): %s, %s mm, stagno=%s, colori=%s", " + Blender" if blender else "", stl.name, misure,
              stagno, "sì" if colori else "no")
     return {"stl": stl, "glb": Path(esito["glb"]), "immagine": Path(immagine), "misure_mm": misure,

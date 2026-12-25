@@ -106,6 +106,8 @@
     { "id": "prossimo", "dove": "o", "re": "(?:il )?(?:prossimo|successivo|seguente)(?: pezzo)?|avanti", "esempi": ["prossimo", "avanti"] },
     { "id": "precedente", "dove": "o", "re": "(?:il )?(?:precedente|quello prima)|(?:il )?pezzo (?:precedente|prima)", "esempi": ["precedente"] },
     { "id": "intero", "dove": "o", "re": "(?:il )?(?:modello )?intero|tutto intero|torna al modello", "esempi": ["intero", "modello intero"] },
+    { "id": "colori", "dove": "o", "re": "(?:(?:mettilo|mettila|fallo|falla|mostralo|mostramelo|fammelo vedere|voglio vederlo|rifallo) )?(?:a colori|coi (?:suoi )?colori(?: veri)?|con i (?:suoi )?colori(?: veri)?)|(?:metti i |usa i )?colori veri", "esempi": ["a colori", "mettilo a colori"] },
+    { "id": "stile_luce", "dove": "o", "re": "(?:togli|leva) i colori|senza colori|(?:torna |mettilo |fallo )?(?:azzurro|tutto azzurro|blu|tutto blu)", "esempi": ["togli i colori", "azzurro"] },
     { "id": "stile", "dove": "o", "re": "cambia (?:stile|colore|colori|aspetto)|(?:un )?altro stile", "esempi": ["cambia stile"] },
     { "id": "salva", "dove": "a", "re": "salva(?:lo|la|re)?|salva (?:il modello|la scultura|tutto)", "esempi": ["salva", "salvalo"] },
     { "id": "leggenda_via", "dove": "ao", "re": "(?:chiudi|nascondi|togli|leva) (?:la |i |gli )?(?:leggenda|comandi|aiuto|istruzioni)", "esempi": ["chiudi la leggenda", "nascondi i comandi"] },

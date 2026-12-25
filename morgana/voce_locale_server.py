@@ -5,6 +5,8 @@ sola e gli chiede i lavori su http://127.0.0.1:<porta>. Si chiude quando si chiu
 La voce (Qwen3-TTS) sta nel suo programma, voce_qwen_server.py.
 """
 import argparse
+import ctypes
+import gc
 import io
 import json
 import os
@@ -30,6 +32,80 @@ import numpy as np  # noqa: E402
 import torch  # noqa: E402
 
 _errore = ""  # l'ultimo errore grave (lo si vede in /stato)
+
+
+# --- La RAM ------------------------------------------------------------------------------
+# I modelli stanno nella RAM e salgono sulla scheda a pezzi. Dove ce n'è tanta restano tutti pronti; se per il prossimo non
+# basta, quelli che adesso non servono si lasciano andare, e si ricaricano quando tornano utili. Prima, un'immagine
+# chiesta subito dopo un video faceva finire la memoria e il programma si spegneva di colpo (prova: con 64 GB)
+# Quanta ne serve nel momento peggiore, misurata: caricando le immagini si arriva a 39 (poi restano 18), con i video a 36.
+# Quella di un modello lasciato andare resta al programma, che la riusa per il prossimo: i due picchi non si sommano
+RAM_GB = {"immagini": 40, "video": 36, "3D": 10}
+
+
+def ram_libera_gb() -> float:
+    """GB che si possono prendere davvero: la RAM libera, o quanto Windows può ancora promettere se è meno."""
+    if sys.platform != "win32":
+        try:
+            return os.sysconf("SC_AVPHYS_PAGES") * os.sysconf("SC_PAGE_SIZE") / 2**30
+        except (ValueError, OSError, AttributeError):
+            return 1e6
+
+    class Stato(ctypes.Structure):
+        _fields_ = [("lunghezza", ctypes.c_ulong), ("carico", ctypes.c_ulong)] + [
+            (n, ctypes.c_ulonglong) for n in ("tutta", "libera", "promessa", "da_promettere", "v", "vl", "x")]
+
+    stato = Stato(ctypes.sizeof(Stato))
+    if not ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(stato)):
+        return 1e6
+    return min(stato.libera, stato.da_promettere) / 2**30
+
+
+def leggi_di_fila(*percorsi: str) -> None:
+    """Porta i pesi dal disco alla memoria di Windows leggendoli di seguito. Il caricamento li prende a pezzetti sparsi, e
+    su un disco normale 9 GB così ci mettevano minuti. Se ci sono già, è questione di un secondo o due."""
+    file = []
+    for p in percorsi:
+        if os.path.isdir(p):
+            file += [os.path.join(p, n) for n in sorted(os.listdir(p)) if n.endswith(".safetensors")]
+        elif p and os.path.isfile(p):
+            file.append(p)
+    try:
+        if ram_libera_gb() < sum(os.path.getsize(f) for f in file) / 2**30 + 4:
+            return  # non resterebbero in memoria: sarebbe tempo perso
+        pezzo, inizio, letti = bytearray(16 * 2**20), time.time(), 0
+        for f in file:
+            with open(f, "rb", buffering=0) as aperto:
+                while n := aperto.readinto(pezzo):
+                    letti += n
+        if time.time() - inizio > 5:
+            print(f"letti {letti / 2**30:.1f} GB dal disco in {time.time() - inizio:.0f}s", flush=True)
+    except OSError as e:
+        print(f"lettura di fila non riuscita ({e}): si carica come al solito", flush=True)
+
+
+def fai_posto_in_ram(per: str) -> None:
+    """Prima di caricare `per`: se la RAM non basta, via gli altri modelli."""
+    global _immagini, _z_image, _modifica, _ultimo_uso_immagini, _triposg, _rmbg, _video
+    libera = ram_libera_gb()
+    if libera >= RAM_GB[per]:
+        return
+    via = []
+    if per != "video" and _video is not None:
+        _video = None
+        via.append("video")
+    if per != "immagini" and _immagini is not None:
+        _immagini, _modifica, _ultimo_uso_immagini = None, None, 0.0
+        via.append("immagini")
+    if per != "3D" and _triposg is not None:
+        _triposg = _rmbg = None
+        via.append("3D")
+    if via:
+        gc.collect()
+        torch.cuda.empty_cache()
+        torch._C._host_emptyCache()  # anche la RAM «bloccata» per i trasferimenti verso la scheda
+    print(f"RAM: per {per} ne servono {RAM_GB[per]} GB, liberi {libera:.0f}"
+          + (f": lasciati andare {', '.join(via)}, ora {ram_libera_gb():.0f}" if via else ""), flush=True)
 
 
 # --- Immagini (scheda video) -------------------------------------------------------------
@@ -90,23 +166,36 @@ def cartella_z_image() -> tuple[str, str]:
 
 
 def _carica_z_image(cartella: str, disegnatore: str):
+    fai_posto_in_ram("immagini")
     from diffusers import ZImagePipeline, ZImageTransformer2DModel
     from diffusers.hooks import apply_group_offloading, apply_layerwise_casting
 
-    extra = {}
-    if disegnatore:
-        extra["transformer"] = ZImageTransformer2DModel.from_single_file(
-            disegnatore, config=cartella, subfolder="transformer", torch_dtype=torch.bfloat16, local_files_only=True)
-    pipe = ZImagePipeline.from_pretrained(cartella, torch_dtype=torch.bfloat16, local_files_only=True, **extra)
     gpu, cpu = torch.device("cuda"), torch.device("cpu")
-    # pesi a 8 bit (si calcola comunque a 16): metà memoria, qualità quasi identica. Il disegnatore sa da sé quali
-    # suoi pezzi delicati restano a 16 bit (il tempo e la descrizione)
-    pipe.transformer.enable_layerwise_casting(storage_dtype=torch.float8_e4m3fn, compute_dtype=torch.bfloat16)
-    apply_layerwise_casting(pipe.text_encoder, storage_dtype=torch.float8_e4m3fn, compute_dtype=torch.bfloat16)
-    for parte in (pipe.transformer, pipe.text_encoder):
-        # un blocco alla volta sulla scheda video, il successivo arriva mentre si calcola il precedente
+
+    def comprimi(parte):
+        """Pesi a 8 bit (si calcola comunque a 16): metà memoria, qualità quasi identica. Poi un blocco alla volta sulla
+        scheda video, e il successivo arriva mentre si calcola il precedente."""
+        if hasattr(parte, "enable_layerwise_casting"):  # il disegnatore sa quali suoi pezzi delicati restano a 16 bit
+            parte.enable_layerwise_casting(storage_dtype=torch.float8_e4m3fn, compute_dtype=torch.bfloat16)
+        else:
+            apply_layerwise_casting(parte, storage_dtype=torch.float8_e4m3fn, compute_dtype=torch.bfloat16)
+        gc.collect()
         apply_group_offloading(parte, onload_device=gpu, offload_device=cpu, offload_type="block_level",
                                num_blocks_per_group=1, use_stream=True)
+        gc.collect()
+
+    # prima si comprime il disegnatore, poi si carica il lettore: insieme, a 16 bit, il picco era di 46 GB
+    leggi_di_fila(disegnatore or os.path.join(cartella, "transformer"))
+    if disegnatore:
+        disegno = ZImageTransformer2DModel.from_single_file(
+            disegnatore, config=cartella, subfolder="transformer", torch_dtype=torch.bfloat16, local_files_only=True)
+    else:
+        disegno = ZImageTransformer2DModel.from_pretrained(cartella, subfolder="transformer", torch_dtype=torch.bfloat16,
+                                                           local_files_only=True)
+    comprimi(disegno)
+    leggi_di_fila(os.path.join(cartella, "text_encoder"))
+    pipe = ZImagePipeline.from_pretrained(cartella, torch_dtype=torch.bfloat16, local_files_only=True, transformer=disegno)
+    comprimi(pipe.text_encoder)
     pipe.vae.to(gpu)
     pipe.vae.enable_tiling()  # l'immagine finale si "sviluppa" a riquadri: meno memoria, accanto alla voce
     print(f"immagini: precedenza alla voce su {precedenza_alla_voce(pipe.transformer, pipe.text_encoder)} blocchi",
@@ -202,9 +291,102 @@ def genera_immagine(descrizione: str, larghezza: int, altezza: int, seme: int, f
                                  generator=torch.Generator("cuda").manual_seed(seme)).images[0]
         print(f"immagine {larghezza}x{altezza} ({'Z-Image' if _z_image else 'SD 1.5'}) in {time.time() - inizio:.1f}s",
               flush=True)
+    return _jpeg(immagine)
+
+
+def _jpeg(immagine) -> bytes:
+    """Quasi senza perdite, e con i colori interi (di solito il JPEG ne tiene un quarto: i bordi rossi si sfumano)."""
     buffer = io.BytesIO()
-    immagine.save(buffer, "JPEG", quality=94)
+    immagine.save(buffer, "JPEG", quality=95, subsampling=0)
     return buffer.getvalue()
+
+
+# Il secondo passaggio: il modello disegna bene a circa un megapixel, ma lì una faccia lontana, le foglie o le pietre di
+# un muro sono pochi pixel. L'immagine già scelta si ingrandisce una volta e mezza e il modello la ripassa partendo da
+# poco rumore: la scena resta quella, i dettagli piccoli li disegna davvero (un ingrandimento normale li sfuma soltanto).
+DEFINIZIONE = {(1024, 1024): (1536, 1536), (1280, 720): (1920, 1080), (720, 1280): (1080, 1920)}
+RUMORE = (0.35, 0.25, 0.14)  # quanto rumore all'inizio di ogni passo: con 0,46 a un ritratto spuntava un orecchino
+DEFINIZIONE_GB = 1.4  # GB liberi veri per lavorare a due megapixel accanto alla voce
+
+
+def _stessa_luce(nuova, vecchia, macchia: float = 0.04):
+    """La nuova con la luce e le tinte della vecchia: ridisegnando i dettagli il modello scurisce un po' tutto. Si guarda
+    solo in grande (macchie larghe il 4% dell'immagine): i dettagli nuovi non si toccano."""
+    from PIL import Image, ImageFilter
+
+    def larga(i):  # sfumata in piccolo: identica e molto più svelta
+        p = i.resize((max(8, i.width // 8), max(8, i.height // 8)), Image.BOX)
+        p = p.filter(ImageFilter.GaussianBlur(max(i.size) * macchia / 8))
+        return np.asarray(p.resize(i.size, Image.BICUBIC)).astype(np.float32)
+
+    differenza = np.clip(larga(vecchia) - larga(nuova), -40, 40)
+    return Image.fromarray(np.clip(np.asarray(nuova).astype(np.float32) + differenza + 0.5, 0, 255).astype(np.uint8))
+
+
+def _tieni_la_grana(nuova, vecchia):
+    """In un primo piano i pori della pelle e la trama di un maglione c'erano già, e in pochi passi il modello li liscia:
+    dove la vecchia aveva più grana della nuova, quella che manca si rimette. Dove i dettagli nuovi sono di più (case
+    lontane, foglie) non cambia niente."""
+    from PIL import Image, ImageFilter
+
+    def grana(i):
+        a = np.asarray(i.convert("L")).astype(np.float32)
+        return a - np.asarray(i.convert("L").filter(ImageFilter.GaussianBlur(2.2))).astype(np.float32)
+
+    def quanta(g):
+        e = Image.fromarray(np.clip(np.abs(g) * 6, 0, 255).astype(np.uint8)).filter(ImageFilter.GaussianBlur(14))
+        return np.asarray(e).astype(np.float32) / 6
+
+    gv, gn = grana(vecchia), grana(nuova)
+    ev, en = quanta(gv), quanta(gn)
+    # solo grana fine: un bordo forte (un capello, il profilo di un occhio) può essersi spostato di un pixel, e raddoppierebbe
+    fine = np.clip(1.6 - np.abs(gv) / np.maximum(ev * 3, 1.5), 0, 1)
+    manca = np.clip((ev - en) / np.maximum(ev, 0.6), 0, 0.85) * fine
+    return Image.fromarray(np.clip(np.asarray(nuova).astype(np.float32) + (gv * manca)[..., None] + 0.5, 0, 255).astype(np.uint8))
+
+
+def definisci_immagine(immagine: str, descrizione: str, seme: int, rumore=RUMORE) -> bytes | None:
+    """L'immagine a una volta e mezza la grandezza, con i dettagli ridisegnati. None se qui non si può (scheda troppo
+    piena o modello vecchio): resta quella che c'è."""
+    global _immagini, _z_image, _ultimo_uso_immagini, _modifica
+    from PIL import Image, ImageOps
+
+    niente_gioco()
+    with _lock_immagini:
+        cartella, disegnatore = cartella_z_image()
+        if not cartella:
+            return None
+        partenza = Image.open(immagine).convert("RGB")
+        larghezza, altezza = DEFINIZIONE.get(partenza.size) or tuple(round(x * 1.5) // 8 * 8 for x in partenza.size)
+        if larghezza * altezza > 2_600_000:  # è già grande
+            return None
+        if _immagini is None:
+            _immagini, _z_image = _carica_z_image(cartella, disegnatore), True
+        _ultimo_uso_immagini = time.time()
+        libera = libera_gb() + torch.cuda.memory_reserved() / 2**30
+        if libera < DEFINIZIONE_GB:
+            print(f"definizione: scheda video troppo piena ({libera:.1f} GB), resta com'è", flush=True)
+            return None
+        inizio = time.time()
+        _immagini.vae.to("cuda")
+        if _modifica is None:
+            from diffusers import ZImageImg2ImgPipeline
+
+            _modifica = ZImageImg2ImgPipeline(**_immagini.components)
+        l, a = -(-larghezza // 16) * 16, -(-altezza // 16) * 16  # multipli di 16: il poco in più si toglie alla fine
+        grande = ImageOps.fit(partenza, (l, a), Image.LANCZOS)
+        spostamento = float(_immagini.scheduler.config.get("shift") or 1.0)
+        passi = [r / (spostamento - (spostamento - 1) * r) for r in rumore]  # il regolatore li «sposta»: qui al contrario
+        immagine = _modifica(prompt=descrizione, image=grande, strength=1.0, width=l, height=a, sigmas=passi,
+                             num_inference_steps=len(passi), guidance_scale=0.0,
+                             callback_on_step_end=_ferma_se_gioca,
+                             generator=torch.Generator("cpu").manual_seed(seme)).images[0]
+        torch.cuda.empty_cache()
+        immagine = _tieni_la_grana(_stessa_luce(immagine, grande), grande)
+        x, y = (l - larghezza) // 2, (a - altezza) // 2
+        immagine = immagine.crop((x, y, x + larghezza, y + altezza))
+        print(f"definizione {larghezza}x{altezza} in {time.time() - inizio:.1f}s", flush=True)
+    return _jpeg(immagine)
 
 
 # --- Modelli 3D da un'immagine (TripoSG, VAST-AI, licenza MIT) ---------------------------------------------------
@@ -224,6 +406,8 @@ def _carica_triposg():
     from diffusers.hooks import apply_group_offloading
     from huggingface_hub import snapshot_download
 
+    if _triposg is None:
+        fai_posto_in_ram("3D")
     for cartella in (CARTELLA_TRIPOSG, os.path.join(CARTELLA_TRIPOSG, "scripts")):
         if cartella not in sys.path:
             sys.path.insert(0, cartella)
@@ -349,6 +533,23 @@ class _Volume:
         return vuoto, np.zeros((1, 3), np.int64), vuoto, vuoto[:, 0]
 
 
+def _ritaglio(immagine: str, uscita: str) -> str | None:
+    """L'immagine con lo sfondo trasparente: per colorare il modello serve sapere di preciso dov'è l'oggetto (un muso
+    bianco su fondo bianco, a occhio, non si distingue). Va chiamata con _rmbg sulla scheda video."""
+    from PIL import Image
+
+    import prepara_foto
+
+    try:
+        foto = prepara_foto.leggi(immagine)
+        m = np.clip((prepara_foto.ritaglia(foto, _rmbg) - 0.35) / 0.35, 0, 1)
+        Image.fromarray(np.dstack([foto, (m * 255 + 0.5).astype(np.uint8)]), "RGBA").save(uscita)
+        return uscita
+    except Exception as e:  # noqa: BLE001 - i colori se la cavano anche senza
+        print(f"3D: ritaglio non salvato ({e})", flush=True)
+        return None
+
+
 def genera_modello3d(immagine: str, uscita: str, altezza_mm: float = 100, facce: int = 150000, seme: int = 0,
                      foto_vera: bool = False, dritta: bool = False) -> dict:
     """Immagine -> modello 3D: un file .glb (per vederlo) e uno .stl alto `altezza_mm` (per stamparlo).
@@ -377,6 +578,7 @@ def genera_modello3d(immagine: str, uscita: str, altezza_mm: float = 100, facce:
                 preparata = prepara_foto.prepara(immagine, uscita + ".foto.png", _rmbg, dritta=dritta)
                 immagine = uscita + ".foto.png"
                 print(f"3D: foto preparata {preparata}", flush=True)
+            ritaglio = _ritaglio(immagine, uscita + ".ritaglio.png") if not foto_vera else None
             foto = prepare_image(immagine, bg_color=np.array([1.0, 1.0, 1.0]), rmbg_net=_rmbg)
             _rmbg.to("cpu")
             torch.cuda.empty_cache()
@@ -424,7 +626,7 @@ def genera_modello3d(immagine: str, uscita: str, altezza_mm: float = 100, facce:
               f"in {time.time() - inizio:.1f}s", flush=True)
         return {"stl": uscita + ".stl", "glb": uscita + ".glb", "facce": int(len(forma.faces)),
                 "misure_mm": [round(float(x), 1) for x in forma.extents], "stagno": bool(forma.is_watertight),
-                "foto": {**preparata, "file": immagine} if preparata else None}
+                "foto": {**preparata, "file": immagine} if preparata else None, "ritaglio": ritaglio}
 
 
 # --- Video veri (LTX-Video 2B 0.9.8 distillato, Lightricks, licenza LTX Open Weights) ------------------------------
@@ -434,7 +636,7 @@ def genera_modello3d(immagine: str, uscita: str, altezza_mm: float = 100, facce:
 FILE_LTX = ("Lightricks/LTX-Video", "ltxv-2b-0.9.8-distilled.safetensors")
 LETTORE_T5 = "city96/t5-v1_1-xxl-encoder-bf16"
 _video = None
-PASSI_DISTILLATI = [1000, 993, 987, 981, 975, 909, 725, 0.03]  # quelli indicati da Lightricks per i modelli distillati
+PASSI_DISTILLATI = [1000, 993.7, 987.5, 981.2, 975, 909.4, 725]  # quelli indicati da Lightricks per i modelli distillati
 
 
 def _carica_video():
@@ -445,14 +647,18 @@ def _carica_video():
 
     if _video is not None:
         return _video
+    fai_posto_in_ram("video")
     base, t5 = cartella_diretta(FILE_LTX[0]), cartella_diretta(LETTORE_T5)  # scaricati per intero (vedi scarica)
     pesi = os.path.join(base, FILE_LTX[1])
+    leggi_di_fila(pesi, t5)
     trasformatore = LTXVideoTransformer3DModel.from_single_file(pesi, torch_dtype=torch.bfloat16)
     vae = AutoencoderKLLTXVideo.from_single_file(pesi, torch_dtype=torch.bfloat16)
     lettore = T5EncoderModel.from_pretrained(t5, torch_dtype=torch.bfloat16)
     # i passi «distillati» sono già fissati (PASSI_DISTILLATI): lo spostamento automatico va spento, se no diffusers
-    # chiede «mu» e si ferma (prova)
-    regolatore = FlowMatchEulerDiscreteScheduler.from_pretrained(base, subfolder="scheduler", use_dynamic_shifting=False)
+    # chiede «mu» e si ferma (prova). Via anche «shift_terminal»: stirava i livelli di rumore ma non i passi dichiarati al
+    # modello, e nel video finito restava il 14% di rumore (misurato): immagine velata, peli e onde impastati
+    regolatore = FlowMatchEulerDiscreteScheduler.from_pretrained(base, subfolder="scheduler", use_dynamic_shifting=False,
+                                                                 shift_terminal=None)
     pipe = LTXConditionPipeline(scheduler=regolatore,
                                 vae=vae, text_encoder=lettore, tokenizer=T5TokenizerFast.from_pretrained(base, subfolder="tokenizer"),
                                 transformer=trasformatore)
@@ -485,8 +691,18 @@ def _carica_video():
         modulo.to(cpu)
         torch.cuda.empty_cache()
 
+    # il codificatore lavora a riquadri: sale una volta sola per lettura e poi torna giù (se scendeva a ogni riquadro, per
+    # rileggere un video grande andava su e giù 300 volte: quasi tre minuti solo di trasporto)
+    leggi = vae.encode
+
+    def leggi_e_scendi(*a, **k):
+        try:
+            return leggi(*a, **k)
+        finally:
+            scendi(vae.encoder)
+
+    vae.encode = leggi_e_scendi
     vae.encoder.register_forward_pre_hook(sali)
-    vae.encoder.register_forward_hook(scendi)
     vae.decoder.register_forward_pre_hook(sali)  # torna nella RAM a fine video (genera_video_ltx)
     # riquadri da 256 invece di 512: lo sviluppo finale occupa meno memoria accanto alla voce
     vae.enable_tiling(tile_sample_min_height=256, tile_sample_min_width=256, tile_sample_stride_height=192,
@@ -501,8 +717,16 @@ def _carica_video():
 
 
 # Le misure del video (multiple di 32, come vuole il modello, tutte di circa 400 mila punti: stesso tempo e stessa
-# memoria): quella con la forma più vicina all'immagine di partenza
-MISURE_VIDEO = [(832, 480), (768, 512), (640, 640), (512, 768), (480, 832)]
+# memoria): quella con la forma più vicina all'immagine di partenza. Accanto, la misura del secondo passaggio
+MISURE_VIDEO = {(832, 480): (1248, 704), (768, 512): (1152, 768), (640, 640): (960, 960), (512, 768): (768, 1152),
+                (480, 832): (704, 1248)}
+# Il secondo passaggio: il video piccolo, ingrandito, torna nel modello con del rumore (909 su 1000) e in tre passi viene
+# ridisegnato grande. Il movimento e la scena restano quelli, i dettagli (pelo, foglie, acqua) nascono a quella misura:
+# prima si stirava il video piccolo e basta. Il primo numero non si usa: serve a far partire diffusers dal secondo
+PASSI_GRANDE = [1000, 909.4, 725, 421.9]
+GRANDE_GB = 2.0  # GB liberi veri per il secondo passaggio accanto alla voce; se no resta il video piccolo
+CODA = 17        # i fotogrammi con cui una clip continua la precedente (multipli di 8 più 1): si vede dove si stava andando
+NO_VIDEO = "worst quality, inconsistent motion, blurry, jittery, distorted, watermark"
 
 
 def misura_video(larghezza: int, altezza: int) -> tuple[int, int]:
@@ -510,11 +734,21 @@ def misura_video(larghezza: int, altezza: int) -> tuple[int, int]:
     return min(MISURE_VIDEO, key=lambda m: abs(m[0] / m[1] - forma))
 
 
-def genera_video_ltx(immagine: str, descrizione: str, uscita: str, fotogrammi: int = 97, seme: int = 0) -> dict:
-    """Una clip da un'immagine: `fotogrammi` (multipli di 8 più 1: 97 = 4 secondi a 24 al secondo)."""
+def _ingrandisci(quadri, larghezza: int, altezza: int) -> list:
+    """Fotogrammi più grandi, riempiendo la misura senza schiacciare."""
+    from PIL import Image, ImageOps
+
+    return [ImageOps.fit(q, (larghezza, altezza), Image.LANCZOS) for q in quadri]
+
+
+def genera_video_ltx(immagine: str, descrizione: str, uscita: str, fotogrammi: int = 97, seme: int = 0,
+                     continua: str = "") -> dict:
+    """Una clip da un'immagine: `fotogrammi` (multipli di 8 più 1: 97 = 4 secondi a 24 al secondo).
+    `continua`: la clip precedente; questa la prosegue dai suoi ultimi fotogrammi (che non si ripetono), con lo stesso
+    movimento, invece di ripartire da ferma dall'ultima immagine."""
     from diffusers.pipelines.ltx.pipeline_ltx_condition import LTXVideoCondition
     from diffusers.utils import export_to_video
-    from PIL import Image
+    from PIL import Image, ImageOps
 
     niente_gioco()
     with _lock_immagini:
@@ -525,36 +759,102 @@ def genera_video_ltx(immagine: str, descrizione: str, uscita: str, fotogrammi: i
         print("video: carico LTX...", flush=True)
         pipe = _carica_video()
         print(f"video: genero ({time.time() - inizio:.0f}s)", flush=True)
-        from PIL import ImageOps
 
         partenza = Image.open(immagine).convert("RGB")
         larghezza, altezza = misura_video(partenza.width, partenza.height)
-        # ritagliata giusta, non schiacciata: un'immagine 16:9 messa in 768x512 usciva con tutto più stretto
-        partenza = ImageOps.fit(partenza, (larghezza, altezza), Image.LANCZOS)
         fotogrammi = max(25, min(161, (int(fotogrammi) - 1) // 8 * 8 + 1))
+        prima, prima_grande = _coda_di(continua)
+        if prima:
+            larghezza, altezza = prima[0].size
+            fotogrammi += CODA - 1
+            inizio_piccolo = LTXVideoCondition(video=prima, frame_index=0)
+        else:
+            # ritagliata giusta, non schiacciata: un'immagine 16:9 messa in 768x512 usciva con tutto più stretto
+            inizio_piccolo = LTXVideoCondition(image=ImageOps.fit(partenza, (larghezza, altezza), Image.LANCZOS), frame_index=0)
 
         def passo_fatto(p, passo, t, argomenti):
-            print(f"video: passo {passo + 1}/{len(PASSI_DISTILLATI)} ({time.time() - inizio:.0f}s, scheda: "
+            print(f"video: passo {passo + 1} ({time.time() - inizio:.0f}s, scheda: "
                   f"{torch.cuda.memory_allocated() / 2**30:.1f} GB usati, {torch.cuda.memory_reserved() / 2**30:.1f} "
                   f"tenuti)", flush=True)
             return _ferma_se_gioca(p, passo, t, argomenti)
 
+        caso = torch.Generator("cpu").manual_seed(seme)
+        grandi = None
         try:
-            quadri = pipe(conditions=[LTXVideoCondition(image=partenza, frame_index=0)], prompt=descrizione,
-                          negative_prompt="worst quality, inconsistent motion, blurry, jittery, distorted, watermark",
-                          width=larghezza, height=altezza, num_frames=fotogrammi, timesteps=PASSI_DISTILLATI,
+            with torch.no_grad():  # la frase si legge una volta sola per tutti e due i passaggi
+                frase, maschera, *_ = pipe.encode_prompt(prompt=descrizione, negative_prompt=NO_VIDEO,
+                                                         do_classifier_free_guidance=False, device=torch.device("cuda"))
+            comuni = dict(prompt_embeds=frase, prompt_attention_mask=maschera, num_frames=fotogrammi, frame_rate=24,
                           guidance_scale=1.0, decode_timestep=0.05, decode_noise_scale=0.025, image_cond_noise_scale=0.0,
-                          callback_on_step_end=passo_fatto,
-                          generator=torch.Generator("cpu").manual_seed(seme), output_type="pil").frames[0]
+                          callback_on_step_end=passo_fatto, generator=caso, output_type="pil")
+            quadri = pipe(conditions=[inizio_piccolo], width=larghezza, height=altezza, timesteps=PASSI_DISTILLATI,
+                          **comuni).frames[0]
+            pipe.vae.decoder.to("cpu")
+            torch.cuda.empty_cache()
+            libera = libera_gb()
+            if libera >= GRANDE_GB:
+                try:
+                    grandi = _video_grande(pipe, quadri, partenza, prima_grande, comuni)
+                except (RuntimeError, ValueError) as e:  # memoria finita: c'è già il video piccolo
+                    niente_gioco()
+                    print(f"video: secondo passaggio non riuscito ({str(e)[:200]})", flush=True)
+            else:
+                print(f"video: niente secondo passaggio, scheda video libera {libera:.1f} GB", flush=True)
         finally:
             pipe.vae.encoder.to("cpu")  # finito il video la scheda torna libera per la voce
             pipe.vae.decoder.to("cpu")
             torch.cuda.empty_cache()
-        export_to_video(quadri, uscita, fps=24, quality=9)  # quasi senza perdite: la rifinitura viene dopo
-        ultimo = uscita.rsplit(".", 1)[0] + "_ultimo.jpg"
-        quadri[-1].save(ultimo, quality=95)  # per continuare con la clip successiva
-        print(f"video {larghezza}x{altezza}, {len(quadri)} fotogrammi in {time.time() - inizio:.1f}s", flush=True)
-        return {"video": uscita, "ultimo": ultimo, "secondi": round(len(quadri) / 24, 1)}
+        nome = uscita.rsplit(".", 1)[0]
+        np.savez(nome + "_coda.npz", piccoli=np.stack([np.asarray(q) for q in quadri[-CODA:]]),
+                 grandi=np.stack([np.asarray(q) for q in grandi[-CODA:]]) if grandi else np.zeros(0, np.uint8))
+        fatti = grandi or quadri
+        if prima:
+            fatti = fatti[CODA:]  # quelli della clip di prima ci sono già
+        export_to_video(fatti, uscita, fps=24, quality=9)  # quasi senza perdite: la rifinitura viene dopo
+        ultimo = nome + "_ultimo.jpg"
+        fatti[-1].save(ultimo, quality=95)  # per continuare con la clip successiva
+        print(f"video {fatti[0].width}x{fatti[0].height}, {len(fatti)} fotogrammi in {time.time() - inizio:.1f}s", flush=True)
+        return {"video": uscita, "ultimo": ultimo, "secondi": round(len(fatti) / 24, 1), "coda": nome + "_coda.npz",
+                "misura": list(fatti[0].size)}
+
+
+def _coda_di(video: str) -> tuple[list, list]:
+    """Gli ultimi fotogrammi di una clip fatta prima, piccoli e grandi (vuoti se non ci sono)."""
+    from PIL import Image
+
+    try:
+        with np.load(video.rsplit(".", 1)[0] + "_coda.npz") as d:
+            piccoli, grandi = d["piccoli"], d["grandi"]
+        return [Image.fromarray(q) for q in piccoli], [Image.fromarray(q) for q in grandi] if grandi.ndim == 4 else []
+    except (OSError, KeyError, ValueError, AttributeError):
+        return [], []
+
+
+def _video_grande(pipe, quadri, partenza, prima_grande, comuni) -> list:
+    """Il secondo passaggio: gli stessi fotogrammi, ridisegnati una volta e mezza più grandi."""
+    from diffusers.pipelines.ltx.pipeline_ltx_condition import LTXVideoCondition
+
+    inizio = time.time()
+    larghezza, altezza = MISURE_VIDEO[quadri[0].size]
+    vae = pipe.vae
+    with torch.no_grad():
+        x = pipe.video_processor.preprocess_video(_ingrandisci(quadri, larghezza, altezza), altezza, larghezza)
+        vae.use_framewise_encoding = True  # a gruppi di fotogrammi: molta meno memoria
+        try:
+            x = vae.encode(x.to("cuda", dtype=vae.dtype)).latent_dist.mode()
+        finally:
+            vae.use_framewise_encoding = False
+        x = pipe._normalize_latents(x, vae.latents_mean, vae.latents_std)
+    torch.cuda.empty_cache()
+    print(f"video: riletto in grande in {time.time() - inizio:.0f}s", flush=True)
+    if prima_grande and prima_grande[0].size == (larghezza, altezza):
+        da = LTXVideoCondition(video=prima_grande, frame_index=0)
+    else:
+        da = LTXVideoCondition(image=_ingrandisci([partenza], larghezza, altezza)[0], frame_index=0)
+    fatti = pipe(conditions=[da], width=larghezza, height=altezza, latents=x, timesteps=PASSI_GRANDE,
+                 denoise_strength=1 - 0.9 / len(PASSI_GRANDE), **comuni).frames[0]
+    print(f"video: {larghezza}x{altezza} in {time.time() - inizio:.0f}s", flush=True)
+    return fatti
 
 
 # --- I modelli nuovi si scaricano da soli, in sottofondo -------------------------
@@ -718,9 +1018,14 @@ class Gestore(BaseHTTPRequestHandler):
                                        richiesta.get("formato", ""), richiesta.get("riferimento", ""),
                                        float(richiesta.get("forza", 0.6)))
                 self._rispondi(200, jpeg, "image/jpeg")
+            elif self.path == "/definisci":
+                jpeg = definisci_immagine(richiesta["immagine"], richiesta.get("descrizione", ""),
+                                          int(richiesta.get("seme", 0)), tuple(richiesta.get("rumore") or RUMORE))
+                self._rispondi(200 if jpeg else 204, jpeg or b"", "image/jpeg")
             elif self.path == "/video":
                 esito = genera_video_ltx(richiesta["immagine"], richiesta.get("descrizione", ""), richiesta["uscita"],
-                                         int(richiesta.get("fotogrammi", 97)), int(richiesta.get("seme", 0)))
+                                         int(richiesta.get("fotogrammi", 97)), int(richiesta.get("seme", 0)),
+                                         richiesta.get("continua") or "")
                 self._rispondi(200, json.dumps(esito).encode(), "application/json")
             elif self.path == "/modello3d":
                 esito = genera_modello3d(richiesta["immagine"], richiesta["uscita"], float(richiesta.get("altezza_mm", 100)),
@@ -740,6 +1045,10 @@ class Gestore(BaseHTTPRequestHandler):
             else:
                 self._rispondi(404, b"", "text/plain")
         except Exception as e:  # noqa: BLE001
+            print(f"errore in {self.path}: {type(e).__name__}: {str(e)[:500]}", flush=True)
+            e.__traceback__ = None  # tiene in mano i pezzi caricati a metà
+            gc.collect()
+            torch.cuda.empty_cache()
             self._rispondi(500, str(e).encode("utf-8", "replace"), "text/plain; charset=utf-8")
 
     def log_message(self, *_):

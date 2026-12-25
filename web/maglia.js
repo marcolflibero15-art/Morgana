@@ -28,6 +28,60 @@ function posti(pos, arrotonda) {
 // come mergeVertices(): i vertici più vicini di un decimillesimo sono lo stesso
 export const saldaVertici = (pos) => posti(pos, (v) => Math.trunc(v + 0.5) | 0);
 
+// Le normali per una superficie che si vede liscia: in ogni punto la media delle facce attorno, ma solo di quelle che
+// piegano poco (`gradi`): le curve diventano morbide, gli spigoli veri restano vivi. Senza, ogni triangolo rifletteva la
+// luce per conto suo e la figura sembrava tagliata con l'accetta. Prima ogni faccia guarda un paio di volte le sue
+// vicine e si mette d'accordo con quelle quasi parallele: i gradini minuscoli dei modelli nati da un volume spariscono
+export function normaliMorbide(pos, gradi = 42, giri = 2) {
+  const { numero, quanti } = saldaVertici(pos), angoli = pos.length / 3, tri = angoli / 3 | 0, limite = Math.cos(gradi * Math.PI / 180);
+  let facce = new Float32Array(tri * 3);
+  const peso = new Float32Array(tri), fuori = new Float32Array(pos.length);
+  const inizio = new Int32Array(quanti + 1);
+  for (let i = 0; i < angoli; i++) inizio[numero[i] + 1]++;
+  for (let i = 0; i < quanti; i++) inizio[i + 1] += inizio[i];
+  const posto = inizio.slice(0, quanti), attorno = new Int32Array(angoli);  // quali facce toccano ogni punto
+  for (let t = 0; t < tri; t++) {
+    const o = t * 9;
+    const ux = pos[o + 3] - pos[o], uy = pos[o + 4] - pos[o + 1], uz = pos[o + 5] - pos[o + 2];
+    const wx = pos[o + 6] - pos[o], wy = pos[o + 7] - pos[o + 1], wz = pos[o + 8] - pos[o + 2];
+    const x = uy * wz - uz * wy, y = uz * wx - ux * wz, z = ux * wy - uy * wx, l = Math.sqrt(x * x + y * y + z * z);
+    peso[t] = l;  // le facce più grandi contano di più
+    if (l > 0) { facce[t * 3] = x / l; facce[t * 3 + 1] = y / l; facce[t * 3 + 2] = z / l; }
+    for (let k = 0; k < 3; k++) attorno[posto[numero[t * 3 + k]]++] = t;
+  }
+  for (let giro = 0; giro < giri; giro++) {
+    const nuove = new Float32Array(tri * 3);
+    for (let t = 0; t < tri; t++) {
+      const f = t * 3, nx = facce[f], ny = facce[f + 1], nz = facce[f + 2];
+      let x = nx * peso[t], y = ny * peso[t], z = nz * peso[t];
+      for (let k = 0; k < 3; k++) {
+        const v = numero[f + k];
+        for (let j = inizio[v]; j < inizio[v + 1]; j++) {
+          const q = attorno[j], g = q * 3, d = facce[g] * nx + facce[g + 1] * ny + facce[g + 2] * nz;
+          if (d < limite) continue;
+          const p = peso[q] * (d - limite);
+          x += facce[g] * p; y += facce[g + 1] * p; z += facce[g + 2] * p;
+        }
+      }
+      const l = Math.sqrt(x * x + y * y + z * z) || 1;
+      nuove[f] = x / l; nuove[f + 1] = y / l; nuove[f + 2] = z / l;
+    }
+    facce = nuove;
+  }
+  for (let i = 0; i < angoli; i++) {
+    const f = (i / 3 | 0) * 3, nx = facce[f], ny = facce[f + 1], nz = facce[f + 2], v = numero[i];
+    let x = 0, y = 0, z = 0;
+    for (let k = inizio[v]; k < inizio[v + 1]; k++) {
+      const t = attorno[k], g = t * 3;
+      if (facce[g] * nx + facce[g + 1] * ny + facce[g + 2] * nz < limite) continue;
+      x += facce[g] * peso[t]; y += facce[g + 1] * peso[t]; z += facce[g + 2] * peso[t];
+    }
+    const l = Math.sqrt(x * x + y * y + z * z);
+    if (l > 0) { fuori[i * 3] = x / l; fuori[i * 3 + 1] = y / l; fuori[i * 3 + 2] = z / l; } else { fuori[i * 3] = nx; fuori[i * 3 + 1] = ny; fuori[i * 3 + 2] = nz; }
+  }
+  return fuori;
+}
+
 // come EdgesGeometry(geometria, gradi): i lati dove due facce fanno un angolo, e quelli con una faccia sola
 export function spigoliVivi(pos, gradi = 20) {
   const { numero, quanti } = posti(pos, (v) => Math.round(v) | 0), tri = pos.length / 9 | 0, limite = Math.cos(gradi * Math.PI / 180);
@@ -82,8 +136,11 @@ export function leggiLeggero(dati) {
   if (dati.byteLength < 8 || v.getUint32(0, false) !== 0x4d4c4547) throw new Error('non è un modello leggero');
   const n = v.getUint32(4, true), testa = JSON.parse(new TextDecoder().decode(new Uint8Array(dati, 8, n)));
   const q = new Uint16Array(dati, 8 + n), passo = testa.max.map((x, i) => (x - testa.min[i]) / 65535);
-  let o = 0;
+  let o = 0, c = 0;
+  const totale = testa.pezzi.reduce((s, p) => s + p.n, 0);
+  const tinte = testa.tinte ? new Uint8Array(dati, 8 + n + totale * 18, totale * 9) : null;  // i colori veri, un punto alla volta
   for (const p of testa.pezzi) {
+    if (tinte) { p.tinta = tinte.slice(c, c + p.n * 9); c += p.n * 9; }
     const pos = p.pos = new Float32Array(p.n * 9);
     for (let i = 0; i < pos.length; i += 3, o += 3) {
       pos[i] = testa.min[0] + q[o] * passo[0]; pos[i + 1] = testa.min[1] + q[o + 1] * passo[1]; pos[i + 2] = testa.min[2] + q[o + 2] * passo[2];
