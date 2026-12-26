@@ -6,7 +6,7 @@ import { crea, esc, prove, cartaLavoro } from '/static/migliorie.js';
 const LIVELLI = { alto: 'da cambiare', medio: 'da controllare', basso: 'consiglio', ok: 'va bene' };
 const MODI = [['si', 'Le imparo e te lo dico'], ['chiedi', 'Prima te lo chiedo'], ['no', 'Solo se me lo chiedi']];
 
-export function capacita({ apriPannello, pannelloAperto, get, post, schede, invia, prepara, scegliFile, inHtml, urlSicuro, avvisa, rispondi }) {
+export function capacita({ apriPannello, pannelloAperto, get, post, schede, invia, prepara, scegliFile, inHtml, urlSicuro, avvisa, rispondi, regala }) {
   let stato = { elenco: [], lavoro: null, passi: [], idee: null, da_sola: 'si' }, corpo = null, guarda = null, bozza = '', aperta = '', cerca = false;
   let diario = { novita: [], domande: [], telefono: true, computer: null }, tutteLeNovita = false;
   const aperti = new Set();  // le parti che si aprono e si chiudono («Novità», «Cosa vedo su questo computer»)
@@ -28,11 +28,11 @@ export function capacita({ apriPannello, pannelloAperto, get, post, schede, invi
         <button class="mg-leva" role="switch" aria-checked="${accesa}" aria-label="${esc(c.nome)}" data-fai="${accesa ? 'spegni' : 'accendi'}"></button></div>
       ${accesa ? `<div class="cp-frasi">${vuole(c) ? `<small>${c.serve_file ? 'Vuole' : 'Se vuoi, anche con'} ${esc(vuole(c))}</small>` : ''}${(c.quando || []).slice(0, su ? 5 : 2).map((f) => `<button data-frase="${esc(f)}" title="Scrivila nella chat">«${esc(f)}»</button>`).join('')}</div>` : ''}
       ${su ? `<div class="cp-dentro">${c.foto ? `<img src="/api/capacita/${esc(c.id)}/foto?v=${c.versione}" alt="Il risultato della prova di «${esc(c.nome)}»" loading="lazy">` : ''}
-        <p class="mg-nota">${c.nata === 'da sola' ? `L'ho imparata da sola il ${quando(c.creata)}${c.motivo ? `, ${esc(c.motivo)}` : ''}.` : `L'ho imparata il ${quando(c.creata)}, perché me l'hai chiesto.`}
+        <p class="mg-nota">${c.nata === 'da sola' ? `L'ho imparata da sola il ${quando(c.creata)}${c.motivo ? `, ${esc(c.motivo)}` : ''}.` : c.nata === 'regalo' ? `Me l'hanno regalata il ${quando(c.creata)}: qui ha superato le sue prove.` : `L'ho imparata il ${quando(c.creata)}, perché me l'hai chiesto.`}
           Versione ${c.versione}${c.versione > 1 ? ` (${esc(c.perche)})` : ''}, usata ${c.usi === 1 ? 'una volta' : `${c.usi} volte`}${c.secondi >= 1 ? `, ci metto circa ${Math.round(c.secondi) === 1 ? 'un secondo' : `${Math.round(c.secondi)} secondi`}` : ''}.${c.limiti ? ` ${esc(c.limiti)}` : ''}</p>
         ${c.corretto?.length ? `<p class="mg-nota">📝 Quello che mi hai corretto: ${c.corretto.map((x) => `«${esc(x)}»`).join(', ')}</p>` : ''}
         <h4>Le prove che ha superato</h4>${prove(c.prove)}${c.dubbi ? `<p class="mg-nota">🔎 Si può fare ancora meglio: ${esc(c.dubbi)}</p>` : ''}
-        <div class="mg-tasti"><button data-fai="migliora">✏️ Migliora</button>${c.indietro ? '<button data-fai="annulla">↶ Versione di prima</button>' : ''}<button data-fai="metti_via" title="Non la uso: la ricordo, e se la richiedi torna subito">📦 Metti via</button></div></div>` : ''}
+        <div class="mg-tasti"><button data-fai="migliora">✏️ Migliora</button>${c.indietro ? '<button data-fai="annulla">↶ Versione di prima</button>' : ''}<button data-fai="regala" title="Un file per un amico, senza niente di tuo dentro">🎁 Regala</button><button data-fai="metti_via" title="Non la uso: la ricordo, e se la richiedi torna subito">📦 Metti via</button></div></div>` : ''}
       <button class="cp-piu" data-fai="apri" aria-expanded="${su}">${su ? 'Chiudi' : 'Com\'è fatta'}</button></article>`;
   }
   const giorno = (t) => { const g = Math.floor((new Date().setHours(0, 0, 0, 0) - new Date(t * 1000).setHours(0, 0, 0, 0)) / 864e5); return g <= 0 ? 'oggi' : g === 1 ? 'ieri' : quando(t); };
@@ -120,6 +120,7 @@ export function capacita({ apriPannello, pannelloAperto, get, post, schede, invi
       if (fai === 'tutte') { tutteLeNovita = true; disegna(); return; }
       if (fai === 'lascia') { guarda = null; bozza = ''; corpo.querySelector('form[data-impara] input').value = ''; disegna(); return; }
       if (fai === 'apri') { aperta = aperta === uno ? '' : uno; disegna(); return; }
+      if (fai === 'regala') { regala(uno); return; }
       if (fai === 'migliora') { guarda = c; disegna(); corpo.querySelector('form[data-impara] input').focus(); corpo.scrollIntoView({ block: 'start' }); return; }
       b.disabled = true; azione(fai, { id: uno });
     });

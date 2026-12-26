@@ -79,6 +79,11 @@ SERIE = {
                    richiamo=r"diario|(cosa|che) (ho|abbiamo) fatto|riepilog|ricordi quando|giornata (di|oggi|ieri)|com ?[eè] andat[ao] (la|oggi|ieri)|settimana scorsa|racconta\w* .{0,12}giornata"),
     "scene": dict(icona="🧩", nome="Scene", cosa="Più cose con una parola, o da sole quando apri un gioco.", strumenti={"scena"}, comandi=r"scena$", dal="2026-12-25",
                   detta=r"scene|protocolli|modalit[aà]|routine", richiamo=r"\bscen[ae]\b|modalit[aà] \w+|protocoll|routine|quando (dico|esco|apro|chiudo|vado a|torno|mi sveglio)|buonanotte|sto uscendo"),
+    "da_sola": dict(icona="⚡", nome="Fare cose da sola", cosa="Automatismi a un'ora o quando arriva qualcosa, e quello che le mostri una volta.", strumenti={"automatismo", "mostrami"},
+                    comandi=r"da_sola_(automatismi|mostrami)", dal="2026-12-26", detta=r"automatism[oi]|fare cose da sola|da sola|procedure mostrate",
+                    richiamo=r"automatism|automatic|\bda sola\b|(ogni volta|tutte le volte) che|(quando|appena|se) (arriv|scaric|ricev|mi (arriv|scriv|mand)|accendo|apro)|guarda(mi)? (come|mentre)|"
+                             r"ti (mostro|insegno|faccio vedere)|ho finito|\brifai\b|\bripeti\b|ogni (giorno|mattina|sera|settimana|lunedi|martedi|mercoledi|giovedi|venerdi|sabato|domenica|mese)\b|"
+                             r"(fallo|falla|fai|occupatene|pensaci) (sempre |tu )"),
     "casa": dict(icona="💡", nome="Casa intelligente", cosa="Luci, tapparelle, prese e automazioni.", strumenti={"casa"}, tasti=("btn-casa",), comandi=r"casa_|domotica", dal="2026-12-22",
                  detta=r"casa( intelligente)?|domotica|luci",
                  richiamo=r"\bluc[ei]\b|lampad|faretti|tapparell|serrand|persian|avvolgibil|\bprese?\b|domotic|casa smart|shelly|tasmota|termostat|riscaldament|condizionator|climatizz|"
@@ -346,6 +351,11 @@ def viva(quale: str) -> str:
 
             n = len(sorveglianze.elenco())
             return f"sta controllando {n} {'cosa' if n == 1 else 'cose'}" if n else ""
+        if quale == "da_sola":
+            from . import automatismi, mostrami
+
+            n = len(automatismi.attivi())
+            return f"{n} {'automatismo acceso' if n == 1 else 'automatismi accesi'}" if n else "ricorda quello che le hai mostrato" if mostrami.tutte() else ""
         if quale == "casa":
             from . import casa_regole, domotica
 

@@ -85,7 +85,8 @@ DOPO_ESTERNI = {"computer": {"apri_app", "chiudi_app", "apri", "scrivi", "tasti"
                          "bianco", "temperatura", "modo", "automazione", "togli_automazione"},
                 "aether": {"aggiungi", "togli", "sposta", "dimensione", "ordina", "tema", "messaggio", "ruota", "ricarica"},
                 "scena": {"crea", "esegui", "togli"}, "migliorie": {"crea", "installa", "cambia", "tasto"},
-                "capacita": {"impara", "migliora", "da_sola", "metti_via", "riordina"}, "officina": {"migliora", "installa", "annulla", "aggiorna"},
+                "automatismo": {"crea", "accendi", "prova", "togli", "rimetti", "annulla"}, "mostrami": {"guarda", "rifai", "togli"},
+                "capacita": {"impara", "migliora", "da_sola", "metti_via", "riordina", "regala", "apri_regalo"}, "officina": {"migliora", "installa", "annulla", "aggiorna"},
                 "cellulare": {"apri_app", "sveglia", "timer", "torcia", "volume", "musica", "trova", "naviga",
                               "apri_link", "copia", "parcheggio", "casa_qui", "ricorda_luogo", "silenzioso", "riattacca"}}
 CORNICE = ("⟦", "⟧")
@@ -342,8 +343,8 @@ SCHEMI = [
     # la descrizione è solo l'inizio: quella vera, con le capacità di questa Morgana, la dà capacita.py (vedi schemi)
     (1, _f("capacita", "Le tue capacità su misura: funzioni nuove che impari da sola per l'utente.",
            {"azione": {"type": "string", "enum": ["usa", "impara", "migliora", "annulla", "accendi", "spegni", "elenca", "idee",
-                                                  "da_sola", "ferma", "metti_via", "riprendi", "riordina"]},
-            "nome": {**S, "description": "quale (per usa, migliora, annulla, accendi, spegni, metti_via, riprendi)"},
+                                                  "da_sola", "ferma", "metti_via", "riprendi", "riordina", "regala", "apri_regalo"]},
+            "nome": {**S, "description": "quale (per usa, migliora, annulla, accendi, spegni, metti_via, riprendi, regala)"},
             "richiesta": {**S, "description": "usa: cosa vuole l'utente, completo, con le sue parole; impara: la funzione nuova, "
                                               "descritta bene; migliora: cosa cambiare; idee: di cosa si occupa"},
             "file": {**S, "description": "solo se l'utente dice quale file del PC usare (nome o percorso)"},
@@ -389,6 +390,29 @@ SCHEMI = [
             "quando": {**S, "description": "solo se deve partire da sola: «apro <gioco>», «apro un gioco», «chiudo il gioco», "
                                            "«alle 21:30», «ogni sera alle 23»"},
             "passi": {"type": "array", "items": S}}, ["azione", "nome"])),
+    (2, _f("automatismo", "Quello che fai DA SOLA, senza che te lo chieda ogni volta: a un'ora, quando arriva un file in una cartella o un'email, quando "
+                          "apre un programma, quando accende il PC. crea: quando + passi in fila («ogni volta che scarico un PDF con fattura nel nome "
+                          "mettilo in Documenti/Fatture», «quando arriva un'email dal commercialista riassumimela», «ogni venerdì alle 18 dimmi cosa ho "
+                          "fatto»). Ogni passo è una frase: «sposta in <cartella>», «copia in <cartella>», «usa <funzione imparata>», «ripeti <cosa "
+                          "mostrata>», «avvisami», oppure la richiesta da fare sul file, sull'email o a quell'ora («riassumilo in tre righe»). Il risultato "
+                          "di un passo passa al successivo. elenca; spegni, accendi, togli, rimetti (nome); prova (nome: adesso); annulla (nome: rimette "
+                          "a posto i file spostati). Non: promemoria e sveglie (promemoria), prezzi e siti da controllare (sorveglia), luci e casa (casa), "
+                          "comandi del PC con un nome (scena).",
+           {"azione": {"type": "string", "enum": ["crea", "elenca", "spegni", "accendi", "togli", "rimetti", "prova", "annulla"]},
+            "nome": {**S, "description": "per crea: due o tre parole; per le altre: quale"},
+            "quando": {"type": "string", "enum": ["ora", "file", "email", "programma", "accensione"], "description": "cosa lo fa partire"},
+            "ora": {**S, "description": "HH:MM, per quando = ora"},
+            "giorni": {**S, "description": "tutti, feriali, weekend, o es. «lun, ven»"},
+            "cartella": {**S, "description": "per quando = file: Download (se non lo dice), Desktop, Documenti/…"},
+            "tipi": {**S, "description": "per file: pdf, word, excel, foto, video, documenti…; vuoto = tutti"},
+            "contiene": {**S, "description": "una parola del nome del file o dell'oggetto dell'email"},
+            "da": {**S, "description": "per email: chi la manda"},
+            "programma": {**S, "description": "per quando = programma"},
+            "passi": {"type": "array", "items": S, "description": "per crea: cosa fare, in ordine, una frase per passo"}}, ["azione"])),
+    (2, _f("mostrami", "Imparare GUARDANDO: l'utente fa una cosa una volta sul computer (clic, testi) e tu poi la rifai, con il suo sì. guarda (nome = cosa sta "
+                       "per farti vedere): «guarda come faccio…», «ti mostro come si fa»; finito: ha finito; rifai (nome; testo = quello da scrivere, se cambia "
+                       "ogni volta); elenca; togli (nome). Password, pagamenti e acquisti restano sempre a lui.",
+           {"azione": {"type": "string", "enum": ["guarda", "finito", "rifai", "elenca", "togli"]}, "nome": S, "testo": S}, ["azione"])),
     (2, _f("giochi", "I videogiochi dell'utente sul PC. elenco = quali ha, ore giocate, ultima volta, appunti sulla sua partita; "
                      "proponi = a cosa giocare; annota = segna una cosa duratura della sua partita (build, livello, capitolo) nel quaderno "
                      "di quel gioco; aiuto = una domanda sul gioco che ha aperto adesso (la risposta compare sopra il gioco); clip = l'ultima "
@@ -948,6 +972,10 @@ INDIZI = [
     ("cellulare", r"cellulare|smartphone|(sul|del|al|dal|nel) (mio )?telefono|torcia|sveglia|\bsms\b|fai squillare|"
                   r"batteria del|telegram|rispondi(gli|le)?\b|parcheggi|lasciato (la )?(macchina|auto)|"
                   r"dove (sono|si trova)|casa mia|quando (arrivo|esco|torno)|esco di casa|arrivo a casa"),
+    # quello che fa da sola, e quello che impara guardando
+    ("automatismo", r"automatism|automatic|\bda sola\b|(ogni volta|tutte le volte) che|(quando|appena|se) .{0,12}(arriv|scaric|ricev|mi (scriv|mand)|accendo|apro)|"
+                    r"ogni (giorno|mattina|sera|settimana|luned|marted|mercoled|gioved|venerd|sabato|domenica|mese)|(fallo|falla|occupatene|pensaci) (sempre|tu)\b"),
+    ("mostrami", r"guarda(mi)? (come|mentre|cosa) |ti (mostro|insegno|faccio vedere)|ho finito|\b(rifai|ripeti|rifallo)\b|impar\w* guardand"),
     ("novita", r"novit[aà]|di nuovo|aggiornami|seguimi|\bsegui\b|seguire|tienimi aggiornat|cosa mi sono perso"),
     ("scena", r"\bscen[ae]\b|modalit[aà] \w+|protocoll|routine|quando (dico|esco|vado a (dormire|letto)|torno|mi sveglio)|"
               r"buonanotte|sto uscendo"),
@@ -1139,6 +1167,7 @@ FASI = {
     "documenti": "📄 Cerco nei tuoi documenti", "la_mia_voce": "🎙️ Sistemo la mia voce",
     "aggiornamenti": "🔄 Guardo gli aggiornamenti",
     "aether": "✦ Sistemo Aether", "officina": "🔧 Lavoro sulle tue app",
+    "automatismo": "⚡ Sistemo gli automatismi", "mostrami": "🎬 Guardo come si fa",
     "migliorie": "🧩 Lavoro alla novità", "capacita": "🧬 Uso quello che ho imparato",
     "progetta_edificio": "🏠 Progetto l'edificio", "casa": "💡 Comando la casa", "scena": "🎬 Preparo la scena", "novita": "📰 Guardo le tue novità", "cellulare": "📱 Uso il tuo telefono","arrivi":"📨 Guardo cosa ti è arrivato",
 }
@@ -1880,6 +1909,20 @@ async def _capacita(a, ctx):
     from . import capacita
 
     return await capacita.esegui(a, ctx)
+
+
+async def _automatismo(a, ctx):
+    """Quello che fa da sola (vedi automatismi.py)."""
+    from . import automatismi
+
+    return await automatismi.esegui(a, ctx)
+
+
+async def _mostrami(a, ctx):
+    """Quello che impara guardando (vedi mostrami.py)."""
+    from . import mostrami
+
+    return await mostrami.esegui(a, ctx)
 
 
 async def _officina(a, ctx):

@@ -25,4 +25,5 @@ NOVITA = (
     (21, "📏", "L'ologramma diventa un banco da lavoro", "misuri tra due punti con il dito o le mani («prendi il metro»), i pezzi pesano e cadono («metti la gravità»), i progetti del tuo programma 3D si aggiornano da soli quando li esporti, e c'è il visore"),
     (22, "🎨", "Documenti belli e programmi provati davvero", "Word, PowerPoint, Excel e PDF escono impaginati come da un grafico, faccio anche locandine, inviti e curriculum, e posso cambiarli («mettilo in verde»); app e giochi li uso come farebbe una persona prima di darteli"),
     (23, "🗂", "Tengo sveglie solo le funzioni che usi", "quelle ferme riposano, senza pesare sul computer, e quello che avevo imparato e non serve va nel cassetto: non cancello niente, se me ne chiedi una torna subito. Le vedi in 🧩 Migliorie, «Le mie funzioni»"),
+    (24, "⚡", "Adesso faccio delle cose da sola", "noto cosa ripeti e mi offro di farlo io, lavoro a un'ora o quando arriva un file o un'email, imparo un lavoro guardando come lo fai tu («guarda come faccio…») e puoi regalare una mia funzione a un amico. Trovi tutto in 🧩 Migliorie, «Da sola»"),
 )

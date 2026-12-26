@@ -16,6 +16,10 @@ una sola memoria condivisa tra computer e telefono.
 - **Poche funzioni per volta**: all'inizio ci sono solo quelle di tutti i giorni. Le altre riposano e si svegliano
   quando servono; quello che non si usa più torna a riposo o nel cassetto dei ricordi, e se lo si richiede ricompare
   subito. Non si cancella niente.
+- **Fa delle cose da sola**: nota cosa si ripete e si offre di farlo, lavora a un'ora o quando arriva un file o
+  un'email, impara un lavoro guardando come lo fa chi la usa e lo rifà con il suo sì. Le password non le legge.
+- **Primo incontro e regali**: a chi la installa fa quattro domande e sveglia solo quello che serve; una funzione
+  imparata si può regalare a un amico con un file, senza i dati di chi l'ha creata.
 - **Si adatta al computer**: guarda i componenti e i programmi che ci sono e fa ogni cosa al meglio per quelli, da un
   portatile vecchio a un computer potente. Racconta ogni novità, e resta dentro la legge.
 - **Telefono**: un'app Android che continua la stessa conversazione, con chiamate e avvisi di Morgana; senza PC

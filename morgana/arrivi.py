@@ -297,6 +297,10 @@ async def ricevuto(arrivo: dict):
                for a in ultimi(30)):
             return
     _registra(arrivo)
+    if arrivo["tipo"] == "email":  # «quando arriva un'email da…»: solo gli automatismi dell'utente (automatismi.py)
+        from . import automatismi
+
+        await asyncio.to_thread(automatismi.email_arrivata, arrivo)
     g = _in_attesa.setdefault((arrivo["tipo"], arrivo["mittente"]), {"testi": [], "ultimo": 0.0})
     g["testi"].append(arrivo["testo"])
     g["ultimo"] = time.time()

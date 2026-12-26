@@ -337,7 +337,7 @@ def descrizione_strumento() -> str:
             + "azione: usa (nome, richiesta; file solo se dice quale); impara (richiesta = la funzione nuova che vuole, completa: «impara "
               "a…», «vorrei che sapessi…», «aggiungiti la funzione…»); migliora (nome, richiesta = cosa cambiare o cosa ha sbagliato); "
               "annulla (nome: torna alla versione di prima); accendi, spegni (nome); elenca; idee (richiesta = il lavoro o l'interesse "
-              "dell'utente: propone cosa potresti imparare); da_sola (stato si/chiedi/no: se impari cose nuove di tua iniziativa); ferma;"
+              "dell'utente: propone cosa potresti imparare); regala (nome: prepara il file di una funzione per un amico, senza i dati dell'utente); apri_regalo (il file .morgana che ha appena mandato); da_sola (stato si/chiedi/no: se impari cose nuove di tua iniziativa); ferma;"
             + funzioni.per_lo_strumento() + (" "
               "Per decorazioni e riquadri della finestra c'è migliorie."))
 
@@ -2158,6 +2158,18 @@ async def esegui(a: dict, ctx) -> str:
             await avvisa()
             return {"si": "Da adesso, quando noto che ti serve una funzione, la imparo da sola e poi te lo dico.",
                     "chiedi": "Va bene: quando ho un'idea prima te lo chiedo.", "no": "Va bene: imparo cose nuove solo quando me lo chiedi tu."}[da_sola()]
+        if azione in ("regala", "apri_regalo"):
+            from . import regalo
+
+            if azione == "apri_regalo":
+                r = await regalo.a_voce("apri", "")
+            else:
+                s = trova(nome or richiesta)
+                r = await regalo.a_voce("regala", f"regala {s['nome']}") if s else "Non trovo quella funzione: chiedi all'utente quale."
+            if isinstance(r, dict):
+                ctx.ui += r["ui"]
+                return r["testo"]
+            return r
         if azione == "ferma":
             return "Ho smesso di impararla." if await ferma() else "Non sto imparando niente adesso."
         tra = {"spegni": attive(), "accendi": [s for s in tutte() if s["stato"] != "attiva"]}.get(azione)

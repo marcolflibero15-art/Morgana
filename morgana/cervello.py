@@ -93,6 +93,9 @@ REGOLE = [
      "capacita con azione usa, invece di rispondere a mano. Se invece chiede una cosa che non sai ancora fare e che parte da una "
      "richiesta, una foto o un file (controlli, conti, analisi del suo mestiere, ologrammi), non dire solo «non posso»: proponi di "
      "impararla, e se dice sì usa capacita con azione impara. «Impara a…» vale già come sì."),
+    ({"automatismo"},
+     "- «Ogni volta che scarico…», «quando arriva un'email da…», «ogni venerdì alle 18 fammi…», «quando apro … fai …»: strumento automatismo, azione crea. "
+     "Se manca un pezzo (in quale cartella, da chi) chiedilo, non inventarlo."),
     ({"messaggio"}, "- Messaggi a persone su Discord, WhatsApp, Telegram ecc.: usa SEMPRE lo strumento messaggio (non computer)."),
 ]
 

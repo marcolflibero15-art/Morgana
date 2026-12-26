@@ -42,7 +42,7 @@ def fai_backup() -> Path:
     try:
         with zipfile.ZipFile(destinazione, "w", zipfile.ZIP_DEFLATED) as z:
             z.write(copia_db, "dati/morgana.db")
-            for sotto in ("campioni_voce", "capacita", "migliorie", "ricordi"):  # le voci e quello che ha imparato o costruito
+            for sotto in ("campioni_voce", "capacita", "migliorie", "ricordi", "mostrati"):  # le voci e quello che ha imparato o costruito
                 base = config.DATI / sotto
                 for f in base.rglob("*") if base.is_dir() else []:
                     if f.is_file():
@@ -51,8 +51,9 @@ def fai_backup() -> Path:
             for f in volto.rglob("*") if volto.is_dir() else []:
                 if f.is_file():
                     z.write(f, f"volto/{f.relative_to(volto).as_posix()}")
-            if (config.DATI / "funzioni.json").exists():  # quali funzioni sono sveglie e quali a riposo
-                z.write(config.DATI / "funzioni.json", "dati/funzioni.json")
+            for nome in ("funzioni.json", "automatismi.json", "abitudini.json"):  # cosa è sveglio, cosa fa da sola, cosa ha notato
+                if (config.DATI / nome).exists():
+                    z.write(config.DATI / nome, f"dati/{nome}")
             if (config.DATI / "codice_pc.json").exists():  # solo l'impronta del codice, non il codice
                 z.write(config.DATI / "codice_pc.json", "dati/codice_pc.json")
             z.writestr("LEGGIMI.txt", "Backup di Morgana: memoria, impegni, liste, voci, capacità imparate e il suo volto.\n"

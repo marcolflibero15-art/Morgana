@@ -3,6 +3,8 @@ import { TEMI, applicaTema } from '/static/temi.js';
 import { migliorie } from '/static/migliorie.js';
 import { capacita } from '/static/capacita.js';
 import { funzioni } from '/static/funzioni.js';
+import { daSola } from '/static/da_sola.js';
+import { primoIncontro, regali } from '/static/primo_incontro.js';
 import { monta as montaLibreria } from '/static/libreria.js';
 import { monta as montaBlocchi } from '/static/blocchi.js';
 import { anelli } from '/static/anelli.js';
@@ -930,6 +932,7 @@ $('#file').addEventListener('change', async (e) => {
   const chip = $('#allegato-chip'); chip.hidden = false; chip.textContent = `Carico ${f.name}…`;
   try {
     allegato = await post('/api/carica', fd);
+    if (/\.morgana$/i.test(f.name)) { const nome = allegato.nome; togliAllegato(); e.target.value = ''; iRegali.apri(nome); return; }  // una funzione regalata
     chip.innerHTML = `<span>📎 ${esc(f.name)}</span><button type="button" title="Togli">✕</button>`;
     chip.querySelector('button').onclick = togliAllegato;
     if (!allegato.immagine && !input.value) input.value = 'Leggi il file che ti ho appena mandato e dimmi di cosa parla.';
@@ -993,6 +996,9 @@ function gestisciUI(u, el) {
     case 'migliorie': pezziNuovi?.apri(); break;
     case 'capacita_apri': suMisura?.apri(u.id, u.novita); break;
     case 'funzioni': leFunzioni?.apri(); break;
+    case 'da_sola': laDaSola.apri(); break;
+    case 'conoscersi': presentazioni.apri(); break;
+    case 'regalo': if (u.ricevuto) iRegali.ricevuto(u.ricevuto); else iRegali.prepara(u.da_fare); break;
     case 'domande':  // «cosa devo approvare?»: ognuna con i suoi pulsanti
       for (const x of u.elenco || []) {
         aggiungiMessaggio('notifica', x.domanda, { categoria: 'suggerimento', azioni: [{ etichetta: x.si, comando: `approva ${x.codice}` }, { etichetta: x.no, comando: `rifiuta ${x.codice}`, no: true }] });
@@ -3216,7 +3222,8 @@ let avatar = null, avatarId = '', avatarModulo = '', pannelloImpostazioni = fals
 // i pezzi che Morgana ha aggiunto alla sua finestra (il Visore e l'HUD restano essenziali)
 const schedeMigliorie = (attiva) => {  // il pannello 🧩: cosa ha imparato, i pezzi della finestra, le funzioni sveglie e a riposo
   const nav = document.createElement('nav'); nav.className = 'mg-schede';
-  for (const [quale, testo, apri] of [['capacita', '🧬 Cosa ho imparato', () => suMisura.apri()], ['finestra', '🧩 La mia finestra', () => pezziNuovi.apri()],
+  for (const [quale, testo, apri] of [['capacita', '🧬 Cosa ho imparato', () => suMisura.apri()], ...(laDaSola.ciSono() ? [['da_sola', '⚡ Da sola', () => laDaSola.apri()]] : []),
+    ['finestra', '🧩 La mia finestra', () => pezziNuovi.apri()],
     ...(leFunzioni?.ciSono() ? [['funzioni', '🗂 Le mie funzioni', () => leFunzioni.apri()]] : [])]) {
     const b = document.createElement('button'); b.type = 'button'; b.textContent = testo; b.onclick = apri;
     if (quale === attiva) b.setAttribute('aria-current', 'page');
@@ -3228,7 +3235,14 @@ const pezziNuovi = VISORE ? null : migliorie({ centro: $('#centro'), apriPannell
 // le funzioni che ha imparato da sola per chi la usa, e i loro risultati
 const suMisura = capacita({ rispondi: rispondiDomanda, apriPannello, pannelloAperto: () => !$('#pannello').hidden, get, post, schede: schedeMigliorie, invia, inHtml: schedaInHtml, urlSicuro,
   avvisa: (t) => aggiungiMessaggio('notifica', t), scegliFile: () => $('#file').click(),
-  prepara: (t) => { cambiaChat(true); input.value = t; adattaInput(); input.focus(); } });
+  prepara: (t) => { cambiaChat(true); input.value = t; adattaInput(); input.focus(); }, regala: (id) => iRegali.prepara(id) });
+// una funzione imparata da mandare a un amico, o ricevuta (morgana/regalo.py)
+const iRegali = regali({ apriPannello, chiudiPannello, post, avvisa: (t) => aggiungiMessaggio('notifica', t) });
+// quello che fa da sola: a un'ora, quando arriva qualcosa, o dopo averlo visto fare (morgana/da_sola.py)
+const laDaSola = daSola({ apriPannello, pannelloAperto: () => !$('#pannello').hidden, get, post, schede: schedeMigliorie });
+// il primo incontro con chi la installa (morgana/conoscersi.py)
+const presentazioni = primoIncontro({ apriPannello, chiudiPannello, allaChiusura: (f) => { pulisciPannello = f; }, get,
+  post: async (dove, dati) => { const r = await post(dove, dati); if (r.nome) config.nome_utente = r.nome; return r; }, avvisa: (t) => aggiungiMessaggio('morgana', t) });
 // quelle che usa restano sveglie, le altre riposano (morgana/funzioni.py)
 const leFunzioni = funzioni({ apriPannello, pannelloAperto: () => !$('#pannello').hidden, get, post, schede: schedeMigliorie, avvisa: (t) => aggiungiMessaggio('notifica', t) });
 
@@ -3575,6 +3589,7 @@ function collegaWS() {
     if (d.tipo === 'domanda_chiusa') { domandaChiusa(d); return; }  // ha risposto dal telefono (o da un'altra finestra)
     if (d.tipo === 'interfaccia' && d.impostazioni) { applicaInterfaccia(d.impostazioni, d.avatar); return; }  // un tasto va o torna
     if (d.tipo === 'funzioni') { leFunzioni.nuovo(d); return; }
+    if (d.tipo === 'da_sola') { laDaSola.nuovo(d); return; }  // un automatismo è partito, o sta guardando come si fa
     if (d.tipo === 'capacita_stato') { suMisura.nuovo(d); return; }  // sta imparando qualcosa
     if (d.tipo === 'casa') { if (casaAperta) casaAperta(); return; }  // un dispositivo è cambiato (anche dal telefono)
     if (d.tipo === 'fotocamera_telefono') {  // il telefono fa da webcam: si apre quello che ha scelto lui
@@ -3811,14 +3826,17 @@ async function avvio() {
     aggiungiMessaggio('morgana', saluto);
     mostraDidascalia(saluto, { ritmo: RITMO_LETTURA });
   }
-  if (!leggi('tutorial-visto')) { salva('tutorial-visto', '1'); setTimeout(apriTutorial, 1200); }
+  // appena installata: prima ci si presenta, poi le chiavi o il tutorial
+  const primaVolta = !leggi('tutorial-visto'), daConoscere = MODO_APP && !VISORE && await presentazioni.serve();
+  if (primaVolta) { salva('tutorial-visto', '1'); if (!daConoscere) setTimeout(apriTutorial, 1200); }
   // manca una chiave importante: la schermata delle chiavi (se manca solo quella consigliata e hai detto «più tardi»,
   // te la ripropone dopo una settimana; senza quella obbligatoria sempre)
   const manca = config.chiavi_mancanti || [];
   const rimandata = Date.now() - Number(leggi('chiavi-dopo') || 0) < 7 * 86400 * 1000;
-  if (manca.includes('GROQ_API_KEY') || (manca.length && !rimandata)) {
-    fineAvvio.then(() => setTimeout(apriChiavi, 600));  // dopo l'animazione di accensione
-  }
+  const servonoChiavi = manca.includes('GROQ_API_KEY') || (manca.length && !rimandata);
+  const poi = servonoChiavi ? apriChiavi : primaVolta && daConoscere ? apriTutorial : null;
+  if (daConoscere) fineAvvio.then(() => setTimeout(() => presentazioni.apri(poi), 600));
+  else if (servonoChiavi) fineAvvio.then(() => setTimeout(apriChiavi, 600));  // dopo l'animazione di accensione
   // l'ascolto sempre attivo parte da solo (si spegne con il pulsante «Ascolto continuo»)
   // (solo nella finestra dell'app: una scheda del browser aperta per sbaglio non deve ascoltare)
   orecchioPc = MODO_APP && config.ascolto_pc;

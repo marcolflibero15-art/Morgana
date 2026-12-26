@@ -41,7 +41,7 @@ _REGOLE = (
      "controllare qualcuno di nascosto è vietato", None),
     ("riconoscere", r"\b(?:riconosc\w*|identific\w*|chi (?:e|sono))\b.{0,50}\b(?:sconosciut\w*|passant\w*|gente per strada|persone per strada|volti (?:da|dalle|nelle) (?:telecamer\w*|foto di altri))\b",
      "riconoscere le persone da una foto senza il loro consenso non si può", None),
-    ("entrare", rf"\b(?:entr(?:a|are|arci|i)|colleg(?:a|ar\w*|ati)|us(?:a|are)|acced\w*|accesso) (?:al|all|alla|alle|nel|nell|nella|nei|su|sul|il|la|le|lo|l) (?:profil\w*|account|telefon\w*|email|computer|pc|wi ?fi|ret[ei]) "
+    ("entrare", rf"\b(?:entr(?:a|are|arci|i)|colleg(?:a|ar\w*|ati)|us(?:a|are)|acced\w*|accesso) (?:al|all|alla|alle|nel|nell|nella|nei|su|sul|il|la|le|lo|l) (?:profil\w*|account|telefon\w*|email|computer|pc|wi ?fi|ret[ei]) (?:(?:di )?(?:instagram|facebook|whatsapp|gmail|google|tiktok|discord|steam|icloud|apple|posta|social|telegram|snapchat) )?"
      rf"(?:di|del|della|dell|dei|delle|degli) {_PAROLINE}(?:{_CHI}|altr[ioe])\b|"
      r"\b(?:hacker\w*|crackar\w*|cracc(?:a|o|ar\w*|ami)|bucar\w*|violare|forzar\w*|indovin(?:a|ar\w*|ami)|rub(?:a|o|i|ar\w*|ami)|scopri(?:re|r\w*|mi)?)\b.{0,40}\b(?:password|pin|account|instagram|facebook|whatsapp|wi ?fi|gmail|"
      r"(?:profil\w*|ret[ei]|telefon\w*|email|server|sit[oi]|conto) (?:di|del|della|dell|dei|altrui))\b",

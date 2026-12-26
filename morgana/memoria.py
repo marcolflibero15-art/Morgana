@@ -823,6 +823,12 @@ def elimina_voce(nome: str):
     _esegui("DELETE FROM voci_campioni WHERE nome = ?", (nome,))
 
 
+def rinomina_utente(prima: str, adesso: str):
+    """L'utente ha detto come si chiama: la sua voce e quello che ha già detto restano suoi."""
+    for tabella, colonna in (("voci", "nome"), ("voci_campioni", "nome"), ("cronologia", "parlante")):
+        _esegui(f"UPDATE {tabella} SET {colonna} = ? WHERE {colonna} = ?", (adesso, prima))
+
+
 def cambia_livello_voce(nome: str, livello: str) -> bool:
     """Il livello di una voce già registrata (dall'app del telefono: 🛡️ Permessi)."""
     with _lock:

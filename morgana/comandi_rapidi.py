@@ -757,6 +757,12 @@ def riconosci(testo: str) -> tuple[str, str] | None:
     frase = pulisci(testo)
     if not frase:
         return None
+    from . import da_sola, mostrami
+
+    if mostrami.ascolto or mostrami.al_lavoro or mostrami.sospesa:  # mentre guarda, o rifà: «ho finito», «fermati», «continua» sono per questo
+        cosa = mostrami.capisci(testo)
+        if cosa in ("finito", "lascia", "ferma", "continua"):
+            return f"da_sola_mostrami:{cosa}", (testo or "").strip()
     for nome, attivo in (("lettura", lettura.attiva()), ("cucina", cucina.attiva()), ("quiz", quiz.attivo())):
         if attivo:
             for azione, espressione in _MODI[nome]:
@@ -808,6 +814,10 @@ def riconosci(testo: str) -> tuple[str, str] | None:
             return "hud_grandezza", frase
     if len(frase.split()) <= 6 and CHI_SEI.fullmatch(frase):
         return "chi_sei", frase
+    if "?" not in (testo or "") or len(frase.split()) <= 8:  # automatismi, cose mostrate, abitudini, regali, presentazioni
+        cosa = da_sola.capisci(testo)
+        if cosa:
+            return f"da_sola_{cosa}", (testo or "").strip()
     if len(frase.split()) <= 14:
         from . import funzioni
 
@@ -1536,6 +1546,10 @@ async def esegui(intento: str, frase: str, ctx=None) -> str | dict | None:
             return None  # niente app collegata, o una voce che non può: decide il cervello
         r = await cellulare.comanda("riattacca", {}, attesa=8)
         return r["testo"]
+    if intento.startswith("da_sola_"):  # quello che fa da sola, quello che impara guardando, le abitudini
+        from . import da_sola
+
+        return await da_sola.a_voce(intento[8:], frase, ctx) if ctx is not None and ctx.livello == "proprietario" else None
     if intento.startswith("funzioni_"):  # mettere via, riprendere, fare pulizia
         from . import funzioni
 

@@ -24,7 +24,7 @@ from fastapi import FastAPI, File, Form, Request, UploadFile, WebSocket, WebSock
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 
-from . import (aggiornamenti_pc, app_necessarie, app_su_misura, apprendimento, approvazioni, crescita, dispositivo, arrivi, ascolto, aspetto, avvisi, cad, capacita, capire, carattere, cellulare, cervello,
+from . import (abitudini, aggiornamenti_pc, automatismi, conoscersi, da_sola, mostrami, regalo, app_necessarie, app_su_misura, apprendimento, approvazioni, crescita, dispositivo, arrivi, ascolto, aspetto, avvisi, cad, capacita, capire, carattere, cellulare, cervello,
                chiavi, codice_pc, conoscenze, github_rilasci,
                casa_marche, casa_regole, casa_voce, documenti, domotica,
                funzioni, gioco_aiuto, giochi_attivi, imparare, libreria_giochi, permessi,
@@ -463,6 +463,9 @@ async def ciclo_vita(app: FastAPI):
         # cosa è cambiato in lei dall'ultima accensione, e le domande che aspettano un sì (crescita.py, approvazioni.py)
         asyncio.create_task(_sicuro(crescita.all_avvio(), "novità dall'ultima accensione")),
         asyncio.create_task(_sicuro(approvazioni.ciclo(), "domande al telefono")),
+        # quello che fa da sola a un'ora o quando arriva qualcosa, e quello che nota che l'utente ripete (automatismi.py, abitudini.py)
+        asyncio.create_task(_sicuro(funzioni.a_turno("da_sola", automatismi.ciclo), "automatismi")),
+        asyncio.create_task(_sicuro(abitudini.ciclo(), "abitudini")),
         # quello che non serve più va a riposo, e torna quando serve (funzioni.py)
         asyncio.create_task(_sicuro(funzioni.ciclo(), "funzioni a riposo")),
         # email e WhatsApp in arrivo, dalle notifiche di Windows (arrivi.py)
@@ -2985,6 +2988,69 @@ async def api_funzioni_azione(request: Request, dati: dict):
     await migliorie._avvisa()
     funzioni.mostra()
     return {**await asyncio.to_thread(funzioni.stato), "detto": detto}
+
+
+# --- Da sola: automatismi, abitudini e cose mostrate (da_sola.py); il primo incontro (conoscersi.py); i regali (regalo.py) ------
+def _a_voce_alta(e: Exception) -> dict:
+    testo = str(e)
+    return {"errore": testo[:1].upper() + testo[1:] + "."}
+
+
+@app.get("/api/da_sola")
+async def api_da_sola():
+    return await asyncio.to_thread(da_sola.stato)
+
+
+@app.post("/api/da_sola")
+async def api_da_sola_azione(request: Request, dati: dict):
+    if not dal_pc(request) and dati.get("cosa") == "mostrato" and dati.get("azione") in ("guarda", "rifai", "continua"):
+        return {"errore": "Questo si fa davanti al PC: mentre lavora devi poterla fermare."}
+    try:
+        detto = await da_sola.azione(dati)
+    except (automatismi.Problema, mostrami.Problema, capacita.Problema) as e:
+        return _a_voce_alta(e)
+    return {**await asyncio.to_thread(da_sola.stato), "detto": detto}
+
+
+@app.get("/api/conoscersi")
+async def api_conoscersi():
+    return await asyncio.to_thread(conoscersi.stato)
+
+
+@app.post("/api/conoscersi")
+async def api_conoscersi_risposte(request: Request, dati: dict):
+    if not dal_pc(request):
+        return {"errore": "Le presentazioni si fanno sul PC."}
+    if dati.get("salta"):
+        conoscersi.salta()
+        return {"detto": ""}
+    try:
+        return {"detto": await conoscersi.fatto(dati), "nome": config.NOME_UTENTE}
+    except conoscersi.Problema as e:
+        return _a_voce_alta(e)
+
+
+@app.post("/api/regalo")
+async def api_regalo(request: Request, dati: dict):
+    """prepara (cosa ci sarebbe dentro), fai (il file), apri (uno ricevuto), accetta, lascia."""
+    azione, uno = str(dati.get("azione") or ""), str(dati.get("id") or "")
+    try:
+        if azione == "prepara":
+            return {k: v for k, v in (await asyncio.to_thread(regalo.prepara, uno)).items() if k != "contenuto"}
+        if azione == "fai":
+            f = await asyncio.to_thread(regalo.fai, uno)
+            return {"nome": f.name, "percorso": str(f), "url": strumenti.url_media(f)}
+        if azione == "apri":  # solo tra i file mandati in chat: il nome, non un percorso
+            f = config.CARICATI / Path(str(dati.get("file") or "")).name
+            return {"ricevuto": await asyncio.to_thread(regalo.leggi, f)}
+        if azione == "accetta" and dal_pc(request):
+            return {"detto": await regalo.accetta(str(dati.get("codice") or ""))}
+        if azione == "lascia":
+            regalo.lascia()
+            return {"detto": ""}
+    except (regalo.Problema, capacita.Problema) as e:
+        return _a_voce_alta(e)
+    return JSONResponse({"errore": "Richiesta non valida."}, status_code=400)
 
 
 @app.get("/api/crescita")
