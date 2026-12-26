@@ -26,7 +26,7 @@ import uuid
 from pathlib import Path
 from urllib.parse import quote
 
-from . import config, esperienza, limiti, llm
+from . import config, esperienza, limiti, llm, pagina_base
 
 log = logging.getLogger("morgana.programmatore")
 CARTELLA = config.DATI / "programmi"
@@ -40,7 +40,7 @@ SENZA_FINESTRA = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
 LIBRERIE_PYTHON = "numpy, pandas, matplotlib, sympy, openpyxl, docx (python-docx), pptx (python-pptx), fpdf (fpdf2), PIL (Pillow)"
 # un controllo di scrittura con il compilatore del linguaggio, se su questo computer c'è (il programma non viene avviato)
 COMPILATORI = {".c": ["gcc", "-fsyntax-only"], ".cpp": ["g++", "-std=c++17", "-fsyntax-only"], ".cc": ["g++", "-std=c++17", "-fsyntax-only"],
-               ".php": ["php", "-l"], ".go": ["gofmt", "-e", "-l"], ".rb": ["ruby", "-c"], ".lua": ["luac", "-p"]}
+               ".js": ["node", "--check"], ".mjs": ["node", "--check"], ".cjs": ["node", "--check"], ".php": ["php", "-l"], ".java": ["javac", "-proc:none", "-d", "_classi"], ".rs": ["rustc", "--emit=metadata", "--crate-type=lib"], ".go": ["gofmt", "-e", "-l"], ".rb": ["ruby", "-c"], ".lua": ["luac", "-p"]}
 
 lavoro: dict | None = None  # il programma che sta scrivendo adesso
 _compiti: set = set()
@@ -332,15 +332,18 @@ def pagina_ospite(percorso: str) -> str | None:
 _REGOLE_WEB = """REGOLE DELLE PAGINE (tipo web)
 - Un file solo, index.html, con CSS e JavaScript dentro. Niente da internet: niente librerie, CDN, caratteri o immagini esterne. Disegna con emoji, SVG, canvas e CSS.
 - Va bene in una finestra di 1100×720 e su un telefono di 390×780: niente scorrimento di lato, tasti alti almeno 40 px, testo che si legge bene sullo sfondo.
-- Bella come un'app vera: un colore principale, spazi regolari, angoli morbidi, stati premuto/passaggio, uno stato iniziale che dice cosa fare quando è vuota. Rispetta
-  prefers-reduced-motion.
-- I dati dell'utente si salvano con localStorage (JSON, letto dentro try/catch) e si ritrovano alla riapertura. Niente indexedDB, cookie, service worker, window.open.
-- Italiano: numeri e soldi con Intl.NumberFormat('it-IT'), date gg/mm/aaaa. Gli errori si dicono nella pagina, con parole semplici. I testi scritti dall'utente si
-  inseriscono con textContent, mai con innerHTML.
-- Ogni tasto fa qualcosa. Le cose che cancellano chiedono conferma con confirm().
-- Giochi: requestAnimationFrame con il tempo trascorso (stessa velocità su ogni schermo), avvio, pausa, fine e «Gioca ancora», punteggio e record salvato, tastiera e
-  dito, difficoltà che cresce; i suoni (WebAudio) partono solo dopo un tocco.
-- Dai un id ai campi, ai tasti e ai punti dove compare il risultato: servono alle prove."""
+- Bella come un'app vera, con un'idea sua: il colore e i disegni dell'argomento, una cosa che domina in ogni schermata, spazi regolari, stati premuto e passaggio, uno stato iniziale che
+  dice cosa fare quando è vuota. Niente schermate mezze vuote: nei 1100×720 la parte utile si vede subito.
+- Pensa a come la userà davvero: le cose si aggiungono, si correggono, si cancellano (e si torna indietro), si cercano e si filtrano quando possono diventare tante, si esportano o si
+  stampano se serve portarle via. Invio conferma, il fuoco va nel campo giusto. Se per cominciare serve prima un'altra cosa (le persone, le categorie), si parte da lì, o c'è il tasto che ci porta.
+- Soldi: somme e divisioni in centesimi interi, e i centesimi che avanzano assegnati a qualcuno, così i conti tornano sempre.
+- I dati dell'utente restano (M.leggi, M.salva) e si ritrovano alla riapertura. Niente indexedDB, cookie, service worker, window.open.
+- Italiano, con numeri, soldi e date come si scrivono qui. Gli errori si dicono nella pagina, con parole semplici. I testi scritti dall'utente mai con innerHTML.
+- Ogni tasto fa qualcosa. Giochi: difficoltà che cresce, punteggio e record, tastiera e dito, regole spiegate in una frase.
+- Codice ordinato: lo stato in una variabile sola, una funzione disegna() che rifà la schermata dallo stato, funzioni corte con un nome chiaro.
+- Dai un id ai campi, ai tasti e ai punti dove compare il risultato: servono alle prove.
+
+{base}"""
 _REGOLE_PYTHON = """REGOLE DEGLI SCRIPT (tipo python)
 - Python 3.11, file principale programma.py, con la logica in funzioni e in fondo if __name__ == "__main__": main(). Librerie: la libreria standard e, se servono davvero,
   {librerie}. Altre non ci sono.
@@ -352,7 +355,7 @@ _REGOLE_CODICE = """REGOLE DEL CODICE (tipo codice: un altro linguaggio, o un pe
 - Completo e pronto da usare, con i nomi giusti dei file (es. Main.java), le istruzioni per compilarlo o caricarlo in un commento all'inizio, e i casi limite gestiti."""
 _PROVE_WEB = """Le PROVE di una pagina sono JavaScript, eseguito nella pagina appena aperta (senza dati salvati):
 prova("aggiunge una spesa", async () => {{ await scrivi("#importo", "10"); await tocca("#aggiungi"); return testo("#totale").includes("10"); }});
-Hai: scrivi(selettore, valore), tocca(selettore o scritta del tasto), testo(selettore), quanti(selettore), c(selettore) = l'elemento, tasto("ArrowUp"), aspetta(millisecondi).
+Fai come farebbe una persona: si può scrivere e toccare solo quello che in quel momento si vede (prima apri la scheda giusta). Hai: scrivi(selettore, valore), tocca(selettore o scritta del tasto), testo(selettore), quanti(selettore), c(selettore) = l'elemento, tasto("ArrowUp"), tieni("ArrowRight", 400) = premuto per 400 ms, aspetta(millisecondi).
 Da 3 a 8 prove sulle cose importanti e sui casi difficili (campo vuoto, numeri con la virgola, valori enormi), ognuna indipendente dalle altre e che restituisce true o
 false. In un gioco prova le regole (punteggio, urti, fine partita), non i disegni."""
 _PROVE_PYTHON = """Le PROVE di uno script sono Python: funzioni def prova_qualcosa(): con assert, che fanno import programma e provano le funzioni; esegui_con(["risposta 1", "risposta 2"])
@@ -361,7 +364,7 @@ difficili (vuoto, testo al posto di un numero, accenti)."""
 _FORMATO = """Rispondi SOLO con queste parti, con questi titoli esatti ognuno sulla sua riga, senza ``` e senza altro testo:
 === SCHEDA ===
 {{"nome": "nome breve in italiano", "icona": "una emoji", "tipo": "web|python|codice", "descrizione": "una frase", "requisiti": ["da 3 a 10 cose che si possono verificare: tutto quello che ha
-chiesto, più l'ovvio che non ha detto"], "internet": false}}
+chiesto, più l'ovvio che non ha detto"], "progetto": "tre frasi prima di scrivere: le schermate e cosa domina in ognuna, com'è fatto lo stato, i due casi più facili da sbagliare", "internet": false}}
 === FILE index.html ===
 (il file completo; una parte FILE per ogni file)
 === PROVE ===
@@ -548,7 +551,7 @@ def _corpo(testo: str, da: dict | None = None, tutte_le_prove: bool = False) -> 
     """La risposta del cervello in un programma intero: {"scheda", "file", "prove", "tolte", "spiegazione"}; se no, il perché."""
     parti = _sezioni(testo)
     d = _json(parti.get("SCHEDA", ""))
-    file = dict(da["file"]) if da else {}
+    file = {n: pagina_base.smonta(t) for n, t in da["file"].items()} if da else {}  # la base si toglie e si rimette: chi scrive vede solo il suo
     toccati = 0
     for titolo, corpo in parti.items():
         tipo, _, nome = titolo.partition(" ")
@@ -568,6 +571,7 @@ def _corpo(testo: str, da: dict | None = None, tutte_le_prove: bool = False) -> 
         return None, "non c'è nessun file"
     if len(file) > MASSIMI_FILE or any(len(t) > MASSIMO_FILE for t in file.values()):
         return None, f"è troppo grande: al massimo {MASSIMI_FILE} file da {MASSIMO_FILE // 1000} KB"
+    file = {n: pagina_base.monta(t) if n.lower().endswith((".html", ".htm")) else t for n, t in file.items()}
     prima = (da or {}).get("scheda") or {}
     tipo = str(prima.get("tipo") or d.get("tipo") or "")
     if tipo not in ("web", "python", "codice"):
@@ -631,12 +635,13 @@ async def _scritto(prompt: str, massimo: int = 32000, **altro) -> tuple[str, str
 
 
 def _file_a_parole(file: dict[str, str]) -> str:
-    return "\n\n".join(f"--- FILE {n} ---\n{t.rstrip()}\n--- fine di {n} ---" for n, t in file.items())
+    return "\n\n".join(f"--- FILE {n} ---\n{pagina_base.smonta(t).rstrip()}\n--- fine di {n} ---" for n, t in file.items())
 
 
 def _regole(tipo: str = "") -> str:
     python = _REGOLE_PYTHON.format(librerie=LIBRERIE_PYTHON)
-    return {"web": _REGOLE_WEB, "python": python, "codice": _REGOLE_CODICE}.get(tipo) or f"{_REGOLE_WEB}\n\n{python}\n\n{_REGOLE_CODICE}"
+    web = _REGOLE_WEB.format(base=pagina_base.GUIDA.format())
+    return {"web": web, "python": python, "codice": _REGOLE_CODICE}.get(tipo) or f"{web}\n\n{python}\n\n{_REGOLE_CODICE}"
 
 
 def _come_si_prova(tipo: str = "") -> str:
@@ -651,6 +656,11 @@ def nomi_mancanti(albero: ast.AST) -> list[str]:
     for n in ast.walk(albero):
         if isinstance(n, (ast.Import, ast.ImportFrom)):
             for a in n.names:
+                if a.name == "*" and getattr(n, "module", "") == "stile":  # i mattoni dei documenti: si sa cosa contengono
+                    from . import stile_documenti
+
+                    legati.update(x for x in dir(stile_documenti) if not x.startswith("_"))
+                    continue
                 if a.name == "*":
                     return []
                 legati.add((a.asname or a.name).split(".")[0])
@@ -743,10 +753,11 @@ def controlla(corpo: dict) -> list[dict]:
 # --- Provarlo davvero: le pagine ----------------------------------------------------------------------------------------------------------------------
 # prima che la pagina parta: si raccolgono gli errori, e le domande a schermo si rispondono da sole
 _SPIA = """(()=>{const p=window.__prova={errori:[],finestre:[],salvati:null,scaricati:0};
-const dillo=(t)=>{t=String(t).slice(0,300);if(p.errori.length<12&&!p.errori.includes(t))p.errori.push(t)};
+const dove=(x)=>{const m=/\.html?[^\s)]*?:(\d+):\d+/.exec(x&&x.stack||'');return m?' (riga '+m[1]+')':''};
+const dillo=(t)=>{t=String(t).slice(0,300);if(/^ResizeObserver loop/.test(t))return;if(p.errori.length<12&&!p.errori.includes(t))p.errori.push(t)};
 addEventListener('error',(e)=>{if(e.message)dillo(e.message+(e.lineno?' (riga '+e.lineno+')':''));else if(e.target&&e.target!==window)dillo('non trova '+(e.target.src||e.target.href||e.target.tagName))},true);
-addEventListener('unhandledrejection',(e)=>dillo((e.reason&&(e.reason.stack||e.reason.message)||e.reason)));
-const ce=console.error;console.error=function(){dillo([].map.call(arguments,(x)=>x&&x.message||x).join(' '));return ce.apply(console,arguments)};
+addEventListener('unhandledrejection',(e)=>dillo(e.reason&&e.reason.message?e.reason.message+dove(e.reason):e.reason));
+const ce=console.error;console.error=function(){dillo([].map.call(arguments,(x)=>x&&x.message?x.message+dove(x):x).join(' '));return ce.apply(console,arguments)};
 window.alert=(t)=>{p.finestre.push('alert: '+t)};window.confirm=(t)=>{p.finestre.push('confirm: '+t);return true};window.prompt=(t,v)=>{p.finestre.push('prompt: '+t);return v||'Prova'};
 window.print=()=>{p.finestre.push('stampa')};window.open=()=>null;
 addEventListener('message',(e)=>{if(e.data&&e.data.morganaProgramma)p.salvati=e.data.dati});
@@ -759,12 +770,18 @@ const TASTI='button,[role=button],input[type=button],input[type=submit],summary,
 const nome=(e)=>((e.innerText||e.value||e.getAttribute('aria-label')||e.title||e.id||e.className||e.tagName)+'').trim().replace(/\\s+/g,' ').slice(0,40);
 const firma=(e)=>[e.tagName,e.id,e.className,nome(e),JSON.stringify(e.dataset||{})].join('|');
 const d=document.documentElement,x={testo:(document.body.innerText||'').trim().length,largo:Math.max(d.scrollWidth,document.body.scrollWidth)-LARGA,campi:0,canvas:document.querySelectorAll('canvas').length,
- tasti:0,provati:0,morti:[],piccoli:[],pallidi:[],senzaNome:0};
+ tasti:0,provati:0,morti:[],piccoli:[],pallidi:[],tagliati:[],senzaNome:0};
+for(const e of document.querySelectorAll('canvas,button,input,select')){const r=e.getBoundingClientRect(),tela=e.tagName==='CANVAS';if(!vede(e)||r.width<(tela?200:30)||r.height<(tela?150:18))continue;let a=r.left,b=r.top,c=r.right,g=r.bottom,chi='';
+ for(let f=e.parentElement;f&&f!==document.body;f=f.parentElement){const s=getComputedStyle(f);if(/hidden|clip/.test(s.overflowX+s.overflowY)){const q=f.getBoundingClientRect(),n=[Math.max(a,q.left),Math.max(b,q.top),Math.min(c,q.right),Math.min(g,q.bottom)];if(n[0]>a+3||n[1]>b+3||n[2]<c-3||n[3]<g-3)chi=chi||'<'+f.tagName.toLowerCase()+(f.id?' id="'+f.id+'"':f.className?' class="'+f.className+'"':'')+'>';[a,b,c,g]=n}}
+ const k=Math.max(0,c-a)*Math.max(0,g-b)/(r.width*r.height);if(k>.02&&k<.93&&x.tagliati.length<4)x.tagliati.push((tela?'il disegno (canvas)':'«'+nome(e)+'»')+' si vede solo per il '+Math.round(k*100)+'%, lo taglia '+chi+' (overflow: hidden e misure troppo piccole)');
+ else if(e.closest('.m-campo')&&r.bottom+scrollY>innerHeight+8)x.tagliati.push('il campo di gioco non sta nella finestra: finisce '+Math.round(r.bottom+scrollY-innerHeight)+' px più in basso')}
 const tela=()=>[...document.querySelectorAll('canvas')].map((c)=>{try{const m=document.createElement('canvas');m.width=m.height=24;m.getContext('2d').drawImage(c,0,0,24,24);return m.toDataURL()}catch{return ''}}).join();
 const lum=(c)=>{const v=c.map((n)=>{n/=255;return n<=.03928?n/12.92:((n+.055)/1.055)**2.4});return .2126*v[0]+.7152*v[1]+.0722*v[2]};
-const num=(s)=>(s.match(/[\\d.]+/g)||[]).map(Number);
+const visti_c={},num=(s)=>{if(/^rgba?\\(/.test(s))return (s.match(/[\\d.]+/g)||[]).map(Number);if(!visti_c[s]){const k=document.createElement('canvas');k.width=k.height=1;const x=k.getContext('2d');x.fillStyle=s;x.fillRect(0,0,1,1);const v=x.getImageData(0,0,1,1).data;visti_c[s]=[v[0],v[1],v[2],v[3]/255]}return visti_c[s]};
 for(const e of [...document.querySelectorAll('body *')].slice(0,900)){if(![...e.childNodes].some((n)=>n.nodeType===3&&n.textContent.trim().length>1)||!vede(e))continue;
- let f=e,sf=null;while(f){const s=getComputedStyle(f);if(s.backgroundImage!=='none')break;const b=num(s.backgroundColor);if(b.length>=3&&(b[3]===undefined||b[3]>.95)){sf=b;break}f=f.parentElement}
+ let f=e,sf=null;const veli=[];while(f){const s=getComputedStyle(f);if(s.backgroundImage!=='none')break;const b=num(s.backgroundColor);if(b.length>=3&&(b[3]===undefined||b[3]>.95)){sf=b;break}if(b[3]>.02)veli.push(b);
+  if(/absolute|fixed/.test(s.position)&&f.parentElement&&f.parentElement.querySelector(':scope>canvas,:scope>img,:scope>video,:scope>svg'))break;f=f.parentElement}
+ if(sf)for(const v of veli.reverse())sf=[0,1,2].map((i)=>v[i]*v[3]+sf[i]*(1-v[3]));
  if(!sf)continue;const t=num(getComputedStyle(e).color);if(t[3]!==undefined&&t[3]<.95)continue;const a=lum(t.slice(0,3)),b=lum(sf.slice(0,3)),k=(Math.max(a,b)+.05)/(Math.min(a,b)+.05);
  if(k<2.2&&x.pallidi.length<5)x.pallidi.push(nome(e))}
 const tasti=[...document.querySelectorAll(TASTI)].filter(vede);x.tasti=tasti.length;
@@ -773,39 +790,86 @@ for(const e of tasti){const r=e.getBoundingClientRect();if((r.height<MINIMO||r.w
 if(!TOCCA)return x;
 const riempi=()=>{for(const e of document.querySelectorAll('input,textarea,select')){if(!vede(e))continue;x.campi++;const t=e.type;
  if(e.tagName==='SELECT'){if(e.options.length>1)e.selectedIndex=1}else if(['checkbox','radio','button','submit','file','range','color','hidden'].includes(t))continue;
- else if(!e.value)e.value=t==='number'?'12':t==='date'?'2026-05-20':t==='time'?'10:30':t==='email'?'prova@esempio.it':t==='month'?'2026-05':/import|prezz|quant|num|et[aà]|peso|alt/i.test(e.id+e.name+e.placeholder)?'12':'Prova';
+ else if(!e.value)e.value=t==='number'?'12':t==='date'?'2026-05-20':t==='time'?'10:30':t==='email'?'prova@esempio.it':t==='month'?'2026-05':/^(decimal|numeric)$/.test(e.inputMode)||/import|prezz|quant|num|et[aà]|peso|alt/i.test(e.id+e.name+e.placeholder)?'12':'Prova';
  e.dispatchEvent(new Event('input',{bubbles:true}));e.dispatchEvent(new Event('change',{bubbles:true}))}};
-riempi();const visti=new Set(),ULTIMI=/cancell|elimin|svuot|azzer|reset|esci|chiudi|\\bx\\b|×|🗑/i,fine=performance.now()+9000;
-while(performance.now()<fine&&x.provati<45){const liberi=[...document.querySelectorAll(TASTI)].filter((e)=>vede(e)&&!visti.has(firma(e)));
- const b=liberi.find((e)=>!ULTIMI.test(nome(e)))||liberi[0];if(!b)break;visti.add(firma(b));let mosso=0;const o=new MutationObserver(()=>{mosso=1});o.observe(d,{subtree:true,childList:true,attributes:true,characterData:true});
+riempi();const visti=new Set(),ULTIMI=/annull|cancell|elimin|svuot|azzer|reset|esci|chiudi|\\bx\\b|×|🗑|🧹|^no$|elimina|rimuov/i,ultimo=(e)=>ULTIMI.test(nome(e))||ULTIMI.test(e.title||'')||ULTIMI.test(e.getAttribute('aria-label')||''),scheda=(e)=>e.matches('[data-vista],[role=tab]')||!!e.closest('nav,[role=tablist],.linguette'),fine=performance.now()+9000;
+while(performance.now()<fine&&x.provati<45){const finestra=document.querySelector('dialog[open],[role=dialog]:not([hidden])'),dentro=finestra&&vede(finestra)?[...finestra.querySelectorAll(TASTI)].filter((e)=>vede(e)&&!visti.has(firma(e))):[],liberi=dentro.length?dentro:[...document.querySelectorAll(TASTI)].filter((e)=>vede(e)&&!visti.has(firma(e)));
+ const b=liberi.find((e)=>!ultimo(e)&&!scheda(e))||liberi.find((e)=>!ultimo(e))||liberi[0];if(!b)break;visti.add(firma(b));let mosso=0;const o=new MutationObserver(()=>{mosso=1});o.observe(d,{subtree:true,childList:true,attributes:true,characterData:true});
  const prima=[tela(),__prova.finestre.length,__prova.scaricati,scrollY,location.hash,document.activeElement&&document.activeElement!==b?1:0].join('~'),campi=[...document.querySelectorAll('input,textarea,select')].map((e)=>e.value+e.checked).join('|');
  try{b.click()}catch(e){__prova.errori.push(String(e))}await aspetta(90);x.provati++;
  const dopo=[tela(),__prova.finestre.length,__prova.scaricati,scrollY,location.hash,document.activeElement&&document.activeElement!==b?1:0].join('~');
  if(!mosso&&prima===dopo&&campi===[...document.querySelectorAll('input,textarea,select')].map((e)=>e.value+e.checked).join('|')&&b.tagName!=='LABEL')x.morti.push(nome(b));o.disconnect();
- if(x.provati%8===0)riempi()}
+ if(x.provati%8===0||document.querySelector('dialog[open]')&&!finestra||[...document.querySelectorAll('input,textarea')].some((e)=>vede(e)&&!e.value&&!/checkbox|radio|button|submit|file|range|color|hidden/.test(e.type)))riempi()}
 return x})()"""
+
+# ogni linguetta deve mostrare la sua schermata, e la schermata deve avere dentro qualcosa
+_LINGUETTE = """(async()=>{const guai=[],vede=(e)=>e.checkVisibility?e.checkVisibility({visibilityProperty:true}):e.getClientRects().length>0;
+const l=[...document.querySelectorAll('[data-vista],[role=tab][aria-controls],[data-tab],[data-view],[data-page],[data-section]')].filter(vede).slice(0,8);
+for(const b of l){const k=b.dataset.vista||b.getAttribute('aria-controls')||b.dataset.tab||b.dataset.view||b.dataset.page||b.dataset.section,s=document.getElementById(k);if(!s||s===b)continue;
+ b.click();await new Promise((r)=>setTimeout(r,450));const n=(b.innerText||k).trim().slice(0,30);
+ if(!vede(s))guai.push('toccando «'+n+'» la sua schermata resta nascosta');else if(!(s.innerText||'').trim()&&!s.querySelector('canvas,svg,img,input,button'))guai.push('la schermata «'+n+'» è vuota: scrivi almeno cosa ci comparirà e come cominciare')}
+return {quante:l.length,guai}})()"""
 
 _ATTREZZI_PROVE = """(async()=>{const __da=[],__esiti=[];
 const aspetta=(ms)=>new Promise((r)=>setTimeout(r,ms));
-const c=(s)=>typeof s==='string'?document.querySelector(s):s;
-const __trova=(s)=>{if(typeof s!=='string')return s;try{const e=document.querySelector(s);if(e)return e}catch{}const t=s.toLowerCase().trim();
- const tutti=[...document.querySelectorAll('button,a,[role=button],label,summary,[onclick],input[type=button],input[type=submit]')],n=(e)=>(e.innerText||e.value||e.getAttribute('aria-label')||'').toLowerCase().trim();
+const __vede=(e)=>e.checkVisibility?e.checkVisibility({visibilityProperty:true}):e.getClientRects().length>0;
+const c=(s)=>{if(typeof s!=='string')return s;const l=[...document.querySelectorAll(s)];return l.find(__vede)||l[0]||null};
+const __trova=(s)=>{if(typeof s!=='string')return s;try{const e=c(s);if(e)return e}catch{}const t=s.toLowerCase().trim();
+ const l=[...document.querySelectorAll('button,a,[role=button],[role=tab],label,summary,[onclick],input[type=button],input[type=submit]')],tutti=[...l.filter(__vede),...l.filter((e)=>!__vede(e))],n=(e)=>(e.innerText||e.value||e.getAttribute('aria-label')||'').toLowerCase().trim();
  return tutti.find((e)=>n(e)===t)||tutti.find((e)=>n(e).includes(t))};
-const tocca=async(s)=>{const e=__trova(s);if(!e)throw new Error('non trovo il tasto «'+s+'»');for(const t of ['pointerdown','mousedown','pointerup','mouseup'])e.dispatchEvent(new (t[0]==='p'?PointerEvent:MouseEvent)(t,{bubbles:true,cancelable:true}));e.click();await aspetta(70);return e};
-const scrivi=async(s,v)=>{const e=c(s);if(!e)throw new Error('non trovo il campo «'+s+'»');const k=e.type==='checkbox'||e.type==='radio'?'checked':'value';
+const __nasconde=(e)=>{const chi=(f)=>'<'+f.tagName.toLowerCase()+(f.id?' id="'+f.id+'"':f.className&&typeof f.className==='string'?' class="'+f.className+'"':'')+'>';
+ for(let f=e;f&&f!==document.documentElement;f=f.parentElement){const s=getComputedStyle(f);
+  if(f!==e&&/^(canvas|svg|img|video|select)$/i.test(f.tagName))return 'sta dentro '+chi(f)+', che non mostra quello che contiene: lì ci vuole un <div>';
+  if(f.tagName==='DIALOG'&&!f.open)return 'sta in una finestra chiusa, '+chi(f);if(s.display==='none')return 'lo nasconde '+chi(f)+(f.hidden?' (ha hidden)':' (ha display: none)');
+  if(s.visibility==='hidden'&&(!f.parentElement||getComputedStyle(f.parentElement).visibility!=='hidden'))return 'lo nasconde '+chi(f)+' (ha visibility: hidden)';
+  if(f.parentElement&&f.parentElement.tagName==='DETAILS'&&!f.parentElement.open&&f.tagName!=='SUMMARY')return 'sta dentro '+chi(f.parentElement)+' chiuso'}return ''};
+const __aspetta=async(come,s,cosa)=>{let e=null;for(let i=0;i<14;i++){e=come(s);if(e&&(__vede(e)||e.type==='hidden'||e.type==='file'||e.labels&&[...e.labels].some(__vede)))return e;await aspetta(50)}
+ throw new Error(e?cosa+' «'+(typeof s==='string'?s:e.id||e.tagName)+'» esiste ma sullo schermo non si vede, quindi chi usa il programma non può toccarlo: '+(__nasconde(e)||'la sua parte resta nascosta, o prima va aperta'):'non trovo '+cosa+' «'+s+'»')};
+const tocca=async(s)=>{const e=await __aspetta(__trova,s,'il tasto');for(const t of ['pointerdown','mousedown','pointerup','mouseup'])e.dispatchEvent(new (t[0]==='p'?PointerEvent:MouseEvent)(t,{bubbles:true,cancelable:true}));e.click();await aspetta(70);return e};
+const scrivi=async(s,v)=>{const e=await __aspetta(c,s,'il campo');const k=e.type==='checkbox'||e.type==='radio'?'checked':'value';
  const g=Object.getOwnPropertyDescriptor(Object.getPrototypeOf(e),k);e.focus&&e.focus();g&&g.set?g.set.call(e,v):e[k]=v;e.dispatchEvent(new Event('input',{bubbles:true}));e.dispatchEvent(new Event('change',{bubbles:true}));await aspetta(40);return e};
 const testo=(s='body')=>{const e=c(s);if(!e)throw new Error('non trovo «'+s+'»');return e.value!==undefined&&/^(INPUT|TEXTAREA|SELECT)$/.test(e.tagName)?String(e.value):(e.innerText||e.textContent||'').trim()};
 const quanti=(s)=>document.querySelectorAll(s).length;
-const tasto=async(k,s)=>{const e=s?c(s):document.activeElement||document.body;for(const t of ['keydown','keyup'])e.dispatchEvent(new KeyboardEvent(t,{key:k,code:k===' '?'Space':k.length===1?'Key'+k.toUpperCase():k,bubbles:true,cancelable:true}));await aspetta(50)};
+const tieni=async(k,ms=300,s)=>{const e=s?c(s):document.activeElement||document.body,ev=(t)=>e.dispatchEvent(new KeyboardEvent(t,{key:k,code:k===' '?'Space':k.length===1?'Key'+k.toUpperCase():k,bubbles:true,cancelable:true}));
+ ev('keydown');await aspetta(Math.min(Math.max(+ms||0,40),3000));ev('keyup');await aspetta(40)};
+const tasto=(k,s)=>tieni(k,110,s);
 const prova=(n,f)=>__da.push([String(n),f]);
 try{
 __CODICE__
 }catch(e){return [{nome:'le prove si leggono',ok:false,perche:String(e&&e.message||e)}]}
-for(const [nome,f] of __da){let ok,perche='';const g=__prova.errori.length;try{ok=await Promise.race([(async()=>f())(),aspetta(7000).then(()=>{throw new Error('dopo 7 secondi non ha finito')})]);if(ok===undefined)continue;
- if(!ok)perche='la prova ha dato falso'}catch(e){ok=false;perche=String(e&&e.message||e)}
- if(__prova.errori.length>g){ok=false;perche=(perche?perche+'; ':'')+'errore nella pagina: '+__prova.errori.slice(g).join('; ')}
+for(const [nome,f] of __da){let ok,perche='';const __gia=__prova.errori.length;try{ok=await Promise.race([(async()=>f())(),aspetta(7000).then(()=>{throw new Error('dopo 7 secondi non ha finito')})]);if(ok===undefined)continue;
+ if(!ok){let s='';try{s=typeof g!=='undefined'&&g&&g.stato?'il gioco era «'+g.stato+'» con '+g.punti+' punti; ':''}catch{}
+  perche='la prova ha dato falso. In quel momento '+s+'sullo schermo c\\'era: «'+(document.body.innerText||'').replace(/\\s+/g,' ').trim().slice(0,220)+'»'}}catch(e){ok=false;perche=String(e&&e.message||e)}
+ if(__prova.errori.length>__gia){ok=false;perche=(perche?perche+'; ':'')+'errore nella pagina: '+__prova.errori.slice(__gia).join('; ')}
  __esiti.push({nome,ok:!!ok,perche:perche.slice(0,400)})}
 return __esiti})()"""
+
+
+def _tremola(codice: str) -> bool:
+    """Un disegno su tela con dei numeri a caso dentro: cambierebbe forma a ogni fotogramma."""
+    for m in re.finditer(r"\bdisegna\w*\s*(?:[:=]\s*(?:function\s*)?)?\([^()]*\)\s*(?:=>\s*)?\{", codice):
+        aperte, i = 1, m.end()
+        while i < len(codice) and aperte:
+            aperte += {"{": 1, "}": -1}.get(codice[i], 0)
+            i += 1
+        dentro = codice[m.end():i]
+        if re.search(r"Math\.random\(|\bM\.casuale\(", dentro) and re.search(r"\.(?:lineTo|arc|fillRect|ellipse|translate|rotate)\(", dentro):
+            return True
+    return False
+
+
+def _con_riga(testo: str, codice: str) -> str:
+    """«x is not defined (riga 57)» → con accanto cosa c'è scritto in quella riga: chi corregge va a colpo sicuro."""
+    righe, viste = codice.split("\n"), set()
+
+    def metti(m):
+        n = int(m.group(1))
+        riga = righe[n - 1].strip() if 0 < n <= len(righe) else ""
+        if not riga or n in viste or "<!--BASE" in riga:
+            return m.group(0)
+        viste.add(n)
+        return f"(riga {n}: «{riga[:160]}»)"
+    return re.sub(r"\(riga (\d+)\)", metti, testo)
 
 
 async def prova_web(corpo: dict, avanza=None) -> tuple[list[dict], bytes | None, list[str]]:
@@ -818,7 +882,7 @@ async def prova_web(corpo: dict, avanza=None) -> tuple[list[dict], bytes | None,
     appunti: list[str] = []
 
     async def segna(cosa: str, ok, perche: str = "") -> bool:
-        esiti.append({"cosa": cosa, "ok": bool(ok), "perche": "" if ok else perche[:600]})
+        esiti.append({"cosa": cosa, "ok": bool(ok), "perche": "" if ok else _con_riga(perche, file.get(principale, ""))[:900]})
         if avanza:
             await avanza(cosa)
         return bool(ok)
@@ -842,17 +906,26 @@ async def prova_web(corpo: dict, avanza=None) -> tuple[list[dict], bytes | None,
         try:
             p = await apri(1100, 720)
             foto = await b.foto()
+            corpo["foto"] = [foto]
             if not await segna("Si apre senza errori", not p["errori"], "; ".join(p["errori"][:4])):
                 return esiti, foto, appunti
             x = await b.js(_ESAME.replace("LARGA", "1100").replace("MINIMO", "20").replace("TOCCA", "false")) or {}
             await segna("Si vede qualcosa", (x.get("testo", 0) > 8 or x.get("canvas") or x.get("tasti")) and migliorie._coperto(foto) > 0.02, "la pagina è vuota")
             await segna("Sta nella finestra", x.get("largo", 0) <= 3, f"a 1100 px di larghezza esce di lato di {x.get('largo')} px")
+            if x.get("tagliati"):
+                await segna("Niente è tagliato", False, "; ".join(x["tagliati"]))
             # le prove scritte con il programma, ognuna su una pagina appena aperta
             for codice in corpo["prove"]:
                 await apri(1100, 720)
                 for e in await b.js(_ATTREZZI_PROVE.replace("__CODICE__", codice)) or [{"nome": "le prove si leggono", "ok": False, "perche": "errore di scrittura nel codice delle prove"}]:
                     if e["nome"] not in (corpo.get("tolte") or []):
                         await segna(e["nome"][:120], e["ok"], e["perche"])
+                if len(corpo["foto"]) < 2:  # com'è con dentro qualcosa
+                    corpo["foto"].append(await b.foto())
+            await apri(1100, 720)
+            linguette = await b.js(_LINGUETTE) or {}
+            if linguette.get("quante", 0) > 1:
+                await segna("Ogni schermata si apre", not linguette["guai"], "; ".join(linguette["guai"][:4]))
             # si tocca tutto, come farebbe chi lo prova la prima volta
             await apri(1100, 720)
             x = await b.js(_ESAME.replace("LARGA", "1100").replace("MINIMO", "20").replace("TOCCA", "true")) or {}
@@ -871,6 +944,8 @@ async def prova_web(corpo: dict, avanza=None) -> tuple[list[dict], bytes | None,
                     await segna("I tasti fanno qualcosa", False, f"premuti {x.get('provati')} tasti, {len(morti)} non fanno niente: {nomi}")
                 else:
                     appunti.append(f"premendoli non è cambiato niente (forse è giusto così, controlla): {nomi}")
+            if any(_tremola(pagina_base.smonta(t)) for t in file.values()):
+                appunti.append("dentro disegna ci sono numeri a caso: le forme cambiano a ogni fotogramma e tremano; sceglili quando l'oggetto nasce e conservali")
             if x.get("senzaNome"):
                 appunti.append(f"{x['senzaNome']} tasti senza una scritta né aria-label")
             # richiusa e riaperta: quello che aveva salvato c'è ancora, e non la manda in errore
@@ -881,15 +956,18 @@ async def prova_web(corpo: dict, avanza=None) -> tuple[list[dict], bytes | None,
                 p = await apri(1100, 720, {k: "{rotto" for k in salvati})
                 if p["errori"]:
                     appunti.append("se i dati salvati sono rovinati va in errore: leggili dentro try/catch e riparti da vuoto")
-            elif re.search(r"localStorage", "".join(file.values())):
-                appunti.append("usa localStorage ma toccando i tasti non ha salvato niente: controlla")
+            elif re.search(r"localStorage|\bM\.salva\(", suo := "".join(pagina_base.smonta(t) for t in file.values())) and "M.gioco(" not in suo:
+                appunti.append("salva dei dati ma toccando i tasti non ha salvato niente: controlla")
             # sul telefono
             p = await apri(390, 780)
             await b.manda("Emulation.setDeviceMetricsOverride", width=390, height=780, deviceScaleFactor=1, mobile=True)
             await asyncio.sleep(0.3)
+            corpo["foto"].append(await b.foto())
             x = await b.js(_ESAME.replace("LARGA", "390").replace("MINIMO", "30").replace("TOCCA", "false")) or {}
             await segna("Va bene anche sul telefono", not p["errori"] and x.get("largo", 0) <= 3,
                         "; ".join(p["errori"][:2]) or f"su uno schermo di 390 px esce di lato di {x.get('largo')} px (manca il viewport o qualcosa ha una larghezza fissa)")
+            if x.get("tagliati"):
+                await segna("Sul telefono niente è tagliato", False, "a 390×780: " + "; ".join(x["tagliati"]))
             if x.get("piccoli"):
                 appunti.append("tasti troppo piccoli per un dito: " + ", ".join(x["piccoli"]))
             if x.get("pallidi"):
@@ -983,6 +1061,25 @@ async def prova_python(corpo: dict, avanza=None) -> tuple[list[dict], None, list
         shutil.rmtree(cartella, ignore_errors=True)
 
 
+# PowerShell legge lo script senza avviarlo e dice dove non torna
+_LEGGI_PS = "$e=$null;$t=$null;[void][Management.Automation.Language.Parser]::ParseFile($env:SCRIPT_DA_LEGGERE,[ref]$t,[ref]$e);$e|%{\"riga $($_.Extent.StartLineNumber): $($_.Message)\"};exit [int]($e.Count -gt 0)"
+
+
+def _controlla_scrittura(cartella: Path, nome: str) -> dict | None:
+    """Il compilatore (o il lettore) di quel linguaggio, se su questo computer c'è. None se non si può controllare."""
+    import os
+
+    est = Path(nome).suffix.lower()
+    if est == ".ps1" and sys.platform == "win32":
+        comando, ambiente = ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", _LEGGI_PS], {**os.environ, "SCRIPT_DA_LEGGERE": str(cartella / nome)}
+    elif (c := COMPILATORI.get(est)) and (programma := shutil.which(c[0])):
+        comando, ambiente = [programma, *c[1:], nome], None
+    else:
+        return None
+    r = subprocess.run(comando, cwd=cartella, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60, creationflags=SENZA_FINESTRA, env=ambiente)
+    return {"cosa": f"{nome} si compila", "ok": r.returncode == 0, "perche": (r.stderr or r.stdout).replace(str(cartella), "")[-600:]}
+
+
 async def prova_codice(corpo: dict) -> tuple[list[dict], None, list[str]]:
     """Gli altri linguaggi: se qui c'è il loro compilatore si controlla la scrittura, se no lo si dice chiaramente."""
     esiti, provati = [], set()
@@ -991,18 +1088,15 @@ async def prova_codice(corpo: dict) -> tuple[list[dict], None, list[str]]:
         for nome, testo in corpo["file"].items():
             _scrivi_file(cartella / nome, testo)
         for nome in corpo["file"]:
-            comando = COMPILATORI.get(Path(nome).suffix.lower())
-            if not comando or not (programma := shutil.which(comando[0])):
-                continue
-            r = await asyncio.to_thread(lambda n=nome, c=comando, p=programma: subprocess.run(
-                [p, *c[1:], n], cwd=cartella, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60, creationflags=SENZA_FINESTRA))
-            provati.add(nome)
-            esiti.append({"cosa": f"{nome} si compila", "ok": r.returncode == 0, "perche": (r.stderr or r.stdout)[-600:]})
+            esito = await asyncio.to_thread(_controlla_scrittura, cartella, nome)
+            if esito:
+                provati.add(nome)
+                esiti.append(esito)
     except (OSError, subprocess.TimeoutExpired) as e:
         log.debug("Compilatore: %s", e)
     finally:
         shutil.rmtree(cartella, ignore_errors=True)
-    return esiti, None, [] if provati else ["NON PROVATO QUI: su questo computer non c'è di che eseguirlo, l'ho solo controllato leggendolo"]
+    return esiti, None, [f"NON PROVATO QUI: è scritto bene ({', '.join(sorted(provati))}), ma non l'ho eseguito" if provati else "NON PROVATO QUI: su questo computer non c'è di che eseguirlo, l'ho solo controllato leggendolo"]
 
 
 async def prova(corpo: dict, avanza=None) -> tuple[list[dict], bytes | None, list[str]]:
@@ -1031,24 +1125,59 @@ COSA DOVREBBE FARE
 {requisiti}
 
 PROVE FATTE: {prove}
-{appunti}{foto}
+{appunti}{foto}{base}
 IL PROGRAMMA
 {file}
 
-Leggi il codice e cerca: cose chieste che mancano o sono finte; errori veri (conti sbagliati, casi limite, dati persi, un tasto che non fa quello che dice); testi in una lingua sbagliata; una
-schermata brutta o confusa. Non inventare problemi e non chiedere funzioni in più. Rispondi SOLO con JSON:
+Leggi il codice e cerca: cose chieste che mancano o sono finte; errori veri (conti sbagliati, casi limite, dati persi, un tasto che non fa quello che dice); testi in una lingua sbagliata. Nelle foto
+cerca: scritte tagliate o una sull'altra, cose fuori posto, una schermata brutta, spoglia o confusa, il telefono che non ci sta. Non inventare problemi e non chiedere funzioni in più. Rispondi SOLO con JSON:
 {{"mancano": [{{"cosa": "il problema, preciso, con il punto del codice", "grave": true}}]}}
 grave = l'utente se ne accorgerebbe e resterebbe deluso. Lista vuota se va bene."""
+
+
+def _schermate(foto: list[bytes]) -> bytes:
+    """Le foto della prova in una sola: a sinistra appena aperta e dopo averla usata, a destra il telefono."""
+    import io
+
+    from PIL import Image
+
+    grandi, stretta = [], None
+    for f in foto:
+        im = Image.open(io.BytesIO(f)).convert("RGB")
+        if im.width > im.height:
+            grandi.append(im.resize((880, round(im.height * 880 / im.width)), Image.LANCZOS))
+        else:
+            stretta = im
+    alto = sum(im.height + 10 for im in grandi) - 10 if grandi else 780
+    if stretta:
+        k = min(1.0, alto / stretta.height)
+        stretta = stretta.resize((round(stretta.width * k), round(stretta.height * k)), Image.LANCZOS)
+    tela = Image.new("RGB", ((880 if grandi else 0) + (stretta.width + 10 if stretta else 0), alto), "#808590")
+    y = 0
+    for im in grandi:
+        tela.paste(im, (0, y))
+        y += im.height + 10
+    if stretta:
+        tela.paste(stretta, (tela.width - stretta.width, 0))
+    b = io.BytesIO()
+    tela.save(b, "JPEG", quality=88, subsampling=0)
+    return b.getvalue()
 
 
 async def giudica(corpo: dict, richiesta: str, esiti: list[dict], appunti: list[str], foto: bytes | None) -> list[dict]:
     import base64
 
     testo = _GIUDICE.format(richiesta=richiesta[:3000], requisiti="\n".join(f"- {r}" for r in corpo["scheda"]["requisiti"]) or "-", prove="; ".join(e["cosa"] for e in esiti if e["ok"])[:900],
-                            appunti="DA GUARDARE: " + "; ".join(appunti)[:900] + "\n" if appunti else "", foto="La foto è la schermata appena aperta.\n" if foto else "",
+                            appunti="DA GUARDARE: " + "; ".join(appunti)[:900] + "\n" if appunti else "", foto="Nelle foto: appena aperta, sotto dopo averla usata (i dati sono quelli delle prove), a destra sul telefono.\n" if foto else "",
+                            base="<!--BASE--> porta uno stile e un oggetto M già provati (finestre, grafici, salvataggi, motore dei giochi): quelli funzionano.\n" if any(pagina_base.smonta(x) != x for x in corpo["file"].values()) else "",
                             file=_file_a_parole(corpo["file"])[:42000])
+    if foto:
+        try:
+            foto = await asyncio.to_thread(_schermate, corpo.get("foto") or [foto])
+        except Exception as e:  # noqa: BLE001 - una foto rovinata non ferma il controllo
+            log.debug("Schermate: %s", e)
     for con_foto in ((True, False) if foto else (False,)):
-        contenuto = [{"type": "text", "text": testo}, {"type": "image_url", "image_url": {"url": "data:image/png;base64," + base64.b64encode(foto).decode()}}] if con_foto else testo
+        contenuto = [{"type": "text", "text": testo}, {"type": "image_url", "image_url": {"url": f"data:image/{'png' if foto[:4] == bytes([137, 80, 78, 71]) else 'jpeg'};base64," + base64.b64encode(foto).decode()}}] if con_foto else testo
         try:
             risposta, chi = await _chiedi([{"role": "user", "content": contenuto}], 3000, visione=con_foto, preferisci=GIUDICI, temperatura=0.1, pazienza=0)
         except Problema:
@@ -1114,13 +1243,18 @@ async def costruisci(richiesta: str, prompt: str, da: dict | None = None, giudiz
         valore = _valore(esiti) + (0.5 if not rotte else 0) - 0.05 * len(gravi)
         if not migliore or valore >= migliore[0]:
             note = [e["perche"] and f"{e['cosa']}: {e['perche']}" or e["cosa"] for e in rotte] + [m["cosa"] for m in gravi] + [a for a in appunti if a.startswith("NON PROVATO")]
-            migliore = (valore, corpo, esiti, note, foto)
+            migliore = (valore, corpo, esiti, note, foto, gravi, appunti)
         log.info("Programma «%s», giro %d: %d prove su %d, %d mancanze%s", corpo["scheda"]["nome"], giro, len(esiti) - len(rotte), len(esiti), len(gravi),
                  "".join(f"; non va «{e['cosa']}»: {str(e['perche'])[:140]}" for e in rotte[:3]))
         if (not rotte and not gravi) or giro == giri:
             break
+        peggio = ""
+        if valore < migliore[0]:  # la correzione ha peggiorato: si riparte dalla versione migliore, sapendo che quella strada non va
+            peggio = "\nUna correzione già tentata su questa versione ha rotto altro (" + "; ".join(e["cosa"] for e in rotte)[:300] + "): scegli una strada diversa."
+            _, corpo, esiti, _, _, gravi, appunti = migliore
+            rotte = [e for e in esiti if not e["ok"]]
         await _passo("Correggo: " + (rotte[0]["cosa"] if rotte else gravi[0]["cosa"])[:60])
-        elenco = "\n".join(f"- {e['cosa']}: {e['perche']}" for e in rotte) or "\n".join(f"- {m['cosa']}" for m in gravi)
+        elenco = ("\n".join(f"- {e['cosa']}: {e['perche']}" for e in rotte) or "\n".join(f"- {m['cosa']}" for m in gravi)) + peggio
         guai_prima, prima = rotte, _file_a_parole(corpo["file"])
         try:
             nuovo, perche = None, ""
@@ -1137,7 +1271,7 @@ async def costruisci(richiesta: str, prompt: str, da: dict | None = None, giudiz
             corpo = nuovo
         except Problema:
             break  # senza cervelli per correggere si tiene la versione migliore
-    _, corpo, esiti, note, foto = migliore
+    _, corpo, esiti, note, foto, _, _ = migliore
     return corpo, esiti, note, foto
 
 

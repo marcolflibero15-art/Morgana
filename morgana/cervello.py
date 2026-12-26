@@ -80,9 +80,10 @@ REGOLE = [
      "codice. Lavora in sottofondo e lo prova davvero prima di consegnarlo: non promettere che è pronto finché non lo è."),
     ({"laboratorio"},
      "- Conti precisi (percentuali, mutui, interessi, equazioni, statistiche), grafici, analisi di un file Excel o CSV, "
-     "e documenti da aprire o stampare (Word, PowerPoint, Excel, PDF: lettere, relazioni, presentazioni, curriculum, "
-     "tabelle, budget): strumento laboratorio, scrivendo nella richiesta TUTTI i dettagli e i numeri detti dall'utente "
-     "e il formato. Mai conti lunghi a mente. Codice e app restano allo strumento programma, le spiegazioni ad approfondisci."),
+     "documenti da aprire o stampare (Word, PowerPoint, Excel, PDF: lettere, relazioni, presentazioni, curriculum, "
+     "tabelle, budget) e pagine grafiche (locandine, volantini, inviti, attestati, menù): strumento laboratorio, scrivendo nella "
+     "richiesta TUTTI i dettagli e i numeri detti dall'utente e il formato. Se vuole cambiare un documento già fatto («cambia il titolo», "
+     "«aggiungi una riga», «mettilo in verde»): laboratorio con cambia = ultimo (o il nome) e nella richiesta solo il cambiamento. Mai conti lunghi a mente. Codice e app restano allo strumento programma, le spiegazioni ad approfondisci."),
     ({"musica"},
      "- Musica e volume con QUALSIASI app: strumento musica (metti, play, pausa, stop, avanti, indietro, cosa_suona, volume). Un brano, un cantante, un album, una playlist o un genere preciso («metti Vasco Rossi», «metti qualcosa di rilassante», «cambia, metti del rock»): musica metti con cosa = solo quello da ascoltare (e app solo se la nomina). «Per la musica uso X»: musica app. La playlist «Mi piace» di YouTube Music è https://music.youtube.com/playlist?list=LM (computer apri con il link; non cercarne altre sul web). Creare canzoni nuove con la musica non si può più (il creatore di musica è stato tolto il 13/11/2026 per liberare spazio): se lo chiede, diglielo. Testi di canzoni: mai quelli di canzoni esistenti; se lo chiede, proponi di scriverne uno nuovo sullo stesso tema."),
     ({"trading"},

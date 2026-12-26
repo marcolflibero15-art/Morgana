@@ -186,6 +186,24 @@ def _consentita(argomenti) -> bool:
     return nome is None or not os.path.isabs(str(nome)) or _dentro(str(nome), LETTURA)
 
 
+def _stile():
+    """I mattoni dei documenti (stile_documenti.py) pronti per i programmi: si caricano adesso, perché dopo la cartella di Morgana non si legge più."""
+    import importlib.util
+    import linecache
+
+    percorso = os.path.join(os.path.dirname(os.path.abspath(__file__)), "stile_documenti.py")
+    if os.path.exists(percorso):
+        regola = importlib.util.spec_from_file_location("stile", percorso)
+        modulo = importlib.util.module_from_spec(regola)
+        regola.loader.exec_module(modulo)
+        sys.modules["stile"] = modulo
+        linecache.getlines(percorso)  # così un errore mostra la riga giusta
+
+
+try:
+    _stile()
+except Exception as e:  # senza i mattoni si lavora lo stesso, con le librerie di sempre
+    print(f"(i mattoni dei documenti non si caricano: {e})", file=sys.stderr)
 os.chdir(LAVORO)
 # con -I Python ignora PYTHONIOENCODING: senza questo «€» e «à» arriverebbero a Morgana storpiati
 sys.stdout.reconfigure(encoding="utf-8", errors="replace")

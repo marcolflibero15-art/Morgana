@@ -567,10 +567,17 @@ SCHEMI = [
                           "si può consegnare: conti esatti, equazioni, percentuali, mutui e interessi, statistiche, "
                           "analisi di un file Excel/CSV con tabelle e grafici, grafici di dati, e DOCUMENTI veri da "
                           "aprire o stampare: Word (lettere, relazioni, curriculum), PowerPoint (presentazioni), Excel "
-                          "(tabelle, piani, budget), PDF. I file vanno in Progetti Morgana\\Documenti e si aprono a "
-                          "schermo. Non per app, giochi e siti (strumento programma) né per spiegazioni (approfondisci).",
+                          "(tabelle, piani, budget, registri), PDF, e PAGINE GRAFICHE da stampare o condividere (locandine, "
+                          "volantini, inviti, biglietti, curriculum, attestati, menù, infografiche). Li impagina con cura, "
+                          "li guarda e li corregge prima di consegnarli. Sa anche CAMBIARE un documento già fatto («cambia "
+                          "il colore», «aggiungi una riga», «metti anche il prezzo»): usa cambia. I file vanno in Progetti "
+                          "Morgana\\Documenti e si aprono a schermo. Non per app, giochi e siti (strumento programma) né "
+                          "per spiegazioni (approfondisci).",
            {"richiesta": {**S, "description": "cosa fare, in italiano, completa di TUTTI i dettagli, i numeri e i dati "
-                                              "detti dall'utente (anche nei messaggi prima) e del formato voluto"},
+                                              "detti dall'utente (anche nei messaggi prima) e del formato voluto. Non aggiungere "
+                                              "dati che non ha detto"},
+            "cambia": {**S, "description": "SOLO per modificare un documento già creato dal laboratorio: 'ultimo' o il suo nome; "
+                                           "in richiesta allora va solo il cambiamento"},
             "file": {**S, "description": "SOLO se c'è un file da usare (se no ometti del tutto questo campo, mai null): "
                                          "'ultimo' = l'ultimo file mandato o trovato dall'utente, oppure il percorso"}},
            ["richiesta"])),
@@ -1003,7 +1010,8 @@ INDIZI = [
                   r"programmi aperti|cosa (c [eè]|hai) aperto|stato (dell[ea]? )?(app|programm|gioc)"),
     ("laboratorio", r"calcol|quanto fa|\bconti?\b|equazion|risolvi|percentual|per cento|interess|mutuo|rata|statistic|"
                     r"media d|grafic|diagramm|tabell|excel|csv|foglio|word|docx|powerpoint|presentazion|slide|pdf|"
-                    r"documento|relazione|lettera|curriculum|\bcv\b|fattur|preventiv|budget|dati|analizz|stampa"),
+                    r"documento|relazione|lettera|curriculum|\bcv\b|fattur|preventiv|budget|dati|analizz|stampa|"
+                    r"locandin|volantin|\binvit[oi]\b|bigliett|attestat|diplom|certificat|\bmen[uù]\b|infografic|brochure|depliant|poster|manifest|registro"),
     ("musica", r"musica|canzon|brano|volume|play|playlist|spotify|deezer|youtube music|ascolt|suona|cantant|album|"
                r"\bmetti\b|stoppa|\bstop\b"),
     ("trading", r"trading|borsa|azion|bitcoin|ethereum|cripto|portafoglio|compra|vend|invest|titol|etf|mercat"),
@@ -1150,7 +1158,7 @@ SUGGERIMENTI = {
     "musica": ["Metti la prossima", "Abbassa il volume"],
     "cucina": ["Quali ingredienti mi servono?", "Vai al passo successivo"],
     "sistema": ["Chi consuma più RAM?", "Fai un controllo completo"],
-    "laboratorio": ["Fammi un grafico", "Spiegami i passaggi"],
+    "laboratorio": ["Cambia i colori", "Aggiungi qualcosa", "Spiegami i passaggi"],
     "programma": ["Che programmi hai fatto?", "Spiegami come funziona"],
     "casa": ["Quali luci sono accese?", "Spegni tutte le luci", "Quali automazioni ci sono?"],
     "novita": ["Quali argomenti segui?", "Seguimi anche un altro argomento"],
@@ -3705,7 +3713,15 @@ async def _laboratorio(a, ctx):
         if computer.segreto(p):  # chiavi, password, dati di Morgana: mai nel laboratorio (stamperebbe i segreti)
             return f"NON FATTO: «{p.name}» contiene segreti e per sicurezza non lo uso. Dillo all'utente."
         file.append(p)
-    esito = await laboratorio.lavora(a.get("richiesta") or ctx.richiesta, file)
+    vecchio = None
+    if a.get("cambia"):
+        vecchio = await asyncio.to_thread(laboratorio.trova, str(a["cambia"]))
+        if not vecchio and not file:  # non l'ha fatto il laboratorio: se il file c'è si lavora su una sua copia
+            p = None if str(a["cambia"]).strip().lower() == "ultimo" else await asyncio.to_thread(computer.risolvi_percorso, a["cambia"])
+            if not p or not p.is_file() or computer.segreto(p):
+                return f"NON FATTO: non trovo il documento da cambiare («{a['cambia']}»). Chiedi all'utente quale, o se vuole che lo faccia da capo."
+            file.append(p)
+    esito = await laboratorio.lavora(a.get("richiesta") or ctx.richiesta, file, vecchio)
     if not esito["ok"]:
         return (f"NON FATTO: il programma non ha funzionato dopo {esito['tentativi']} tentativi ({esito['errore'][-300:]}). "
                 "Dillo all'utente con semplicità e proponi di riprovare con la richiesta detta in un altro modo.")
@@ -3720,11 +3736,13 @@ async def _laboratorio(a, ctx):
             ctx.ui.append({"tipo": "documento", "url": url, "nome": f.name, "percorso": relativo})
             ctx.allegati.append({"tipo": "documento", "percorso": str(f)})
         nomi.append(f.name)
-    if "MANCA:" in esito["uscita"]:
+    if "MANCA:" in esito["uscita"] and not nomi:
         return f"NON FATTO, mancano dei dati: {esito['uscita']}\nChiedili all'utente."
     return (f"FATTO (programma eseguito davvero). Risultati:\n{esito['uscita'] or '(nessun testo)'}\n"
             + (f"File creati, già aperti a schermo e salvati in Progetti Morgana\\Documenti sul Desktop: {', '.join(nomi)}\n"
                if nomi else "")
+            + ("Il documento è pronto: i dati che non sapevi (MANCA o PUOI AGGIUNGERE) digli che può aggiungerli quando vuole.\n" if nomi and re.search("MANCA:|PUOI AGGIUNGERE", esito["uscita"]) else "")
+            + (f"Difetti rimasti, da dire con sincerità: {'; '.join(esito['restano'])}\n" if esito.get("restano") else "")
             + "Riferisci a parole i risultati principali, in breve; non leggere il codice né i percorsi.")
 
 

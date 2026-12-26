@@ -39,7 +39,7 @@ NOMI_AZIONI = {"computer": "fa usare il PC a Morgana (app, siti, finestre)", "ce
                "crea_modello_3d": "crea modelli 3D", "posta": "guarda la posta", "file": "lavora con i file",
                "approfondisci": "chiede spiegazioni e ricerche", "trading": "guarda il trading",
                "lol": "parla di League of Legends", "usa_pc": "fa fare lavori al PC", "sistema": "controlla il PC",
-               "laboratorio": "fa fare conti, grafici e documenti", "telefono": "usa le app del telefono",
+               "laboratorio": "fa fare conti, grafici, documenti e locandine", "telefono": "usa le app del telefono",
                "morgana": "apre, nasconde o spegne Morgana", "aspetto": "cambia l'aspetto di Morgana",
                "memoria": "le fa ricordare cose", "liste": "usa le liste", "video": "fa riassumere video",
                "guarda_schermo": "le fa guardare lo schermo", "schermo": "chiede la foto dello schermo",
