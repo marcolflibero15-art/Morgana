@@ -19,6 +19,10 @@ import { studiaSmontaggio, versoAParole } from './smontaggio.js';
 import { leggiParti, scriviParti, separaParti, trovaParti } from './parti.js';
 import { discorsoPezzo, etichettePezzi, inVolume, nomeBase, nomeVago, righePezzo, sicuro, volumeVero } from './componenti.js';
 import { capisci as capisciFrase, prepara as preparaFrasi } from './voce_mani.js';
+import { bancoPesi } from './peso.js';
+import { lungo, misuraDetta, quale, righello } from './righello.js';
+import { leggi3mf } from './tremf.js';
+import { visore } from './visore.js';
 
 const $ = (s) => document.querySelector(s);
 const TELEFONO = matchMedia('(pointer: coarse)').matches;
@@ -83,7 +87,8 @@ function posaFigura(s, q = new THREE.Quaternion(), p = new THREE.Vector3()) {  /
   p.copy(CENTRO_FIGURA).applyQuaternion(q).negate().add(CENTRO_FIGURA).multiplyScalar(s.sospeso);
   return { q, p };
 }
-function drizza(rx, ry = obiettivo.ry) { Object.assign(obiettivo, { rx, ry, rz: Math.round(obiettivo.rz / PIENO) * PIENO, sospeso: 0 }); }
+function drizza(rx, ry = obiettivo.ry) { if (renderer.xr.isPresenting) rx = 0;  // nella stanza vera il banco sta in piano
+  Object.assign(obiettivo, { rx, ry, rz: Math.round(obiettivo.rz / PIENO) * PIENO, sospeso: 0 }); }
 // gli angoli di un verso, scelti vicini a quelli di prima: così passando sottosopra non fa capriole
 function scriviAssetto(q, s, prima) {
   const e = new THREE.Euler().setFromQuaternion(q, 'ZXY'), vicino = (a, b) => a + Math.round((b - a) / PIENO) * PIENO;
@@ -644,13 +649,35 @@ async function leggiLeggera(url) {  // null: qui non serve, o il PC dice di legg
   } catch (e) { console.warn('versione leggera', e); return null; }
 }
 
-async function leggiModello(url, tipo, intero = false) {
-  const leggera = intero ? null : await leggiLeggera(url);
+// un .3mf: i pezzi hanno già nome, colore, posto e misure vere (vedi tremf.js)
+function daCad(lista) {
+  const pezzi = lista.map((p, i) => {
+    const geometria = new THREE.BufferGeometry(); geometria.setAttribute('position', new THREE.BufferAttribute(p.punti, 3)); geometria.rotateX(-Math.PI / 2);
+    if (p.colore) geometria.userData.tinta = tintaUnica(p.punti.length / 3, p.colore);
+    return { nome: p.nome ? p.nome[0].toUpperCase() + p.nome.slice(1) : `Pezzo ${i + 1}`, suoNome: !!p.nome, geometria };
+  });
+  const geometria = pezzi.length === 1 ? pezzi[0].geometria.clone() : mergeGeometries(pezzi.map((p) => p.geometria));
+  if (pezzi.some((p) => p.geometria.userData.tinta)) {
+    for (const p of pezzi) p.geometria.userData.tinta ||= tintaUnica(p.geometria.getAttribute('position').count, '#aab4c0');
+    tinteInsieme(geometria, pezzi);
+  }
+  if (pezzi.length > 1) return { geometria, pezzi: riordinaPezzi(pezzi), mm: true };
+  const parti = riordinaPezzi(dividiInPezzi(geometria));
+  if (parti.length === 1) Object.assign(parti[0], { nome: pezzi[0].nome, suoNome: pezzi[0].suoNome });
+  pezzi[0].geometria.dispose(); return { geometria, pezzi: parti, mm: true };
+}
+async function leggiModello(url, tipo, intero = false, fresco = 0) {  // fresco: appena riscritto dal CAD, quello in memoria non vale
+  const leggera = intero ? null : await leggiLeggera(url), vero = url;
   if (leggera) return leggera;
+  if (fresco) url += `?v=${fresco}`;
+  if (tipo === '3mf') {
+    const r = await fetch(url); if (!r.ok) throw new Error('il file non c\'è più');
+    return daCad(await leggi3mf(await r.arrayBuffer()));
+  }
   if (tipo === 'stl') {
     const g = await new STLLoader().loadAsync(url);
     g.rotateX(-Math.PI / 2);  // gli STL da stampare hanno l'alto lungo Z
-    const geometria = soloPosizioni(g), tinta = await tinteVere(url, geometria.getAttribute('position').count); g.dispose();
+    const geometria = soloPosizioni(g), tinta = await tinteVere(vero, geometria.getAttribute('position').count); g.dispose();
     if (tinta) geometria.userData.tinta = tinta;
     return { geometria, pezzi: riordinaPezzi(dividiInPezzi(geometria)) };
   }
@@ -748,7 +775,7 @@ function prepara(nome, letto) {
   const m = trasformaPer(letto.geometria, letto.scatola);
   letto.geometria.applyMatrix4(m);
   letto.pezzi.forEach((p) => p.geometria.applyMatrix4(m));  // i pezzi restano al loro posto nel modello intero
-  modello = { nome, geometria: letto.geometria, pezzi: letto.pezzi, fattore: m.elements[0], facceVere: letto.facceVere || 0, suoi: !!letto.suoi && !letto.oggetto, componenti: letto.oggetto || null };
+  modello = { nome, geometria: letto.geometria, pezzi: letto.pezzi, fattore: m.elements[0], facceVere: letto.facceVere || 0, suoi: !!letto.suoi && !letto.oggetto, componenti: letto.oggetto || null, mm: !!letto.mm };
 }
 
 // la figura: particelle sulla superficie (olografico) oppure spigoli e particelle sugli spigoli (laboratorio, progetto)
@@ -877,29 +904,34 @@ async function leggiPronto(url, tipo, intero = false) {
   letto.fattore = m.elements[0];  // quanto è stato ingrandito (per salvarlo poi nelle misure di prima)
   return letto;
 }
-async function carica(url, tipo, nome, { banco: versoBanco = null } = {}) {
-  $('#nome').textContent = 'carico…';
+async function carica(url, tipo, nome, { banco: versoBanco = null, fresco = 0 } = {}) {
+  if (!fresco) { $('#nome').textContent = 'carico…'; filo.data = 0; }
   const eraParete = vista === 'parete', eraBanco = versoBanco ?? vista === 'banco';
   let letto;
   try {
-    letto = url === 'braccio' ? braccioRobotico() : url ? await leggiModello(url, tipo) : forma();
+    letto = url === 'braccio' ? braccioRobotico() : url ? await leggiModello(url, tipo, false, fresco) : forma();
   } catch (e) {
     console.warn(e);
-    suggerisci(`Non riesco ad aprire «${nome}»: ti mostro il braccio robotico.`);
+    if (fresco) return false;  // il CAD lo sta ancora scrivendo: resta quello di prima
+    const perche = /3MF|troppo grande/.test(e.message) ? `«${nome}»: ${e.message}.` : `Non riesco ad aprire «${nome}».`;
+    if (modello) { $('#nome').textContent = modello.componenti?.nome || modello.nome; suggerisci(`📂 ${perche}`, 8); return false; }  // resta quello di prima
+    suggerisci(`📂 ${perche} Ti mostro il braccio robotico.`);
     letto = braccioRobotico(); nome = NOME_BRACCIO; url = 'braccio'; tipo = null;
   }
   if (vista === 'banco') svuotaBanco();
+  metro.svuota();
   prepara(nome, letto);
   // da dove viene (per le composizioni salvate): un file aperto dal telefono non si può riaprire da solo
   modello.sorgente = url && url.startsWith('blob:') ? null : { url: url || '', tipo: tipo || '', nome };
-  modello.tipo = tipo || '';
+  modello.tipo = tipo || ''; modello.mmDetti = grandezzeDette()[url] || 0;
   applicaTagliSalvati();  // i tagli fatti col coltello l'altra volta
   vista = 'intero'; presa = -1; pagina = 0; pezzoVisto = -1;
   costruisciFigura(modello.geometria);
   $('#nome').textContent = modello.componenti?.nome || nome;
-  stato.esplosione = 1; obiettivo.esplosione = 0;  // entra ricomponendosi dalle particelle
+  stato.esplosione = fresco ? 0 : 1; obiettivo.esplosione = 0;  // entra ricomponendosi dalle particelle
   if (eraBanco) apriBanco();
   else if (eraParete) apriParete(); else { svuotaParete(); aggiornaVisibilita(); aggiornaTasti(); }
+  if (fresco) { riconoscimento++; modello.nomiPronti = true; return true; }  // è quello di prima, ritoccato: chi sono i pezzi si sa già
   riconosciPezzi(url);  // in sottofondo: i nomi veri dei pezzi e a cosa servono
   if (modello.geometria.userData.tinta && !STILI[stile].dipinta && !leggiL('ologramma_colori_detto')) {  // una volta sola
     salvaL('ologramma_colori_detto', '1');
@@ -936,6 +968,11 @@ $('#file').addEventListener('change', async (e) => {
   if (!f) return;
   chiudiFogli();
   const tipo = f.name.split('.').pop().toLowerCase(), url = URL.createObjectURL(f);
+  if (/^(step|stp|iges|igs|f3d|f3z|sldprt|sldasm|fcstd|ipt|iam|blend|skp|dwg|dxf|3dm)$/.test(tipo)) { suggerisci(`«${f.name}» è il file di lavoro del programma: da lì esportalo in 3MF (tiene pezzi, nomi, colori e misure) o STL, e te lo apro.`, 12); return; }
+  if (pcRaggiunto) {  // se sta nel PC in una cartella che Morgana guarda, si apre da lì: salvandolo di nuovo si aggiorna
+    const suo = await fetch(`/api/cad/trova?${new URLSearchParams({ nome: f.name, grande: f.size, ora: f.lastModified })}`).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+    if (suo?.url) { await carica(suo.url, tipo, f.name.replace(/\.\w+$/, '')); setTimeout(() => { if (modello?.sorgente?.url === suo.url) suggerisci('🔗 Collegato al tuo file: quando lo esporti di nuovo, qui si aggiorna da solo.', 7); }, 5200); return; }
+  }
   await carica(url, tipo === 'gltf' ? 'glb' : tipo, f.name.replace(/\.\w+$/, ''));
   URL.revokeObjectURL(url);
 });
@@ -1226,8 +1263,9 @@ function aggiornaVisibilita() {
   banco.visible = vista === 'banco';
   parete.visible = vista === 'parete';
   manoRobot.visible = robot;
-  piattaforma.visible = !indossa && vista !== 'parete' && !(vista === 'banco' && fila);
-  tavolo.visible = s.tavolo && !indossa && vista !== 'parete';
+  lastra.mostra(vista === 'banco' && !!pesi);
+  piattaforma.visible = !indossa && vista !== 'parete' && !(vista === 'banco' && (fila || pesi)) && !renderer.xr.isPresenting;
+  tavolo.visible = s.tavolo && !indossa && vista !== 'parete' && !(vista === 'banco' && pesi) && !renderer.xr.isPresenting;
   quote.visible = vista === 'pezzo' && !robot && !indossa;
   aggiornaInfo();
 }
@@ -1251,6 +1289,7 @@ function aggiornaTasti() {
   const suoi = vista === 'banco' ? pezziBanco.filter((p) => !p.aggiunto).length : 0;  // con un pezzo solo: prima si divide
   for (const id of ['#k-esploso', '#k-passo', '#k-smonta', '#k-rimonta']) $(id).hidden = suoi < 2;
   $('#k-dividi').hidden = suoi !== 1; $('#k-fila').hidden = pezziBanco.length < 2;
+  $('#k-peso').hidden = !pezziBanco.length; segna('#k-peso', !!pesi); segna('#z-misura', misurando); $('#z-misura').hidden = !modello || robot || !!indossa || vista === 'parete' || vista === 'pezzo';
   $('#z-nomi').hidden = vista !== 'banco' || pezziBanco.length < 2; segna('#z-nomi', nomiAccesi());
   segna('#k-smonta', puzzle);
   segna('#k-fila', fila);
@@ -1439,8 +1478,9 @@ function svuotaBanco() {
   if (pezziBanco.some((p) => p.mano)) posaTutto();
   togliFantasma();
   fila = false; filaTocco = null; togliBasette();
+  metroPrimo = null; metro.lascia(); metro.passa(capoSulModello);
   pezziBanco.forEach(liberaPezzo); pezziBanco.length = 0;
-  scelto = null; soloUno = null; trascinato = null; puzzle = false;
+  scelto = null; soloUno = null; trascinato = null; puzzle = false; pesi = null;
   storia.forEach(dimentica); storia.length = 0; aggiornaAnnulla(); impostaModoDito('sposta', false);
   if (taglio) impostaTaglio(false);
 }
@@ -1459,6 +1499,7 @@ function apriBanco({ fermo = false } = {}) {  // fermo: aperto prendendo un pezz
   if (obiettivo.sciame) sciame(false);
   const totale = modello.pezzi.reduce((s, p) => s + areaDi(p.geometria), 0);
   modello.pezzi.forEach((p, i) => nuovoPezzoBanco(p.nome, p.geometria, { indice: i, punti: puntiPer(p.geometria, totale), colore: p.colore }));
+  metro.passa(capoSulPezzo);
   modello.geometria.computeBoundingBox(); modello.geometria.boundingBox.getCenter(centroBanco);
   stato.esploso = 0; obiettivo.esploso = 0;
   // si apre allontanando i pezzi; le cose costruite da Morgana (una molecola…) intere: la forma si guarda prima di smontarla
@@ -1511,18 +1552,21 @@ function spostamentoEsploso(pz, v = tmpD) {
 function animaBanco(dt, t) {
   const k = Math.min(1, dt * 10), centro = fila ? centroFila() : null, righe = !!STILI[stile].righe;
   if (trascinato?.mosso && !trascinato.mano && !trascinato.due && trascinato.modo === 'sposta') bordoTrascina(dt);
+  if (pesi) animaPeso(dt);
   for (const pz of pezziBanco) {
     // in fila il pezzo ha un posto, una misura e un giro suoi (quelli della composizione restano com'erano)
     const inFila = fila && pz.postoFila && !pz.nascosto;
     if (inFila) pz.giroFila = pz === centro ? pz.giroFila + dt * 0.7 : pz.giroFila + (0.55 - pz.giroFila) * Math.min(1, dt * 3);
-    if (pz.mano) {  // tenuto davanti alla telecamera: va dove sta andando la mano
+    const cade = pesi && pz.corpo && !pz.mano && !pz.nelVisore && !(trascinato?.pz === pz && trascinato.mosso);  // dove sta lo dice il suo peso
+    if (cade || pz.nelVisore) { /* già al suo posto */ }
+    else if (pz.mano) {  // tenuto davanti alla telecamera: va dove sta andando la mano
       const s = pz.mano.scia, ora = performance.now(); tmpB.copy(pz.mano.meta);
       if (s && !pz.mano.sfila) { tmpB.x += s.dove('x', ora); tmpB.y += s.dove('y', ora); tmpB.z += s.dove('z', ora); }
       pz.gruppo.position.lerp(tmpB, 1 - Math.exp(-dt * 34));
     }
     else if (pz !== trascinato?.pz) pz.gruppo.position.lerp(inFila ? pz.postoFila : tmpB.copy(pz.posto).add(spostamentoEsploso(pz)), k);
     const kp = pz.mano || pz === trascinato?.pz ? Math.min(1, dt * 24) : k;  // il pezzo in mano segue subito le dita
-    pz.gruppo.quaternion.slerp(inFila ? tmpQ.copy(pz.rot).premultiply(tmpQ2.setFromAxisAngle(SU, pz.giroFila)) : pz.rot, kp);
+    if (!cade && !pz.nelVisore) pz.gruppo.quaternion.slerp(inFila ? tmpQ.copy(pz.rot).premultiply(tmpQ2.setFromAxisAngle(SU, pz.giroFila)) : pz.rot, kp);
     const s = pz.s * (inFila ? pz.sFila : 1);
     pz.gruppo.scale.setScalar(pz.gruppo.scale.x + (s - pz.gruppo.scale.x) * kp);
     pz.gruppo.visible = !pz.nascosto;
@@ -1670,6 +1714,7 @@ function inquadraFila() {  // si vedono il pezzo al centro e i vicini (uno per p
 }
 function impostaFila(si = !fila) {
   if (vista !== 'banco') return;
+  if (si) senzaPeso();
   if (si && pezziInFila().length < 2) { suggerisci('💠 Con un pezzo solo non c\'è una fila: ✂️ taglialo in pezzi o ➕ aggiungine altri.', 7); return; }
   if (si === fila) return;
   if (si) {
@@ -1847,7 +1892,7 @@ $('#g-voce').onclick = () => { vocePassi = !vocePassi; salvaL('ologramma_voce_pa
 const schedaDi = (nome) => modello?.schede?.get(nomeBase(nome).toLowerCase()) || null;
 function datiDelPezzo(p) {
   const mm = misureVere(p);
-  p.cm3 ??= mm ? volumeVero(p.geometria.getAttribute('position').array, modello.fattore) : 0;
+  p.cm3 ??= mm ? volumeVero(p.geometria.getAttribute('position').array, modello.fattore / mmPerUnita()) : 0;
   const unico = modello.pezzi.length === 1, t = unico ? modello.schedaTutto : null;
   return { nome: p.nome, funzione: p.funzione || '', mm, cm3: p.cm3, nota: null, nomi: [], scheda: schedaDi(p.nome), suoi: !!modello.suoi, parti: t?.parti || [], attrezzi: t?.attrezzi || '', unico };
 }
@@ -2004,7 +2049,7 @@ function rifaiVista() {
   inquadraBanco(guida ? 0 : obiettivo.esploso);
 }
 new ResizeObserver(() => {  // i suggerimenti stanno sopra la scheda (o la guida), qualunque sia la sua altezza
-  const alto = Math.max($('#scheda').offsetHeight, $('#guida').offsetHeight);
+  const alto = Math.max($('#scheda').offsetHeight, $('#guida').offsetHeight, $('#righello').offsetHeight);
   document.body.style.setProperty('--sopra', alto ? `${alto + 8}px` : '0px'); spazio = null;
   document.body.style.setProperty('--accanto', alto && schedaDiLato() ? `${$('#pannelli').offsetWidth + 14}px` : '0px');
   const posto = !schedaDiLato() ? alto : innerWidth < 1100 && alto ? 999 : 0;  // di fianco conta solo se c'è, non quanto è alta
@@ -2172,6 +2217,7 @@ function finisciTrascina() {
   return true;
 }
 function posaPezzo(pz, dove, origine, soloGirato = false) {  // lasciato lì: ci resta, o scatta al suo posto se è vicino
+  if (pesi) { pz.posto.copy(dove); pz.aPosto = false; return; }  // col peso: cade
   pz.posto.copy(dove).sub(spostamentoEsploso(pz, new THREE.Vector3()));
   // girato o ingrandito senza spostarlo: resta com'è (vicino al suo posto, se no, tornerebbe dritto da solo)
   const spostato = dove.distanceTo(origine) > Math.max(pz.raggio * 0.08, 0.01);
@@ -2184,6 +2230,7 @@ function posaPezzo(pz, dove, origine, soloGirato = false) {  // lasciato lì: ci
 }
 // il contorno del posto giusto: compare quando si sposta un pezzo che non è al suo posto, e si accende quando ci si è vicini
 function mostraFantasma(pz) {
+  if (pesi) return;
   togliFantasma();
   if (pz.aggiunto || !(puzzle || !pz.aPosto)) return;
   fantasma = pz.parti.linee ? new THREE.LineSegments(pz.parti.linee.geometry, materialeFantasma)
@@ -2217,6 +2264,7 @@ function bordoTrascina(dt) {
 // ↶ Annulla: prima di ogni mossa si ricorda com'erano i pezzi toccati (fino a 40 mosse)
 const fotoPezzo = (pz) => ({ pz, posto: pz.posto.clone(), rot: pz.rot.clone(), s: pz.s, nascosto: pz.nascosto, aPosto: pz.aPosto });
 function ricorda(pezzi = [scelto], extra = {}) {
+  if (pesi) return;  // ↶ riporta a com'era prima di farli cadere
   const stati = pezzi.filter(Boolean).map(fotoPezzo);
   if (!stati.length && !extra.nuovo) return;
   storia.push({ stati, puzzle, soloUno, ...extra }); ultimaMossa = performance.now();
@@ -2234,7 +2282,7 @@ function annulla() {
   let passo;
   while ((passo = storia.pop()) && !ancoraValido(passo)) dimentica(passo);
   if (!passo) { aggiornaAnnulla(); return; }
-  posaTutto();
+  senzaPeso(); posaTutto();
   if (trascinato && !trascinato.mano) { trascinato = null; togliFantasma(); }
   if (passo.taglio) {
     annullaTaglio(passo.taglio);
@@ -2291,7 +2339,7 @@ function vicinoAlPosto(pz, posto = pz.posto) {
   return Math.hypot(a.x - b.x, a.y - b.y) < soglia;
 }
 function controllaScatto(pz) {  // vicino al suo posto: ci scatta da solo, dritto e della sua misura
-  if (pz.aggiunto) return;
+  if (pz.aggiunto || pesi) return;
   banco.updateMatrixWorld(true);
   if (!vicinoAlPosto(pz)) { pz.aPosto = false; return; }
   const era = pz.aPosto;
@@ -2311,7 +2359,7 @@ function controllaScatto(pz) {  // vicino al suo posto: ci scatta da solo, dritt
 function smonta() {  // tutti i pezzi sparsi attorno, un po' girati: da rimontare
   const originali = pezziBanco.filter((p) => !p.aggiunto);
   if (originali.length < 2) { suggerisci('È un pezzo solo: 🪄 Dividi trova da sola dove si stacca, poi lo smonti.', 6); return; }
-  chiudiGuida();
+  chiudiGuida(); senzaPeso();
   if (fila) impostaFila(false);
   ricorda([...pezziBanco]);
   obiettivo.esploso = 0; puzzle = true; scegli(null); soloUno = null;
@@ -2326,7 +2374,7 @@ function smonta() {  // tutti i pezzi sparsi attorno, un po' girati: da rimontar
   suggerisci(`🔧 Smontato in ${originali.length} pezzi. Trascinali al loro posto (vicino, scattano da soli): rimontalo!`, 8);
 }
 function rimonta() {
-  chiudiGuida();
+  chiudiGuida(); senzaPeso();
   if (fila) impostaFila(false);  // dalla fila i pezzi volano di nuovo al loro posto
   if (pezziBanco.some((p) => !p.aggiunto && (!p.aPosto || p.nascosto))) ricorda([...pezziBanco]);
   for (const pz of pezziBanco) if (!pz.aggiunto) { pz.posto.copy(pz.casa); pz.rot.identity(); pz.s = 1; pz.aPosto = true; pz.nascosto = false; }
@@ -2335,7 +2383,7 @@ function rimonta() {
   scegli(scelto); aggiornaTasti();
 }
 function vistaEsplosa(si = obiettivo.esploso < 0.5) {
-  chiudiGuida();
+  chiudiGuida(); if (pesi) rimonta();
   if (fila) impostaFila(false);
   if (si && puzzle) rimonta();
   obiettivo.esploso = si ? 1 : 0;
@@ -2347,6 +2395,7 @@ function vistaEsplosa(si = obiettivo.esploso < 0.5) {
 // su uno schermo largo si allontana quanto serve)
 let vistaAdattata = false;
 function inquadraBanco(esploso = obiettivo.esploso) {
+  if (pesi) { inquadraLastra(); return; }  // con il peso i pezzi stanno sul banco: si inquadra lui
   if (!ingrandibile() || !pezziBanco.some((p) => !p.nascosto)) return;
   const prima = stato.esploso, posa = posaFigura(obiettivo), g = guida;
   stato.esploso = esploso;  // dove saranno, non dove sono adesso. Passo passo: quelli già tolti e il prossimo
@@ -2708,7 +2757,7 @@ function applicaTagliSalvati(tagli = tagliDelModello()) {  // aprendo il modello
 function impostaTaglio(si = !taglio) {
   if (si && vista !== 'banco') apriBanco();
   taglio = si && vista === 'banco';
-  if (taglio) chiudiGuida();
+  if (taglio) { chiudiGuida(); senzaPeso(); impostaMisura(false); }
   if (!taglio && lama) { lama = null; disegnaLama(); }
   segna('#k-taglia', taglio);
   $('#scheda [data-a="taglia"]')?.classList.toggle('attivo', taglio);
@@ -2783,6 +2832,7 @@ function dividiDaSola(solo = null) {
   setTimeout(() => { if (vista === 'banco' && modello) dividiOra(solo && pezziBanco.includes(solo) ? solo : null); }, 60);
 }
 function dividiOra(solo) {
+  senzaPeso();
   const suoi = pezziBanco.filter((p) => !p.aggiunto && p.fonte === 'base' && (!solo || p === solo) && triangoli(p.geo) <= TROPPO_FITTO).sort((a, b) => areaDi(b.geo) - areaDi(a.geo));
   const prima = modello.pezzi.slice(), tagliPrima = tagliDelModello(), salvati = tagliPrima.slice(), inizio = performance.now(), via = [], fatti = [];
   let posti = Math.min(MAX_BANCO - pezziBanco.length, MAX_PEZZI_TAGLIATI - modello.pezzi.length, solo ? 12 : Math.max(4, 14 - suoi.length));
@@ -2881,12 +2931,16 @@ $('#b-altro').onclick = () => ($('#foglio-altro').hidden ? apriFoglio('#foglio-a
 $('#foglio-altro').addEventListener('click', (e) => { if (e.target.closest('.tessera') && !e.target.closest('#b-stile')) setTimeout(chiudiFogli, 150); });
 
 function mostraElencoPezzi() {
-  const el = $('#elenco-pezzi'), pulisci = (s) => String(s).replace(/[<&>"]/g, '');
-  el.innerHTML = pezziBanco.map((pz, i) => `<li data-i="${i}" class="${pz === scelto ? 'scelto' : ''}">
+  const el = $('#elenco-pezzi'), pulisci = (s) => String(s).replace(/[<&>"]/g, ''), semplice = (s) => String(s).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+  const cerca = semplice($('#k-cerca').value).trim(), va = (pz) => !cerca || cerca.split(/\s+/).every((p) => semplice(`${pz.nome} ${datiDi(pz).funzione || ''}`).includes(p));
+  $('#k-cerca').hidden = pezziBanco.length < 6 && !cerca; segna('#k-insieme', insieme); $('#k-insieme').hidden = pezziBanco.length < 2;
+  el.innerHTML = pezziBanco.map((pz, i) => (va(pz) ? `<li data-i="${i}" class="${pz === scelto ? 'scelto' : ''}">
       <button class="nome">${pz.aggiunto ? '➕ ' : ''}${pulisci(pz.nome)}${puzzle && !pz.aggiunto ? (pz.aPosto ? ' <em>✓</em>' : ' <em>da rimontare</em>') : ''}${(datiDi(pz).funzione && `<small>${pulisci(datiDi(pz).funzione)}</small>`) || ''}</button>
-      <button class="occhio" title="Mostra / nascondi">${pz.nascosto ? '🚫' : '👁'}</button></li>`).join('')
-    || '<li class="vuoto">Nessun pezzo sul banco.</li>';
+      <button class="occhio" title="Mostra / nascondi">${pz.nascosto ? '🚫' : '👁'}</button></li>` : '')).join('')
+    || `<li class="vuoto">${cerca ? 'Nessun pezzo si chiama così.' : 'Nessun pezzo sul banco.'}</li>`;
 }
+$('#k-cerca').oninput = () => mostraElencoPezzi();
+$('#elenco-pezzi').addEventListener('pointerover', (e) => { const li = e.target.closest('li[data-i]'), pz = li && pezziBanco[Number(li.dataset.i)]; if (pz && !pz.nascosto) pz.luce = 1; });  // si accende sul modello
 $('#elenco-pezzi').addEventListener('click', (e) => {
   const li = e.target.closest('li[data-i]'), pz = li && pezziBanco[Number(li.dataset.i)];
   if (!pz) return;
@@ -3108,7 +3162,13 @@ $('#k-passo').onclick = () => (guida ? chiudiGuida(true) : apriGuida());
 $('#k-dividi').onclick = () => dividiDaSola();
 $('#k-fila').onclick = () => impostaFila();
 $('#k-taglia').onclick = () => impostaTaglio();
-$('#k-elenco').onclick = () => { mostraElencoPezzi(); apriFoglio('#foglio-pezzi'); };
+$('#k-elenco').onclick = () => { $('#k-cerca').value = ''; mostraElencoPezzi(); apriFoglio('#foglio-pezzi'); };
+$('#k-peso').onclick = () => (pesi ? rimonta() : impostaPeso(true));
+$('#k-insieme').onclick = () => { impostaInsieme(!insieme); mostraElencoPezzi(); };
+$('#z-misura').onclick = () => impostaMisura(!misurando);
+$('#r-fine').onclick = () => impostaMisura(false);
+$('#r-togli').onclick = () => { metroPrimo = null; metro.svuota(); };
+$('#r-alto').onchange = (e) => { const v = Number(String(e.target.value).replace(',', '.')); if (v > 0) dimmiGrande(v * 10, 'y'); };
 $('#k-aggiungi').onclick = () => mostraAggiungi();
 $('#k-salva').onclick = () => mostraSalva();
 $('#k-fine').onclick = () => chiudiBanco();
@@ -3138,6 +3198,7 @@ tela.addEventListener('pointerdown', (e) => {
     if (dita.size === 1) { lama = { x0: e.clientX, y0: e.clientY, x1: e.clientX, y1: e.clientY }; disegnaLama(); return; }
     if (lama) { lama = null; disegnaLama(); }
   }
+  if (misurando && metroGiu(e)) return;
   if (dita.size === 2) {
     if (filaTocco) { filaTocco = null; filaCentro = Math.round(filaCentro); dispostaFila(); }  // due dita: si ingrandisce
     if (trascinato && !trascinato.mano) { iniziaManeggio(); return; }
@@ -3155,7 +3216,7 @@ tela.addEventListener('pointerdown', (e) => {
     const pz = pezzoSotto(e.clientX, e.clientY);
     inizioTocco.pezzo = pz;
     if (doppio && pz) { inquadraPezzo(pz); return; }
-    if (pz) { iniziaTrascina(pz, e.clientX, e.clientY, false, inizioTocco.destro ? 'ruota' : modoDito); return; }
+    if (pz && !insieme) { iniziaTrascina(pz, e.clientX, e.clientY, false, inizioTocco.destro ? 'ruota' : modoDito); return; }
   }
   if (doppio) zoomVerso(obiettivo.zoom > 1.6 ? 1 : 2.5, obiettivo.zoom > 1.6 ? null : e.clientX, obiettivo.zoom > 1.6 ? null : e.clientY);
 });
@@ -3163,6 +3224,7 @@ tela.addEventListener('pointermove', (e) => {
   const prima = dita.get(e.pointerId);
   if (!prima) { if (!dita.size && e.pointerType === 'mouse') sottoIlMouse(e); return; }
   dita.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  if (metroDito) { metroMuovi(e); return; }
   if (vista === 'parete') return;
   if (lama) { if (dita.size === 1) { lama.x1 = e.clientX; lama.y1 = e.clientY; disegnaLama(); } return; }
   if (dita.size === 1) {
@@ -3192,6 +3254,7 @@ tela.addEventListener('pointermove', (e) => {
   }
 });
 ['pointerup', 'pointercancel'].forEach((tipo) => tela.addEventListener(tipo, (e) => {
+  if (metroDito && dita.has(e.pointerId)) { dita.delete(e.pointerId); inizioTocco = null; metroSu(e, tipo === 'pointerup'); return; }
   if (lama && dita.has(e.pointerId)) {  // il dito del coltello si alza: il taglio
     const l = { ...lama, x1: e.clientX, y1: e.clientY };
     lama = null; disegnaLama();
@@ -3239,6 +3302,7 @@ function sottoIlMouse(e) {
   const t = performance.now();
   if (t - ultimoSotto < 50) return;
   ultimoSotto = t;
+  if (misurando) { tela.style.cursor = 'crosshair'; if (metroPrimo) { const q = puntoVicino(e.clientX, e.clientY); if (q) metro.segna(metroPrimo, q); } return; }
   const pz = vista === 'banco' && !taglio ? pezzoSottoMano(e.clientX, e.clientY) : null;
   tela.style.cursor = pz ? 'grab' : '';
   nomeInVolo(pz, e.clientX, e.clientY);
@@ -3253,6 +3317,286 @@ tela.addEventListener('wheel', (e) => {
   }
   zoomVerso(obiettivo.zoom * Math.exp(-e.deltaY * 0.0015), e.clientX, e.clientY);
 }, { passive: false });
+
+// --- 📏 Il metro (righello.js) -------------------------------------------------------------------------------------------
+// Due punti sul modello: col mouse o col dito si toccano (o si trascina da uno all'altro) e il punto va da solo sugli angoli;
+// con le mani è la distanza tra pollice e indice, o tra le due mani, e a mani ferme la misura resta lì. Chi non conosce le
+// misure vere del suo modello gli dice quanto è alto («è alto 30 centimetri»), e da lì tornano tutte
+let misurando = false, metroDito = null, metroPrimo = null, metroMano = null;
+const grandezzeDette = () => { try { return JSON.parse(leggiL('ologramma_grandezze') || '{}'); } catch { return {}; } };
+const mmPerUnita = () => (modello ? modello.mmDetti || (modello.tipo === 'stl' || modello.mm || modello.componenti ? 1 : 0) : 0);  // quanti millimetri vale una misura del file
+const mmPerMisura = () => (modello?.fattore ? mmPerUnita() / modello.fattore : 0);
+const metro = righello({ figura, camera, scala: mmPerMisura, pixel: (p) => (renderer.xr.isPresenting ? camera.position.distanceTo(p) * 0.0016 : metriPerPixel(p)) });
+function puntoVicino(x, y, largo = 0.3) {  // il punto della superficie sotto x, y; se si è appena fuori, quello del bordo più vicino
+  const r = versoSchermo(x, y).ray; let buono = null, dB = Infinity, riserva = null, dR = largo * largo;
+  const guarda = (sup, o, quanti) => {
+    const pos = sup?.geometry.getAttribute('position')?.array; if (!pos) return;
+    sup.updateWorldMatrix(true, false); raggioMano.copy(r).applyMatrix4(inversa.copy(sup.matrixWorld).invert());
+    const passo = Math.max(1, Math.floor(pos.length / 3 / quanti)) * 3, k = o ? o.scale.x : 1;
+    for (let i = 0; i < pos.length; i += passo) {
+      const d = raggioMano.distanceSqToPoint(puntoMano.fromArray(pos, i)) * k * k; if (d > dR && d > 0.0009) continue;
+      const lungo = puntoMano.distanceTo(raggioMano.origin) * k;
+      if (d < 0.0009) { if (lungo < dB) { dB = lungo; buono = { o, p: puntoMano.clone() }; } } else if (d < dR) { dR = d; riserva = { o, p: puntoMano.clone() }; }
+    }
+  };
+  if (vista === 'banco') { for (const pz of pezziBanco) if (!pz.nascosto) guarda(pz.parti.sup, pz.gruppo, Math.max(400, 9000 / pezziBanco.length)); } else guarda(disegno.sup, null, 9000);
+  return buono || riserva;
+}
+function puntoPreciso(x, y) {  // quello vero, sul triangolo; e se c'è un angolo a un passo, l'angolo
+  const r = versoSchermo(x, y); let h = null, pz = null;
+  const prova = (m, p) => { const c = m && r.intersectObject(m, false)[0]; if (c && (!h || c.distance < h.distance)) { h = c; pz = p; } };
+  if (vista === 'banco') { banco.updateMatrixWorld(true); for (const p of pezziBanco) if (!p.nascosto) prova(p.parti.pelle, p); } else prova(disegno.pelle, null);
+  if (!h) return puntoVicino(x, y, 0.12);
+  const pos = h.object.geometry.getAttribute('position'), scelto3 = new THREE.Vector3(); let dMin = TELEFONO ? 26 : 14, trovato = false;
+  for (const i of [h.face.a, h.face.b, h.face.c]) {
+    const v = new THREE.Vector3().fromBufferAttribute(pos, i), s = sulloSchermo(h.object.localToWorld(v.clone())), d = Math.hypot(s.x - x, s.y - y);
+    if (d < dMin) { dMin = d; scelto3.copy(v); trovato = true; }
+  }
+  return { o: pz?.gruppo || null, p: trovato ? scelto3 : h.object.worldToLocal(h.point.clone()) };
+}
+// passando dal modello intero ai pezzi (e ritorno) ogni capo resta attaccato al suo punto, sul pezzo che lo tocca
+const triangolo = new THREE.Triangle(), vicinoLi = new THREE.Vector3();
+function lontanoDa(geo, p, dMax) {
+  const v = geo.getAttribute('position').array, ix = geo.index?.array, n = ix ? ix.length : v.length / 3; let d = dMax;
+  for (let i = 0; i + 2 < n; i += 3) {
+    const a = (ix ? ix[i] : i) * 3, b = (ix ? ix[i + 1] : i + 1) * 3, c = (ix ? ix[i + 2] : i + 2) * 3;
+    if (Math.min(v[a], v[b], v[c]) > p.x + d || Math.max(v[a], v[b], v[c]) < p.x - d || Math.min(v[a + 1], v[b + 1], v[c + 1]) > p.y + d || Math.max(v[a + 1], v[b + 1], v[c + 1]) < p.y - d
+      || Math.min(v[a + 2], v[b + 2], v[c + 2]) > p.z + d || Math.max(v[a + 2], v[b + 2], v[c + 2]) < p.z - d) continue;
+    triangolo.a.fromArray(v, a); triangolo.b.fromArray(v, b); triangolo.c.fromArray(v, c);
+    d = Math.min(d, triangolo.closestPointToPoint(p, vicinoLi).distanceTo(p));
+  }
+  return d;
+}
+function capoSulPezzo(e) {
+  if (!e || e.o) return e;
+  let meglio = null, dMin = 0.03;
+  for (const pz of pezziBanco) {
+    const p = e.p.clone().sub(pz.casa), d = pz.geo.boundingBox.distanceToPoint(p) < dMin ? lontanoDa(pz.geo, p, dMin) : dMin;
+    if (d < dMin) { dMin = d; meglio = { o: pz.gruppo, p }; }
+  }
+  return meglio;
+}
+function capoSulModello(e) {
+  const pz = e?.o && pezziBanco.find((z) => z.gruppo === e.o);
+  return !pz ? e : pz.aggiunto ? null : { o: null, p: e.p.clone().add(pz.casa) };
+}
+function diceMetro() {
+  $('#r-dice').textContent = maniAccese ? 'Metti il modello tra pollice e indice, o tra le due mani: a mani ferme la misura resta.'
+    : metroPrimo ? 'Adesso il secondo punto.' : `Tocca due punti del modello, o trascina da uno all'altro.`;
+  const mm = modello?.geometria && mmPerMisura() ? modello.geometria.boundingBox.getSize(new THREE.Vector3()).y * mmPerMisura() : 0;
+  if (document.activeElement !== $('#r-alto')) $('#r-alto').value = mm ? String(Math.round(mm) / 10) : '';
+  $('#r-alto').placeholder = mm ? '' : '?';
+}
+function impostaMisura(si = !misurando) {
+  if (si === misurando) return;
+  if (si) {
+    if (!modello || robot || indossa) { suggerisci('📏 Il metro funziona sul modello: prima torna a lui.', 4); return; }
+    if (vista === 'parete' || vista === 'pezzo') tornaIntero();
+    if (taglio) impostaTaglio(false); if (fila) impostaFila(false);
+    chiudiGuida(); posaTutto(); if (vista === 'banco') scegli(null);
+    modello.geometria.computeBoundingBox(); fermaGiro();
+  }
+  misurando = si; metroPrimo = null; metroDito = null; metroMano = null; metro.lascia();
+  $('#righello').hidden = !si; if (!si) tela.style.cursor = ''; else diceMetro();
+  aggiornaTasti();
+}
+function fermaMisura() {
+  const m = metro.ferma(); metroPrimo = null;
+  if (m) { vibra(18); if (!mmPerMisura()) { suggerisci('Per avere i centimetri dimmi quanto è alto davvero, qui sotto o a voce: «è alto 30 centimetri».', 8); if (matchMedia('(pointer: fine)').matches) $('#r-alto').focus?.({ preventScroll: true }); } }
+  if (misurando) diceMetro();
+  return m;
+}
+function dimmiGrande(mm, lato = 'y') {  // «è alto trenta centimetri»: da qui tutte le altre misure
+  if (!modello || !(mm > 0.05 && mm < 1e8)) { suggerisci('Dimmelo così: «è alto 30 centimetri».', 4); return; }
+  modello.geometria.computeBoundingBox();
+  const s = modello.geometria.boundingBox.getSize(new THREE.Vector3()), v = lato === 'x' ? s.x : lato === 'lungo' ? Math.max(s.x, s.z) : s.y;
+  modello.mmDetti = mm * modello.fattore / Math.max(v, 1e-6);
+  for (const p of modello.pezzi) delete p.cm3;
+  if (modello.sorgente?.url) { const d = grandezzeDette(); d[modello.sorgente.url] = modello.mmDetti; const k = Object.keys(d); if (k.length > 60) delete d[k[0]]; salvaL('ologramma_grandezze', JSON.stringify(d)); }
+  if (scelto) riempiScheda(scelto); if (misurando) diceMetro();
+  const t = s.multiplyScalar(mmPerMisura()); suggerisci(`📐 Va bene: è ${formatoMm(t.x)} × ${formatoMm(t.z)}, alto ${formatoMm(t.y)}.`, 6);
+}
+function metroGiu(e) {  // il dito (o il mouse) scende: vero se ha preso un punto
+  if (dita.size > 1) { if (metroDito) { metroDito = null; metroPrimo = null; metro.lascia(); diceMetro(); } return false; }
+  if (e.button === 2) return false;
+  const q = puntoPreciso(e.clientX, e.clientY); if (!q) return false;
+  const secondo = !!metroPrimo; metroPrimo ||= q; metro.segna(metroPrimo, q); vibra(8);
+  metroDito = { x: e.clientX, y: e.clientY, secondo, mosso: false, q }; return true;
+}
+function metroMuovi(e) {
+  const d = metroDito; if (Math.hypot(e.clientX - d.x, e.clientY - d.y) > 9) d.mosso = true;
+  const q = d.mosso && puntoVicino(e.clientX, e.clientY); if (q) { d.q = q; metro.segna(metroPrimo, q); }
+}
+function metroSu(e, bene) {
+  const d = metroDito; metroDito = null;
+  if (!bene) { metroPrimo = null; metro.lascia(); }
+  else if (d.mosso || d.secondo) { metro.segna(metroPrimo, puntoPreciso(e.clientX, e.clientY) || d.q); fermaMisura(); }
+  diceMetro();
+}
+function metroConLeMani(mani, t) {
+  const m = mani[0], capo = (x) => (x.pinza ? x.puntoPinza : x.p[8]);
+  if (!m || (mani.length < 2 && m.gesto === 'Closed_Fist')) { if (metroMano) { metro.lascia(); metroMano = null; } return; }
+  const due = mani.length > 1, P = due ? [capo(mani[0]), capo(mani[1])].sort((a, b) => a.x - b.x) : [m.p[4], m.p[8]], w = metroMano;
+  if (!w || w.due !== due) { metroMano = { due, P: P.map((p) => ({ ...p })), da: t, qui: P.map((p) => ({ ...p })), fatta: false }; return; }
+  w.P.forEach((p, i) => { p.x += (P[i].x - p.x) * 0.45; p.y += (P[i].y - p.y) * 0.45; });
+  const lontano = Math.max(...w.P.map((p, i) => Math.hypot(p.x - w.qui[i].x, p.y - w.qui[i].y)));
+  if (w.fatta) { if (lontano < 46) return; w.fatta = false; }
+  if (lontano > 9) { w.da = t; w.qui = w.P.map((p) => ({ ...p })); }
+  const [a, b] = w.P.map((p) => puntoVicino(p.x, p.y, 0.34)), v = metro.viva;
+  if (!a || !b) { metro.lascia(); w.da = t; return; }
+  // i punti della superficie sono tanti ma non infiniti: passando da uno all'altro si scivola, senza scatti
+  const morbido = (prima, ora) => { if (prima && prima.o === ora.o && prima.p.distanceTo(ora.p) < 0.25) ora.p.lerp(prima.p, 0.5); return ora; };
+  const x = metro.segna(morbido(v?.a, a), morbido(v?.b, b));
+  $('#gesto').textContent = '';
+  if (t - w.da > 1000 && x && metro.distanza(x) !== null) { fermaMisura(); w.fatta = true; w.qui = w.P.map((p) => ({ ...p })); }
+}
+
+// --- ⚖️ Il peso dei pezzi (peso.js) ---------------------------------------------------------------------------------------
+// I pezzi cadono sul banco, rotolano, si appoggiano; si prendono (mouse, dito, mano), si spingono tra loro e si lanciano.
+// «Rimonta» li rimette insieme, ↶ torna a com'erano prima; senza peso restano dove sono, sospesi
+let pesi = null, ultimoColpo = 0;
+const lastra = (() => {  // il banco di lavoro: una lastra scura e trasparente col bordo di luce, e sotto ogni pezzo la sua ombra
+  const g = new THREE.Group(); g.visible = false; figura.add(g);
+  const piano = new THREE.Mesh(new THREE.BoxGeometry(2, 0.04, 2), new THREE.MeshBasicMaterial({ color: 0x0c2a3d, transparent: true, opacity: 0, depthWrite: false })); piano.position.y = -0.0215; piano.renderOrder = -4;
+  const luceBordo = [0.009, 0.036].map((_, i) => new THREE.MeshBasicMaterial({ color: 0x59b8ff, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, userData: { o: i ? 0.13 : 0.95 } }));
+  const lati = []; for (const [i, m] of luceBordo.entries()) for (let k = 0; k < 4; k++) { const b = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), m); b.renderOrder = -3; b.userData = { k, s: i ? 0.036 : 0.009 }; lati.push(b); g.add(b); }
+  const t = document.createElement('canvas'); t.width = t.height = 64; const c = t.getContext('2d'), sf = c.createRadialGradient(32, 32, 2, 32, 32, 31);
+  sf.addColorStop(0, 'rgba(255,255,255,1)'); sf.addColorStop(0.55, 'rgba(255,255,255,.62)'); sf.addColorStop(1, 'rgba(255,255,255,0)'); c.fillStyle = sf; c.fillRect(0, 0, 64, 64);
+  const tondo = new THREE.CanvasTexture(t), quadro = new THREE.PlaneGeometry(2, 2).rotateX(-Math.PI / 2), macchie = [];
+  g.add(piano);
+  let luce = 0, voluta = 0, misure = [1.6, 1];
+  return {
+    gruppo: g, get misure() { return misure; },
+    mostra(si) { voluta = si ? 1 : 0; if (si) g.visible = true; },
+    grande(x, z) {
+      misure = [x, z]; piano.scale.set(x, 1, z);
+      for (const b of lati) { const { k, s } = b.userData; b.scale.set(k < 2 ? x * 2 + s : s, s, k < 2 ? s : z * 2 - s); b.position.set(k < 2 ? 0 : k === 2 ? x : -x, 0, k < 2 ? (k ? z : -z) : 0); }
+    },
+    anima(dt, corpi) {
+      luce += (voluta - luce) * Math.min(1, dt * 6); if (luce < 0.01 && !voluta) { g.visible = false; return; }
+      piano.material.opacity = 0.62 * luce; for (const m of luceBordo) m.opacity = m.userData.o * luce;
+      const solidi = !!STILI[stile].dipinta;  // i pezzi a colori fanno ombra; quelli di luce la luce la mandano sul banco
+      corpi.forEach((k, i) => {
+        const m = macchie[i] ||= (() => { const x = new THREE.Mesh(quadro, new THREE.MeshBasicMaterial({ map: tondo, transparent: true, depthWrite: false })); x.renderOrder = -2; g.add(x); return x; })();
+        let x0 = 9, x1 = -9, z0 = 9, z1 = -9; for (let j = 0; j < k.mondo.length; j += 3) { x0 = Math.min(x0, k.mondo[j]); x1 = Math.max(x1, k.mondo[j]); z0 = Math.min(z0, k.mondo[j + 2]); z1 = Math.max(z1, k.mondo[j + 2]); }
+        const su = Math.max(0, k.giu), largo = 1.15 + su * 0.5; m.visible = su < 1.6;
+        m.position.set((x0 + x1) / 2, 0.003, (z0 + z1) / 2); m.scale.set(Math.max(x1 - x0, 0.04) / 2 * largo + 0.03, 1, Math.max(z1 - z0, 0.04) / 2 * largo + 0.03);
+        m.material.color.set(solidi ? '#000308' : STILI[stile].anelli[0]); m.material.blending = solidi ? THREE.NormalBlending : THREE.AdditiveBlending;
+        m.material.opacity = luce * (solidi ? 0.7 : 0.26) * Math.exp(-su * 2.4);
+      });
+      for (let i = corpi.length; i < macchie.length; i++) macchie[i].visible = false;
+    },
+  };
+})();
+const senzaPeso = () => { if (pesi) impostaPeso(false); };
+function entraNelPeso(pz, spinta = 0) {
+  let v = [0, 0, 0], w = [0, 0, 0];
+  if (spinta) {  // montati: prima si staccano un po', ognuno dalla sua parte, e poi cadono
+    tmpD.copy(pz.fuori && pz.fuori.length() > 0.02 ? pz.fuori : tmpB.copy(pz.casa).sub(centroBanco)); if (tmpD.length() < 0.02) tmpD.set(Math.random() - 0.5, 0.2, Math.random() - 0.5);
+    tmpD.normalize().multiplyScalar(spinta); v = [tmpD.x, Math.max(tmpD.y, 0) * 0.7 + 0.45, tmpD.z]; w = [0, 0, 0].map(() => (Math.random() - 0.5) * 1.6);
+  }
+  pz.corpo = pesi.aggiungi({ pos: pz.geo.getAttribute('position').array, p: pz.gruppo.position.toArray(), q: pz.gruppo.quaternion.toArray(), scala: pz.s, v, w });
+  pz.posto.copy(pz.gruppo.position); pz.rot.copy(pz.gruppo.quaternion); pz.aPosto = false;
+}
+function impostaPeso(si = !pesi) {
+  if (!!si === !!pesi) return;
+  if (!si) {
+    for (const pz of pezziBanco) { if (pz.corpo && !pz.nascosto) { pz.posto.copy(pz.gruppo.position); pz.rot.copy(pz.gruppo.quaternion); } pz.corpo = null; }
+    pesi = null; aggiornaVisibilita(); aggiornaTasti(); return;
+  }
+  if (!modello) return;
+  if (robot) impostaRobot(false);
+  if (vista !== 'banco') { if (vista !== 'intero') tornaIntero(); apriBanco({ fermo: true }); }
+  chiudiGuida(); if (fila) impostaFila(false); if (taglio) impostaTaglio(false); posaTutto(); if (trascinato && !trascinato.mano) finisciTrascina(); togliFantasma();
+  const suoi = pezziBanco.filter((p) => !p.aggiunto && !p.nascosto), montato = suoi.length > 1 && stato.esploso < 0.3 && suoi.every((p) => p.aPosto);
+  ricorda([...pezziBanco]); puzzle = false; insieme = false; fermaGiro();
+  if (renderer.xr.isPresenting) lastra.grande(...lastra.misure); else lastra.grande(...(camera.aspect < 0.8 ? [0.95, 1.05] : [1.6, 1]));
+  pesi = bancoPesi({ largo: lastra.misure[0], fondo: lastra.misure[1] });
+  for (const pz of pezziBanco) if (!pz.nascosto) entraNelPeso(pz, montato ? 0.85 : 0);
+  stato.esploso = obiettivo.esploso = 0; scegli(null);
+  if (!renderer.xr.isPresenting) { drizza(0.36); inquadraLastra(); }
+  aggiornaVisibilita(); aggiornaTasti();
+  suggerisci(TELEFONO ? '⚖️ Adesso i pezzi pesano: prendili col dito, impilali, spingili, lanciali. 🧲 li rimonta, ↶ torna a prima.' : '⚖️ Adesso i pezzi pesano: prendili, impilali, spingili, lanciali. «Rimonta» li rimette insieme, ↶ torna a prima.', 8);
+}
+function inquadraLastra() {  // si vede tutto il banco, con un po' d'aria sopra
+  if (!ingrandibile()) return;
+  const posa = posaFigura(obiettivo), verso = base.pos.clone().sub(base.mira).normalize(), [x, z] = lastra.misure;
+  inquadraPalle([[-x, 0, -z], [x, 0, -z], [-x, 0, z], [x, 0, z], [0, 0.95, 0]].map((p) => {
+    const c = new THREE.Vector3(...p).applyQuaternion(posa.q).add(posa.p).multiplyScalar(mondo.scale.x).add(mondo.position).sub(base.mira);
+    return [c.dot(assi.destra), c.dot(assi.su), c.dot(verso), 0.05];
+  }));
+}
+const giuVero = new THREE.Vector3();
+function animaPeso(dt) {
+  for (const pz of pezziBanco) if (pz.nascosto) { if (pz.corpo) { pesi.togli(pz.corpo); pz.corpo = null; } } else if (!pz.corpo) { if (pz.aggiunto) pz.gruppo.position.copy(pz.posto); entraNelPeso(pz); }
+  for (const c of [...pesi.corpi]) if (!pezziBanco.some((p) => p.corpo === c)) pesi.togli(c);
+  const inMano = (pz) => pz.mano || pz.nelVisore || (trascinato?.pz === pz && trascinato.mosso);
+  for (const pz of pezziBanco) {
+    const c = pz.corpo; if (!c) continue;
+    pesi.misura(c, pz.s);
+    if (inMano(pz)) {
+      pesi.tieni(c, pz.gruppo.position.toArray(), pz.gruppo.quaternion.toArray(), dt);
+      if (c.giu < 0) { pz.gruppo.position.y -= c.giu; c.p[1] -= c.giu; }  // non passa attraverso il banco
+    } else if (c.tenuto) pesi.lascia(c);
+    else if (Math.abs(pz.rot.x - c.q[0]) + Math.abs(pz.rot.y - c.q[1]) + Math.abs(pz.rot.z - c.q[2]) + Math.abs(pz.rot.w - c.q[3]) > 1e-3) { c.q = pz.rot.toArray(); c.p[1] += pz.raggio * pz.s * 0.3; pesi.sveglia(); }  // girato dalla scheda
+  }
+  // tenuto in mano e inclinato, il banco pende davvero e i pezzi scivolano; se no il giù è quello del banco
+  giuVero.set(0, -1, 0); if (stato.sospeso > 0.5) { giuVero.applyQuaternion(banco.getWorldQuaternion(tmpQ).invert()); giuVero.y = Math.min(giuVero.y, -0.5); giuVero.normalize(); }
+  pesi.avanti(dt, giuVero.toArray());
+  if (pesi.colpi.some((x) => x.forza > 1.3) && performance.now() - ultimoColpo > 140) { ultimoColpo = performance.now(); vibra(6); }
+  for (const pz of pezziBanco) if (pz.corpo && !inMano(pz)) { pz.gruppo.position.fromArray(pz.corpo.p); pz.gruppo.quaternion.fromArray(pz.corpo.q); pz.posto.copy(pz.gruppo.position); pz.rot.copy(pz.gruppo.quaternion); }
+}
+
+// 🔒 I pezzi restano uniti: si gira e si sposta tutto il modello, senza staccarne uno per sbaglio
+let insieme = false;
+function impostaInsieme(si) {
+  if (si === insieme) return;
+  if (si) { posaTutto(); if (pesi) rimonta(); }
+  insieme = si; aggiornaTasti();
+  suggerisci(si ? '🔒 I pezzi restano uniti: muovi tutto il modello. «Sblocca» per staccarli di nuovo.' : '🔓 I pezzi si possono di nuovo staccare.', 4);
+}
+
+// --- 🔗 Il filo con il programma CAD ----------------------------------------------------------------------------------------
+// Il file aperto è stato salvato di nuovo dal suo programma: l'ologramma si aggiorna da solo, visto da dov'era, con i pezzi
+// spostati ancora spostati, e dice che cosa è cambiato. Ogni due secondi e mezzo si chiede al PC solo l'ora del file
+const filo = { data: 0, muto: false, occupato: false };
+async function controllaFilo() {
+  const url = modello?.sorgente?.url || '';
+  if (filo.muto || filo.occupato || !pcRaggiunto || !url.startsWith('/media/') || document.visibilityState !== 'visible' || trascinato || metroDito || vive.length || taglio || guida) return;
+  filo.occupato = true;
+  try {
+    const r = await fetch(`/api/cad/stato?${new URLSearchParams({ url })}`); if (r.status === 404) { filo.muto = r.headers.get('x-cad') !== '1'; return; }
+    const { data = 0 } = await r.json(); if (modello?.sorgente?.url !== url || !data) return;
+    if (filo.data && data !== filo.data && !(await aggiornaDalCad(data))) return;  // a metà scrittura: si riprova al prossimo giro
+    filo.data = data;
+  } catch { /* il PC non risponde: si riprova */ } finally { filo.occupato = false; }
+}
+setInterval(controllaFilo, 2500);
+async function aggiornaDalCad(data) {
+  const prima = modello, s = prima.sorgente, era = { ...obiettivo }, sulBanco = vista === 'banco', mio = scelto?.nome;
+  const lati = (p, m) => { p.geometria.computeBoundingBox(); return p.geometria.boundingBox.getSize(new THREE.Vector3()).divideScalar(m.fattore).toArray(); };
+  const vecchi = new Map(prima.pezzi.map((p) => [p.nome, { lati: lati(p, prima), n: triangoli(p.geometria), funzione: p.funzione }]));
+  const messi = new Map(sulBanco && !pesi ? pezziBanco.filter((p) => !p.aggiunto && (!p.aPosto || p.nascosto)).map((p) => [p.nome, { d: p.posto.clone().sub(p.casa), rot: p.rot.clone(), s: p.s, nascosto: p.nascosto, aPosto: p.aPosto }]) : []);
+  const inLista = modelli.find((m) => m.url === s.url); if (inLista) inLista.data = data;
+  if (!(await carica(s.url, s.tipo, s.nome, { banco: false, fresco: data }))) return false;
+  modello.oggetto = prima.oggetto; modello.funzione = prima.funzione; modello.schede = prima.schede; modello.schedaTutto = prima.schedaTutto;
+  if (sulBanco) apriBanco({ fermo: true });
+  Object.assign(obiettivo, era); for (const k of ['rx', 'ry', 'rz', 'sospeso', 'x', 'y', 'zoom', 'px', 'py', 'esploso']) stato[k] = era[k]; mostraZoom();
+  const nuovi = [], cambiati = [];
+  for (const p of modello.pezzi) {
+    const v = vecchi.get(p.nome); if (!v) { nuovi.push(p.nome); continue; }
+    p.funzione ||= v.funzione; vecchi.delete(p.nome);
+    const l = lati(p, modello), k = [0, 1, 2].reduce((m, i) => (Math.abs(l[i] - v.lati[i]) > Math.abs(l[m] - v.lati[m]) ? i : m), 0);
+    if (Math.abs(l[k] - v.lati[k]) > 0.002 * Math.max(l[k], v.lati[k])) cambiati.push(`«${p.nome}»${mmPerUnita() ? ` (${formatoMm(v.lati[k] * mmPerUnita())} → ${formatoMm(l[k] * mmPerUnita())})` : ''}`);
+    else if (Math.abs(triangoli(p.geometria) - v.n) > 0) cambiati.push(`«${p.nome}»`); else continue;
+    const pz = pezziBanco.find((x) => x.nome === p.nome); if (pz) { let n = 0; const lampo = setInterval(() => { pz.luce = 1; if (++n > 5) clearInterval(lampo); }, 350); }
+  }
+  for (const pz of pezziBanco) { const m = messi.get(pz.nome); if (m) { pz.posto.copy(pz.casa).add(m.d); pz.rot.copy(m.rot); pz.s = m.s; pz.nascosto = m.nascosto; pz.aPosto = m.aPosto; pz.gruppo.position.copy(pz.posto); pz.gruppo.quaternion.copy(pz.rot); } }
+  const ancora = pezziBanco.find((p) => p.nome === mio); if (ancora) scegli(ancora); aggiornaTasti();
+  const via = [...vecchi.keys()], dici = [cambiati.length && `cambia ${cambiati.slice(0, 3).join(', ')}${cambiati.length > 3 ? ` e altri ${cambiati.length - 3}` : ''}`, nuovi.length && `di nuovo c'è «${nuovi.slice(0, 2).join('», «')}»`, via.length && `non c'è più «${via.slice(0, 2).join('», «')}»`].filter(Boolean);
+  suggerisci(`🔗 Aggiornato dal tuo programma${dici.length ? `: ${dici.join('; ')}.` : '.'}`, 7);
+  return true;
+}
 
 // --- La fotocamera di sfondo ---------------------------------------------------------------------------------------
 const video = $('#video');
@@ -3415,6 +3759,10 @@ function ritagliaMano(c, mani, W, H) {
   c.globalAlpha = 1; c.globalCompositeOperation = 'source-in';  // dove c'è la sagoma, il video
   if (video.classList.contains('specchio')) { c.translate(W, 0); c.scale(-1, 1); }
   c.drawImage(video, (W - dw) / 2, (H - dh) / 2, dw, dh);
+  if (video.classList.contains('specchio')) { c.translate(W, 0); c.scale(-1, 1); }
+  // attorno, un filo di luce: si vede subito dov'è la mano, anche su uno sfondo confuso
+  c.globalCompositeOperation = 'destination-over'; c.globalAlpha = 0.85;
+  for (let k = 0; k < (TELEFONO ? 4 : 8); k++) { const a = k * Math.PI / (TELEFONO ? 2 : 4); c.drawImage(sagomaMano, 0, 0, largo * q, alto * q, x0 + Math.cos(a) * 1.8, y0 + Math.sin(a) * 1.8, largo, alto); }
   c.restore();
   return true;
 }
@@ -3427,7 +3775,7 @@ function disegnaMani(mani) {
   c.shadowColor = '#22d3ee'; c.shadowBlur = finestra ? 14 : 0;
   for (const m of mani) {
     const p = m.p;
-    c.strokeStyle = davanti ? 'rgba(103,232,249,.55)' : 'rgba(103,232,249,.8)'; c.lineWidth = davanti ? 1.6 : 2.5;
+    c.strokeStyle = davanti ? 'rgba(103,232,249,.22)' : 'rgba(103,232,249,.8)'; c.lineWidth = davanti ? 1.2 : 2.5;
     c.lineCap = 'round'; c.beginPath();
     for (const [i, j] of OSSA) { c.moveTo(p[i].x, p[i].y); c.lineTo(p[j].x, p[j].y); }
     c.stroke();
@@ -3540,6 +3888,7 @@ function suMani(risultato, quando = performance.now()) {  // quando: l'istante d
   if (!fanno.length && premiTasto(mani.find((m) => !m.pinza && m.gesto === 'Pointing_Up') || mani[0], adesso)) { segnaGesti('dito'); nomeInVolo(null); return; }
   if (robot) { aggiornaRobot(mani[0]); return; }
   if (indossa) { aggiornaIndossa(mani[0]); return; }
+  if (misurando) { metroConLeMani(mani, adesso); return; }
   if (vista === 'parete') { segnaGesti(presa >= 0 ? 'pezzo' : mani[0]?.gesto === 'Open_Palm' ? 'scorri' : ''); maniParete(mani[0], adesso); return; }
   if (prese) { segnaGesti(...fanno); lasciaMira(); tenuto.gesto = ''; $('#gesto').textContent = ''; return; }
   const m = mani[0];
@@ -3564,7 +3913,7 @@ function nelVerso(w) {
 // aprono nei suoi pezzi; due dita (o la mano intera, quando sono staccati) prendono un pezzo. Qui c'è solo che cosa succede
 const lettoreMani = lettoreGesti();
 let vive = [], due = null, ultimaMano = -1e9;
-const comandabile = () => !robot && !indossa && vista !== 'parete' && !renderer.xr.isPresenting;
+const comandabile = () => !misurando && !robot && !indossa && vista !== 'parete' && !renderer.xr.isPresenting;
 // dove sta andando il modello che le mani muovono (vedi scia in mani_lisce.js); con la fotocamera del telefono il video arriva
 // da più lontano, e si anticipa un po' di più
 const SEGUITI = ['rx', 'ry', 'rz', 'x', 'y', 'zoom', 'px', 'py', 'esploso'], sciaModello = scia();
@@ -3584,7 +3933,7 @@ function cerchioFigura() {  // dove sta la figura sullo schermo (r = 0: adesso l
   const g = vista !== 'pezzo' && modello?.geometria;
   if (g && !g.boundingSphere) g.computeBoundingSphere();
   centroVisto.copy(g ? g.boundingSphere.center : CENTRO_FIGURA);
-  const aperto = vista === 'banco' ? 1 + stato.esploso * 0.6 + (puzzle ? 0.5 : 0) : 1;
+  const aperto = vista === 'banco' ? 1 + stato.esploso * 0.6 + (puzzle || pesi ? 0.5 : 0) : 1;
   const r = (g ? Math.min(g.boundingSphere.radius, 1.3) : 0.9) * 0.88 * aperto * mondo.scale.x / metriPerPixel(figura.localToWorld(centroVisto)), c = sulloSchermo(centroVisto);
   return { x: c.x, y: c.y, r: comandabile() ? tra(r, 90, Math.min(innerWidth, innerHeight) * 0.42) : 0 };
 }
@@ -3632,6 +3981,7 @@ const intesa = capisciMani({
         return { tipo: 'ferma' };
       }
       if (!comandabile()) return { tipo: 'ferma' };
+      if (insieme) return null;  // 🔒 i pezzi restano uniti: due dita spostano tutto il modello
       // dal modello intero: si pizzica un pezzo e lo si sfila, senza aprire niente prima
       if (vista === 'intero' && modello?.pezzi.length > 1 && figuraSotto(P)) apriBanco({ fermo: true });
       const pz = vista === 'banco' ? pezzoSottoMano(P.x, P.y) : null;
@@ -3640,7 +3990,7 @@ const intesa = capisciMani({
     },
     afferra(h) {  // la mano chiusa: tutta la figura, o il pezzo che ha sotto quando i pezzi sono staccati
       if (!comandabile() || fila) return { tipo: 'ferma' };
-      if (vista !== 'banco' || !(puzzle || stato.esploso > 0.4 || pezziBanco.some((p) => !p.aPosto))) return null;
+      if (insieme || vista !== 'banco' || !(puzzle || stato.esploso > 0.4 || pezziBanco.some((p) => !p.aPosto))) return null;
       const pz = pezzoSottoMano(h.palmo.x, h.palmo.y);
       return pz ? prendiInMano(h, pz) : null;
     },
@@ -3650,7 +4000,7 @@ const intesa = capisciMani({
   },
 });
 const segnoVista = () => { const { rx, ry, rz, sospeso, x, y, zoom, px, py, esploso } = obiettivo; return { rx, ry, rz, sospeso, x, y, zoom, px, py, esploso }; };
-const siPuoAprire = () => (vista === 'banco' ? !puzzle && pezziBanco.filter((p) => !p.aggiunto && !p.nascosto).length > 1 : vista === 'intero' && modello?.pezzi.length > 1 && !obiettivo.sciame);
+const siPuoAprire = () => !pesi && !insieme && (vista === 'banco' ? !puzzle && pezziBanco.filter((p) => !p.aggiunto && !p.nascosto).length > 1 : vista === 'intero' && modello?.pezzi.length > 1 && !obiettivo.sciame);
 function prontoAdAprire() { if (vista !== 'banco') apriBanco({ fermo: true }); chiudiGuida(); }
 function apriFino(quanto) {
   const era = obiettivo.esploso > 0.5;
@@ -3814,7 +4164,7 @@ function comandoPezzo(id, d) {
 }
 function togliPezzi(q) {  // «toglilo»: esce dalla sua strada e si posa lì accanto
   if (guida) { toccato(q[0]); return; }
-  posaTutto();
+  posaTutto(); senzaPeso();
   if (q[0].aggiunto) { scegli(q[0]); attrezzo('togli'); return; }
   const via = new THREE.Vector3(); q = q.filter((p) => p.aPosto || p.nascosto); if (!q.length) return;
   ricorda(q);
@@ -3828,7 +4178,7 @@ function togliPezzi(q) {  // «toglilo»: esce dalla sua strada e si posa lì ac
   suggerisci(`⇱ ${inElenco(q)} via.${prima.length ? ` Dal vero prima andrebbe tolto «${nomeBase(prima[0].nome)}».` : ''} «Rimettilo» per rimontarlo.`, 5);
 }
 function rimettiPezzi(q) {
-  posaTutto(); q = q.filter((p) => !p.aggiunto); if (!q.length) return;
+  posaTutto(); senzaPeso(); q = q.filter((p) => !p.aggiunto); if (!q.length) return;
   ricorda(q); banco.updateMatrixWorld(true);
   for (const pz of q) { pz.nascosto = false; pz.posto.copy(pz.casa); pz.rot.identity(); pz.s = 1; controllaScatto(pz); pz.luce = 1; }
   scegli(q[0]); aggiornaTasti(); if (vistaAdattata) inquadraBanco();
@@ -3897,6 +4247,8 @@ function comandoVoce(d) {
   let { id, quanto = 1 } = d;
   const no = /^no\b/.test(d.frase || '');
   if (id === 'no') return comeNonDetto();
+  if (misurando && metro.viva && (id === 'lascia' || id === 'fermo')) { fermaMisura(); return true; }
+  if (misurando && id === 'annulla') { metro.ultima(); return true; }
   if (id === 'ancora') { if (!ultimaFrase) return false; d = ultimaFrase; id = d.id; quanto *= d.quanto || 1; }
   clearTimeout(poi);
   if (!/^(leggenda|aiuto|silenzio|lascia|ancora)/.test(id)) primaFrase = { t: performance.now(), segno: segnoVista(), storia: storia.length, vista };
@@ -3939,6 +4291,8 @@ function comandoVoce(d) {
     leggenda: () => leggenda?.mostra(true), leggenda_via: () => leggenda?.mostra(false), aiuto: () => { leggenda?.mostra(true); leggenda?.elenco(true); },
     chiudi: () => $('#chiudi').click(),
     cose: () => raccontaPezzo(), materiale: () => raccontaPezzo('materiale'), misure: () => raccontaPezzo('misure'), come_smonta: () => { if (modello?.pezzi.length > 1) apriGuida(); else raccontaPezzo('smontaggio'); },
+    misura: () => impostaMisura(true), misura_via: () => { impostaMisura(false); metro.svuota(); }, alto_vero: () => dimmiGrande(misuraDetta(d.frase || ''), quale(d.frase || '')),
+    gravita: () => impostaPeso(true), gravita_via: () => senzaPeso(), insieme: () => impostaInsieme(true), sciolti: () => impostaInsieme(false),
     passo: () => apriGuida(), dividi: () => dividiDaSola(d.questo ? questo() : scelto), nomi: banco(() => impostaNomi(true)), nomi_via: () => impostaNomi(false),
     tutti: () => { if (vista === 'banco') $('#k-tutti').click(); }, silenzio: () => zitta(),
   }[id];
@@ -4291,10 +4645,101 @@ const scatola = (() => {
   };
 })();
 
-// --- Sul tavolo vero (WebXR: telefono Android con ARCore, solo con l'indirizzo HTTPS) --------------------------------
-let mirino = null, fonteColpi = null, appoggiato = false;
+// --- Sul tavolo vero e nel visore (WebXR) --------------------------------------------------------------------------------
+// «Sul tavolo»: il telefono Android con ARCore, il modello appoggiato dove si tocca. «Nel visore»: il modello davanti a sé, da
+// prendere con le mani (visore.js). Tutti e due vogliono l'indirizzo HTTPS
+let mirino = null, fonteColpi = null, appoggiato = false, elencoVisore = -1;  // l'elenco dei pezzi sul pannello: a che pagina è (-1: i tasti)
+const VISORE = /Quest|OculusBrowser|Pico|Android XR|VisionOS|Wolvic|HoloLens/i.test(navigator.userAgent);
+const qGiu = new THREE.Quaternion(), pGiu = new THREE.Vector3(), sGiu = new THREE.Vector3(), mGiu = new THREE.Matrix4();
+const vr = visore({ renderer, scena, camera, mondo, banco, api: {
+  // il pezzo a portata di mano (i punti della sua superficie), o tutto il modello se è intero o tenuto insieme
+  cerca(punto, largo) {
+    let meglio = null, dMin = largo;
+    const guarda = (sup, pz) => {
+      const pos = sup?.geometry.getAttribute('position')?.array; if (!pos) return; sup.updateWorldMatrix(true, false);
+      const k = sup.getWorldScale(sGiu).x, p = sup.worldToLocal(pGiu.copy(punto)), passo = Math.max(1, Math.floor(pos.length / 3 / 2600)) * 3; let d = Infinity;
+      for (let i = 0; i < pos.length; i += passo) d = Math.min(d, (pos[i] - p.x) ** 2 + (pos[i + 1] - p.y) ** 2 + (pos[i + 2] - p.z) ** 2);
+      d = Math.sqrt(d) * k; if (d < dMin) { dMin = d; meglio = { pz, d }; }
+    };
+    if (vista === 'banco') { for (const pz of pezziBanco) if (!pz.nascosto) guarda(pz.parti.sup, insieme ? null : pz); } else guarda(disegno.sup, null);
+    return meglio;
+  },
+  mira(o, d) {
+    const r = new THREE.Raycaster(o, d, 0, 6), prova = (m, pz) => { const c = m && r.intersectObject(m, false)[0]; return c ? [{ pz, d: c.distance }] : []; };
+    const c = vista === 'banco' ? pezziBanco.filter((p) => !p.nascosto).flatMap((p) => prova(p.parti.pelle, insieme ? null : p)) : prova(disegno.pelle, null);
+    return c.sort((a, b) => a.d - b.d)[0] || null;
+  },
+  prendi(pz) { ricorda([pz]); lancio.attivo = 0; pz.nelVisore = { da: pz.gruppo.position.clone(), rot: pz.rot.clone(), vicino: false }; scegli(pz); pz.luce = 1; mostraFantasma(pz); },
+  muovi(pz, m) {
+    banco.updateWorldMatrix(true, false); mGiu.copy(banco.matrixWorld).invert().multiply(m).decompose(pGiu, qGiu, sGiu); pz.gruppo.position.copy(pGiu); pz.gruppo.quaternion.copy(qGiu); pz.rot.copy(qGiu);
+    if (pz.nelVisore && !pesi) segnaVicino(Object.assign(pz.nelVisore, { pz }));
+  },
+  lascia(pz) { const n = pz.nelVisore; pz.nelVisore = null; if (!n || !pezziBanco.includes(pz)) return; posaPezzo(pz, pz.gruppo.position.clone(), n.da); togliFantasma(); aggiornaTasti(); },
+  misurando: () => misurando,
+  punto(p, largo) {  // un capo del metro: sulla superficie se è a portata, se no a mezz'aria
+    let buono = null, dMin = largo * 0.6; const prova = (sup, o) => {
+      const pos = sup?.geometry.getAttribute('position')?.array; if (!pos) return; sup.updateWorldMatrix(true, false); const k = sup.getWorldScale(sGiu).x, l = sup.worldToLocal(pGiu.copy(p));
+      for (let i = 0; i < pos.length; i += 3) { const d = Math.sqrt((pos[i] - l.x) ** 2 + (pos[i + 1] - l.y) ** 2 + (pos[i + 2] - l.z) ** 2) * k; if (d < dMin) { dMin = d; buono = { o, p: new THREE.Vector3().fromArray(pos, i) }; } }
+    };
+    if (vista === 'banco') { for (const pz of pezziBanco) if (!pz.nascosto) prova(pz.parti.sup, pz.gruppo); } else prova(disegno.sup, null);
+    figura.updateWorldMatrix(true, false); return buono || { o: null, p: figura.worldToLocal(p.clone()) };
+  },
+  segna: (a, b) => metro.segna(a, b), ferma: () => fermaMisura(),
+  diritto: () => !!pesi,  // con i pezzi appoggiati il banco resta in piano
+  posato: () => vr.appoggia(),
+  vibra: (id) => vr.vibra(id), suggerisci: (t) => suggerisci(t, 6),
+  dice() {
+    const d = scelto && vista === 'banco' ? datiDi(scelto) : modello?.pezzi.length === 1 ? datiDelPezzo(modello.pezzi[0]) : null, mm = d?.mm;
+    const m = metro.viva || metro.lista.at(-1), v = m && misurando && m.a && m.b ? metro.distanza(m) : 0;
+    return { titolo: elencoVisore >= 0 ? 'I pezzi' : scelto && vista === 'banco' ? scelto.nome : modello?.oggetto || modello?.nome || 'Ologramma',
+             dati: v ? `📏 ${lungo(v)}` : mm ? mm.map(formatoMm).join(' × ') : modello && mmPerMisura() ? `×${(mondo.scale.x * 1000 / mmPerMisura()).toFixed(2).replace('.', ',')} del vero` : '',
+             testo: ($('#aiuto').style.opacity !== '0' && !/^(Clic|Tocca un|Trascina)|rotellina/.test($('#aiuto').textContent) && $('#aiuto').textContent) || d?.funzione || modello?.funzione || 'Pizzica un pezzo per prenderlo; con due mani lo fai grande o piccolo.' };
+  },
+  tasti() {
+    if (elencoVisore >= 0) {
+      const da = elencoVisore * 10, l = pezziBanco.slice(da, da + 10).map((pz, i) => ({ id: `p${da + i}`, testo: `${pz.nascosto ? '🚫 ' : ''}${pz.nome}`, acceso: pz === scelto }));
+      return [...l, { id: 'indietro', testo: '← Tasti' }, ...(pezziBanco.length > 10 ? [{ id: 'altri', testo: 'Altri →' }] : [])];
+    }
+    const b = vista === 'banco', piu = (modello?.pezzi.length || 0) > 1;
+    return [{ id: 'apri', testo: b ? '🧩 Ricomponi' : piu ? '🧩 Apri' : '🧩 Sul banco', acceso: b }, b && piu && { id: 'esploso', testo: '💥 Esploso', acceso: obiettivo.esploso > 0.5 },
+            { id: 'peso', testo: '⚖️ Peso', acceso: !!pesi }, { id: 'misura', testo: '📏 Misura', acceso: misurando }, b && piu && { id: 'pezzi', testo: '🔎 Pezzi' },
+            b && piu && { id: 'insieme', testo: '🔒 Insieme', acceso: insieme }, b && storia.length > 0 && { id: 'annulla', testo: '↶ Annulla' }, metro.lista.length > 0 && { id: 'pulisci', testo: '🧹 Via misure' },
+            { id: 'vero', testo: '📐 Grandezza vera' }, { id: 'tavolo', testo: '⬇️ Sul tavolo' }, { id: 'aspetto', testo: '🎨 Aspetto' }, { id: 'esci', testo: '✕ Esci' }].filter(Boolean);
+  },
+  premi(id) {
+    if (id[0] === 'p' && Number(id.slice(1)) >= 0) { const pz = pezziBanco[Number(id.slice(1))]; if (pz) { if (pz.nascosto) { pz.nascosto = false; aggiornaVisibilita(); } scegli(pz); let n = 0; const lampo = setInterval(() => { pz.luce = 1; if (++n > 6) clearInterval(lampo); }, 300); } return; }
+    ({ apri: () => (vista === 'banco' ? chiudiBanco() : apriBanco()), esploso: () => vistaEsplosa(), peso: () => (pesi ? rimonta() : impostaPeso(true)), misura: () => impostaMisura(!misurando), pezzi: () => { elencoVisore = 0; },
+       indietro: () => { elencoVisore = -1; }, altri: () => { elencoVisore = (elencoVisore + 1) % Math.ceil(pezziBanco.length / 10); }, insieme: () => impostaInsieme(!insieme), annulla: () => annulla(), pulisci: () => metro.svuota(),
+       tavolo: () => vr.appoggia(true), esci: () => vr.esci(), aspetto: () => { const n = Object.keys(STILI); cambiaStile(n[(n.indexOf(stile) + 1) % n.length]); },
+       vero() { const k = mmPerMisura(); if (!k) { suggerisci('Non so quanto è grande davvero: scrivilo nel metro (📏) prima di entrare, o dimmelo: «è alto 30 centimetri».', 8); return; } vr.grande(k / 1000); suggerisci('📐 Ecco: è grande come quello vero.', 4); } })[id]?.();
+    if (vista !== 'banco') elencoVisore = -1;
+  },
+  entrato(modo) {
+    if (flusso) fotocamera(false); if (finestra) impostaFinestra(false); if (indossa) impostaIndossa(''); if (robot) impostaRobot(false); if (vista === 'parete' || vista === 'pezzo') tornaIntero(); if (fila) impostaFila(false); if (taglio) impostaTaglio(false);
+    chiudiGuida(); chiudiFogli(); fermaGiro(); posaTutto(); resetVista(); drizza(0); Object.assign(obiettivo, { x: 0, y: 0 }); elencoVisore = -1; mondo.visible = false; $('#sfondo').hidden = modo === 'immersive-ar';
+    if (pesi) lastra.grande(...lastra.misure); for (const m of COLORATI) if (m.uniforms.riduci) m.uniforms.riduci.value = 0.6;
+    setTimeout(() => { aggiornaVisibilita(); aggiornaTasti(); }, 0);
+    suggerisci('Pizzica il modello per spostarlo, con due mani lo fai grande o piccolo. I tasti si toccano con l\'indice.', 14);
+  },
+  uscito() {
+    mondo.visible = true; $('#sfondo').hidden = false; camera.fov = 42; camera.scale.setScalar(1); for (const m of COLORATI) if (m.uniforms.riduci) m.uniforms.riduci.value = 1;
+    setTimeout(() => { misura = ''; ridimensiona(); if (pesi) { lastra.grande(...lastra.misure); drizza(0.36); inquadraLastra(); } aggiornaVisibilita(); aggiornaTasti(); }, 0);
+  },
+} });
+const vrDelVisore = vr.anima;
+vr.anima = (fotogramma, dt) => {
+  vrDelVisore(fotogramma, dt);
+  if (!fonteColpi || !mirino || appoggiato) return;
+  const posa = fotogramma.getHitTestResults(fonteColpi)[0]?.getPose(renderer.xr.getReferenceSpace());
+  mirino.visible = Boolean(posa); if (posa) mirino.matrix.fromArray(posa.transform.matrix);
+};
 async function preparaTavolo() {
-  if (!navigator.xr || !(await navigator.xr.isSessionSupported('immersive-ar').catch(() => false))) return;
+  if (!navigator.xr) return;
+  if ((VISORE || !TELEFONO) && await vr.prepara()) {
+    $('#b-visore').hidden = false;
+    $('#b-visore').onclick = async () => { chiudiFogli(); if (!(await vr.entra())) suggerisci('Il visore non è partito: controlla che sia acceso e collegato.', 6); };
+  }
+  if (VISORE || !(await navigator.xr.isSessionSupported('immersive-ar').catch(() => false)) || !$('#b-visore').hidden) return;
   $('#b-tavolo').hidden = false;
   $('#b-tavolo').onclick = async () => {
     const sessione = await navigator.xr.requestSession('immersive-ar', { requiredFeatures: ['hit-test'],
@@ -4303,7 +4748,7 @@ async function preparaTavolo() {
     if (flusso) fotocamera(false);
     if (vista !== 'intero') tornaIntero();
     if (robot) impostaRobot(false);
-    resetVista(); stato.zoom = 1; stato.px = 0; stato.py = 0;
+    impostaMisura(false); resetVista(); stato.zoom = 1; stato.px = 0; stato.py = 0;
     $('#sfondo').hidden = true;
     renderer.xr.setReferenceSpaceType('local');
     await renderer.xr.setSession(sessione);
@@ -4315,11 +4760,12 @@ async function preparaTavolo() {
     mondo.visible = false; appoggiato = false;
     suggerisci('Inquadra il tavolo e tocca lo schermo dove vuoi l\'ologramma.', 8);
     sessione.addEventListener('select', () => {
-      if (!mirino.visible) return;
+      if (!mirino?.visible || appoggiato) return;
       mondo.position.setFromMatrixPosition(mirino.matrix);
       mondo.rotation.set(0, 0, 0);
-      mondo.scale.setScalar(0.22);  // circa 35 cm di ologramma sul tavolo
-      mondo.visible = true; appoggiato = true;
+      mondo.scale.setScalar(mmPerMisura() ? tra(mmPerMisura() / 1000, 0.03, 1.4) : 0.22);  // grande come quello vero, se si sa; se no circa 35 cm
+      mondo.visible = true; appoggiato = true; mirino.visible = false;
+      if (mmPerMisura()) suggerisci('📐 È grande come quello vero.', 4);
     });
     sessione.addEventListener('end', () => {
       fonteColpi = null; scena.remove(mirino); mirino = null; mondo.visible = true; mondo.position.set(0, 0, 0);
@@ -4563,13 +5009,9 @@ renderer.setAnimationLoop((_, fotogrammaXR) => {
   aggiornaRighe(); aggiornaRiflesso();
   if (vista === 'parete') animaParete(dt);
   if (vista === 'banco') animaBanco(dt, t);
+  metro.anima(dt, vista === 'parete' || vista === 'pezzo'); lastra.anima(dt, pesi ? pesi.corpi : []);
   if (robot) animaRobot(dt, t);
-  if (fotogrammaXR && fonteColpi && mirino && !appoggiato) {
-    const colpi = fotogrammaXR.getHitTestResults(fonteColpi);
-    const posa = colpi[0]?.getPose(renderer.xr.getReferenceSpace());
-    mirino.visible = Boolean(posa);
-    if (posa) mirino.matrix.fromArray(posa.transform.matrix);
-  }
+  if (fotogrammaXR) vr.anima(fotogrammaXR, dt);
   renderer.render(scena, camera);
   if (bagliore.acceso && !nitidezza.povero && !renderer.xr.isPresenting) { bagliore.disegna(t); bagliore.controlla(dt); }
   nitidezza.controlla(passato);
@@ -4611,6 +5053,8 @@ addEventListener('message', (e) => {  // dalla finestra di Morgana (comandi a vo
   else if (d.tipo === 'nomi') impostaNomi(d.valore !== 'no');
   else if (d.tipo === 'fila') { if (vista !== 'banco') apriBanco(); impostaFila(true); }
   else if (d.tipo === 'vetrina') impostaFinestra(d.valore !== 'no');
+  else if (d.tipo === 'misura') impostaMisura(d.valore !== 'no');
+  else if (d.tipo === 'peso') { if (d.valore === 'no') senzaPeso(); else impostaPeso(true); }
   else if (d.tipo === 'apri_modello') apriModelloNuovo(String(d.valore || ''));
 });
 // un modello appena creato (per esempio dalla foto del telefono): si apre qui, senza chiudere la fotocamera
@@ -4671,10 +5115,11 @@ const MAX_TRIANGOLI_FOGLIO = 3000000;  // oltre, le fotografie dei pezzi pesereb
 
 function formatoMm(v) { return `${v >= 100 ? Math.round(v) : v.toFixed(1).replace('.', ',').replace(/,0$/, '')} mm`; }
 function misureVere(p) {  // larghezza × profondità × altezza in millimetri: dagli STL e dai modelli a componenti, che sono in millimetri
-  if ((modello?.tipo !== 'stl' && !modello?.componenti) || !p?.geometria || !modello.fattore) return null;
-  if (p.lati) return [p.lati[0], p.lati[2], p.lati[1]];  // versione leggera: le misure vere le ha già prese il PC
+  const k = mmPerUnita();
+  if (!k || !p?.geometria || !modello.fattore) return null;
+  if (p.lati) return [p.lati[0] * k, p.lati[2] * k, p.lati[1] * k];  // versione leggera: le misure vere le ha già prese il PC
   p.geometria.computeBoundingBox();
-  const s = p.geometria.boundingBox.getSize(new THREE.Vector3()).divideScalar(modello.fattore);
+  const s = p.geometria.boundingBox.getSize(new THREE.Vector3()).multiplyScalar(k / modello.fattore);
   return s.x > 0 ? [s.x, s.z, s.y] : null;
 }
 function togliQuote() {
@@ -4779,10 +5224,11 @@ function applicaPezzi(d, appenaRiconosciuti = false) {
     if (!p || !x.nome) continue;
     let nome = String(x.nome).trim().slice(0, 40), k = 2;
     while (usati.has(nome.toLowerCase())) nome = `${String(x.nome).trim().slice(0, 36)} ${k++}`;  // due «Ruota»: «Ruota 2»
-    p.nome = nome; usati.add(nome.toLowerCase());
+    if (!p.suoNome) p.nome = nome;  // il nome dato nel CAD resta quello
+    usati.add(p.nome.toLowerCase());
     if (x.funzione) p.funzione = String(x.funzione).trim().slice(0, 140);
   }
-  if (modello.pezzi.length === 1 && modello.oggetto) {  // un pezzo solo: è l'oggetto stesso
+  if (modello.pezzi.length === 1 && modello.oggetto && !modello.pezzi[0].suoNome) {  // un pezzo solo: è l'oggetto stesso
     modello.pezzi[0].nome = modello.oggetto; modello.pezzi[0].funzione = modello.pezzi[0].funzione || modello.funzione || '';
   }
   for (const pz of pezziBanco) {
@@ -4864,6 +5310,8 @@ window.__ologramma = {  // per le prove
   accendiMani, fermaMani, nitidezza, pezzoSottoMano, sciaModello, maniPreviste,
   misuraMani: () => ({ n: risultatiMani, costo: Math.round(occhio ? occhio.costo : passoMani.costo), aParte: !!occhio, ...occhio?.info }),
 };
+Object.assign(window.__ologramma, { metro, impostaMisura, dimmiGrande, puntoVicino, puntoPreciso, impostaPeso, senzaPeso, impostaInsieme, lastra, aggiornaDalCad, controllaFilo, filo, mmPerMisura, vr, tela, renderer });
+Object.defineProperties(window.__ologramma, { pesi: { get: () => pesi }, misurando: { get: () => misurando }, insieme: { get: () => insieme } });
 window.__ologramma.maneggio = {  // per le prove: le mani sui pezzi del banco
   annulla, impostaModoDito, inSquadra, storia, lancio, assiNelBanco,
   get trascinato() { return trascinato; }, get modoDito() { return modoDito; }, get fantasma() { return fantasma; },
@@ -4890,5 +5338,7 @@ elencoModelli().then(() => {  // aperta con un comando: «mano robotica», «ind
   if (PARAMETRI.get('vetrina') === '1') impostaFinestra(true);
   if (PARAMETRI.get('passo')) apriGuida();
   if (PARAMETRI.get('dividi')) dividiDaSola();
+  if (PARAMETRI.get('peso')) impostaPeso(true);
+  if (PARAMETRI.get('misura')) impostaMisura(true);
   if (PARAMETRI.get('nomi')) { if (vista !== 'banco') apriBanco(); impostaNomi(true); }
 });

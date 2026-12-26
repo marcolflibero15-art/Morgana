@@ -2027,6 +2027,7 @@ const OPZIONI_OLOGRAMMA = {  // aperta con un comando: il laboratorio, i pezzi, 
   telefono: { fotocamera: 'telefono' }, taglia: { vista: 'componi', taglia: '1' },
   vetrina: { vetrina: '1' }, fila: { vista: 'componi', fila: '1' }, colori: { stile: 'colori' },
   passo: { vista: 'componi', passo: '1' }, dividi: { vista: 'componi', dividi: '1' }, nomi: { vista: 'componi', nomi: '1' },
+  misura: { misura: '1' }, peso: { peso: '1' },
 };
 // con l'ologramma già aperto il comando va alla pagina aperta: niente ripartenza da capo, resta quello che si stava facendo
 const COMANDI_OLOGRAMMA = {
@@ -2037,6 +2038,7 @@ const COMANDI_OLOGRAMMA = {
   telefono: [{ tipo: 'fotocamera_telefono' }], taglia: [{ tipo: 'taglia' }],
   vetrina: [{ tipo: 'vetrina' }], fila: [{ tipo: 'fila' }], colori: [{ tipo: 'stile', valore: 'colori' }],
   passo: [{ tipo: 'passo' }], dividi: [{ tipo: 'dividi' }], nomi: [{ tipo: 'nomi' }],
+  misura: [{ tipo: 'misura' }], peso: [{ tipo: 'peso' }],
 };
 function apriOlogramma(modello, opzione, pezzo) {
   const aperta = document.querySelector('#pannello-corpo .ologramma iframe');

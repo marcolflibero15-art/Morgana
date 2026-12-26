@@ -104,7 +104,7 @@
     /* il pezzo scelto e i suoi attrezzi */
     #pannelli { position: absolute; left: 50%; transform: translateX(-50%); bottom: calc(82px + var(--basso)); width: min(560px, 94vw); pointer-events: none; }
     #k-quanto:not([hidden]) ~ #pannelli { bottom: calc(112px + var(--basso)); }
-    #scheda, #guida { background: rgba(20, 6, 46, .8); border: 1px solid rgba(240, 171, 252, .45); border-radius: 18px; padding: 8px 8px 6px;
+    #scheda, #guida, #righello { background: rgba(20, 6, 46, .8); border: 1px solid rgba(240, 171, 252, .45); border-radius: 18px; padding: 8px 8px 6px;
               max-height: min(46vh, 430px); overflow-y: auto; scrollbar-width: thin; scrollbar-color: rgba(168, 85, 247, .6) transparent; touch-action: pan-y;
               backdrop-filter: blur(10px); pointer-events: auto; box-shadow: 0 0 24px rgba(168, 85, 247, .25); }
     /* misure, volume, quanti sono uguali: piccole pastiglie; sotto, il resto riga per riga */
@@ -230,6 +230,13 @@
     .spunta { display: flex; align-items: center; gap: 8px; margin: 0 2px 12px; font-size: 13px; color: #e9d5ff; }
     .azione { width: 100%; padding: 12px; border-radius: 14px; border: 0; cursor: pointer; font-weight: 600; letter-spacing: .04em;
               background: linear-gradient(135deg, #0891b2, #a21caf); color: #fff; margin-bottom: 14px; }
+    .foglio { scrollbar-width: thin; scrollbar-color: rgba(168, 85, 247, .6) transparent; overflow-x: hidden; }
+    .elenco { grid-template-columns: minmax(0, 1fr); } .elenco .nome { min-width: 0; }
+    .due { display: flex; gap: 8px; margin-top: 12px; align-items: stretch; }
+    .due > * { flex: 1; margin: 0; }
+    #righello p { margin: 2px 6px 6px; font-size: 13px; color: #e0f2fe; }
+    #righello label { display: flex; align-items: center; gap: 8px; margin: 0 6px 4px; font-size: 13px; color: #bae6fd; }
+    #righello input { width: 84px; padding: 7px 9px; border-radius: 10px; border: 1px solid rgba(103, 232, 249, .35); background: rgba(255, 255, 255, .07); color: #fff; font: inherit; }
     .foglio .sotto { margin: 14px 0 6px; font-size: 12px; letter-spacing: .12em; color: var(--ciano); }
   </style>
 </head>
@@ -244,7 +251,7 @@
     <div class="alto">
       <div class="titolo"><span id="titolo">OLOGRAMMA</span><b id="nome">—</b></div>
       <select id="scelta" title="Scegli il progetto 3D (o una tua composizione 🧩)"></select>
-      <label class="btn" title="Apri un tuo file 3D (STL, GLB, OBJ)">📂<input type="file" id="file" accept=".stl,.glb,.gltf,.obj"></label>
+      <label class="btn" title="Apri un tuo file 3D (3MF, STL, GLB, OBJ)">📂<input type="file" id="file" accept=".3mf,.stl,.glb,.gltf,.obj"></label>
       <button class="btn" id="chiudi" title="Chiudi">✕</button>
     </div>
     <div id="gesto"></div>
@@ -255,6 +262,7 @@
       <span id="z-val">×1</span>
       <button id="z-meno" title="Allontana">－</button>
       <button id="z-reset" title="Torna all'inquadratura iniziale" hidden>⟲</button>
+      <button id="z-misura" title="Il metro: quanto c'è da un punto all'altro" hidden>📏</button>
       <button id="z-nomi" title="I nomi dei pezzi attorno al modello" hidden>🏷️</button>
       <button id="z-annulla" title="Annulla l'ultima mossa sul banco (Ctrl+Z)" hidden>↶</button>
     </div>
@@ -298,6 +306,11 @@
         </div>
       </div>
     </div>
+    <div id="righello" hidden>
+      <div class="riga-nome"><b>📏 Metro</b><button id="r-togli" title="Togli tutte le misure">🧹</button><button id="r-fine" title="Chiudi il metro">✕</button></div>
+      <p id="r-dice"></p>
+      <label id="r-vero"><span>Alto davvero</span><input type="number" id="r-alto" min="0.1" step="0.1" inputmode="decimal"> cm</label>
+    </div>
     <div id="guida" hidden>
       <div class="riga-nome"><small id="g-conto"></small><button id="g-voce" title="Leggimi i passi">🔊</button><button id="g-chiudi" title="Chiudi il passo passo">✕</button></div>
       <div class="g-barra"><i id="g-riempi"></i></div>
@@ -326,6 +339,7 @@
       <button class="tasto" id="k-rimonta" title="Tutti i pezzi di nuovo al loro posto"><i>🧲</i><span>Rimonta</span></button>
       <button class="tasto" id="k-fila" title="I pezzi in fila, ognuno sulla sua base: scorri per vederli uno a uno"><i>💠</i><span>In fila</span></button>
       <button class="tasto" id="k-taglia" title="Il coltello: traccia una linea attraverso il modello e lo tagli lì, in pezzi veri (Esc per finire)"><i>✂️</i><span>Taglia</span></button>
+      <button class="tasto" id="k-peso" title="I pezzi hanno il loro peso: cadono sul banco, si appoggiano, si spingono (di nuovo: si rimontano)"><i>⚖️</i><span>Peso</span></button>
       <button class="tasto" id="k-elenco" title="L'elenco dei pezzi: mostra, nascondi, scegli"><i>📋</i><span>Pezzi</span></button>
       <button class="tasto" id="k-aggiungi" title="Aggiungi pezzi di un altro modello"><i>➕</i><span>Aggiungi</span></button>
       <button class="tasto" id="k-salva" title="Salva la composizione"><i>💾</i><span>Salva</span></button>
@@ -346,6 +360,7 @@
         <button class="tessera attivo" id="b-bagliore" title="La luce dell'ologramma si spande attorno, come una luce vera (spegnilo se il telefono va a scatti)">🔆 Bagliore</button>
         <button class="tessera attivo" id="b-realismo" title="Con la fotocamera: la mano vera passa davanti all'ologramma e la sua luce si regola sulla stanza (al buio brilla e illumina attorno)">🌗 Realismo</button>
         <button class="tessera" id="b-tavolo" title="Appoggialo su un tavolo vero (realtà aumentata)" hidden>📍 Sul tavolo</button>
+        <button class="tessera" id="b-visore" title="Nel visore: il modello davanti a te, da prendere con le mani" hidden>🥽 Nel visore</button>
       </div>
       <p class="nota">Un dito: giri · due dita: avvicini e sposti · doppio tocco: da vicino (di nuovo: com'era) · rotellina del mouse:
         avvicini al punto indicato · tasto destro: sposti la vista · in 🧩 Componi: tocca un pezzo per sapere cos'è, trascinalo per spostarlo (col tasto destro lo giri,
@@ -353,8 +368,9 @@
     </div>
     <div class="foglio" id="foglio-pezzi" hidden>
       <h3>I pezzi sul banco<button data-chiudi title="Chiudi">✕</button></h3>
+      <input type="text" id="k-cerca" placeholder="🔎 Cerca un pezzo" autocomplete="off">
       <ul class="elenco" id="elenco-pezzi"></ul>
-      <button class="azione" id="k-tutti" style="margin:12px 0 0">👁 Mostra tutti</button>
+      <div class="due"><button class="tessera" id="k-insieme" title="I pezzi restano uniti: trascinando si muove tutto il modello, e nessuno si stacca per sbaglio">🔒 Tienili insieme</button><button class="azione" id="k-tutti">👁 Mostra tutti</button></div>
     </div>
     <div class="foglio" id="foglio-aggiungi" hidden>
       <h3>Aggiungi pezzi<button data-chiudi title="Chiudi">✕</button></h3>

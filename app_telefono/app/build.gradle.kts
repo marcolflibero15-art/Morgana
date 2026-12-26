@@ -20,7 +20,7 @@ val copiaPagine by tasks.registering(Copy::class) {
         include("telefono.html", "telefono.js", "plancia.js", "app_su_misura.js", "casa.js", "casa.css", "su_misura.json", "su_misura_testa.html", "ponte.js", "parlato.js", "capire.js", "temi.js", "icona.png", "ologramma.html",
                 "ologramma.js", "mani_lisce.js", "occhio_mani.js", "maglia.js",
                 "gesti_mani.js", "leggenda_mani.js", "voce_mani.js", "voce_mani.json", "orecchio_mani.js",
-                "intenzioni_mani.js", "smontaggio.js", "componenti.js", "parti.js")
+                "intenzioni_mani.js", "smontaggio.js", "componenti.js", "parti.js", "peso.js", "righello.js", "tremf.js", "visore.js")
         // le librerie 3D del laboratorio olografico (solo quelle che usa)
         include("lib/three/build/three.module.js", "lib/three/addons/loaders/STLLoader.js", "lib/three/addons/loaders/GLTFLoader.js",
                 "lib/three/addons/loaders/OBJLoader.js",

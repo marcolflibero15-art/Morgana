@@ -186,7 +186,7 @@ S = {"type": "string"}
 # le cose che l'ologramma sa fare a comando (la pagina web/ologramma.html, sul PC e sul telefono)
 OPZIONI_OLOGRAMMA = ("laboratorio", "pezzi", "braccio", "indossa", "mano_robotica", "componi", "esploso", "smonta",
                      "rimonta", "avvicina", "allontana", "intero", "telefono", "taglia", "vetrina", "fila", "passo", "dividi", "nomi",
-                     "colori")
+                     "colori", "misura", "peso", "cad", "visore")
 SCHEMI = [
     (0, _f("meteo", "Meteo attuale e previsioni di una città. Aggiorna anche il riquadro meteo a schermo. Le ore "
                     "dette senza «di notte» o «di mattina» («dalle 2 alle 5», «verso le 4») sono del pomeriggio.",
@@ -587,7 +587,7 @@ SCHEMI = [
                    "modello 3D creato); ologramma = un progetto 3D come ologramma di particelle sopra la fotocamera "
                    "(lo giri, sposti, ingrandisci e fai esplodere con le mani o con il mouse; «mostrami il modello "
                    "come ologramma», «fammi vedere il 3D in ologramma»). I modelli dell'ologramma: i progetti 3D dell'utente "
-                   f"(file .glb, .stl, .obj) vanno nella cartella {config.OLOGRAMMI} (per aprirgliela: computer "
+                   f"(file .3mf, .stl, .glb, .obj) vanno nella cartella {config.OLOGRAMMI} (per aprirgliela: computer "
                    f"apri con quel percorso); quelli creati da te stanno in {config.GENERATI}. "
                    "Per l'ologramma, opzione: laboratorio = lo stile verde a linee sul tavolo luminoso con i pezzi "
                    "del modello appesi su una parete («apri il laboratorio»); pezzi = solo la parete dei pezzi; "
@@ -608,7 +608,11 @@ SCHEMI = [
                    "smonta passo passo nell'ordine giusto, spiegando ogni pezzo («smontalo passo passo», «come si smonta?», "
                    "«come si apre?»); dividi = un modello in un blocco unico si divide da solo nelle sue parti («dividilo», "
                    "«separa la testa dal corpo»); nomi = i nomi accanto ai pezzi («che pezzi sono?», «mettimi i nomi»); colori = "
-                   "l'ologramma con i colori veri del modello invece che tutto azzurro («a colori»). pezzo = "
+                   "l'ologramma con i colori veri del modello invece che tutto azzurro («a colori»); misura = il metro tra due "
+                   "punti del modello («quanto c'è da qui a qui?», «misuralo»); peso = i pezzi hanno il loro peso, cadono sul "
+                   "banco, si impilano e si spingono («metti la gravità»); cad = l'ultimo progetto esportato da un programma di "
+                   "disegno 3D (Fusion, Onshape, FreeCAD…), che si aggiorna da solo quando lo esporta di nuovo («apri l'ultimo "
+                   "progetto che ho esportato», «collega il CAD»); visore = come vederlo in un visore tipo Quest. pezzo = "
                    "il nome di un pezzo da far vedere da vicino («fammi vedere il palmo»). Se l'ologramma è già aperto "
                    "il comando va lì (non riparte da capo). Senza webcam sul PC, finestre e modella usano da sole la "
                    "fotocamera del telefono. ferma = spegne la telecamera.",
@@ -3568,12 +3572,31 @@ async def _mani(a, ctx):
         pezzo = re.sub(r"[^\w '\-]+", "", str(a.get("pezzo") or "")).strip()[:40]
         if pezzo:
             ui["pezzo"] = pezzo
+        if opzione == "visore":
+            return ("Per vederlo nel visore (Quest o simili): apri il browser del visore, vai allo stesso indirizzo che usi per l'app "
+                    "sul telefono e collegalo con il codice di 6 cifre, come un telefono in più. Poi apri «Ologramma» e tocca «⋯ Altro», "
+                    "«🥽 Nel visore»: il modello ti sta davanti e lo prendi con le mani. Con «📐 Grandezza vera» è grande come quello vero.")
         ultimo = memoria.leggi("ultimo_modello3d")
-        if ultimo and Path(ultimo).exists() and opzione not in ("braccio", "indossa"):
+        if opzione == "cad":
+            from . import cad
+
+            if not (progetto := cad.ultimo()):
+                return ("Non trovo progetti 3D esportati. Dal tuo programma esporta in 3MF (tiene pezzi, nomi, colori e misure) o STL in "
+                        "Download, Documenti o sul Desktop: me ne accorgo da sola.")
+            ui["modello"] = progetto
+        elif ultimo and Path(ultimo).exists() and opzione not in ("braccio", "indossa"):
             ui["modello"] = url_media(Path(ultimo))
         ctx.ui.append(ui)
         if pezzo:
             return f"Ti faccio vedere da vicino «{pezzo}» (se nel modello non c'è, sullo schermo compare l'elenco dei pezzi)."
+        if opzione == "cad":
+            return ("Ecco il tuo progetto 🔗: resta collegato al file. Quando lo esporti di nuovo con lo stesso nome, qui si aggiorna da "
+                    "solo e ti dico cosa è cambiato.")
+        if opzione == "misura":
+            return ("Ecco il metro 📏: tocca due punti del modello, o trascina da uno all'altro. Con le mani: mettilo tra pollice e indice, "
+                    "o tra le due mani. Se non so quanto è grande davvero, dimmelo («è alto 30 centimetri») e da lì torna tutto.")
+        if opzione == "peso":
+            return ("Adesso i pezzi pesano ⚖️: cadono sul banco, li prendi, li impili, li spingi. «Rimonta» li rimette insieme.")
         if opzione == "componi":
             return ("Ecco il banco di montaggio: tocca un pezzo per sceglierlo e trascinalo per spostarlo; sotto ci sono "
                     "gira, copia, più grande, solo lui. «➕ Aggiungi» mette pezzi di altri modelli, «💾 Salva» la "

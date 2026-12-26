@@ -24,7 +24,7 @@ from fastapi import FastAPI, File, Form, Request, UploadFile, WebSocket, WebSock
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 
-from . import (aggiornamenti_pc, app_necessarie, app_su_misura, apprendimento, approvazioni, crescita, dispositivo, arrivi, ascolto, aspetto, avvisi, capacita, capire, carattere, cellulare, cervello,
+from . import (aggiornamenti_pc, app_necessarie, app_su_misura, apprendimento, approvazioni, crescita, dispositivo, arrivi, ascolto, aspetto, avvisi, cad, capacita, capire, carattere, cellulare, cervello,
                chiavi, codice_pc, conoscenze, github_rilasci,
                casa_marche, casa_regole, casa_voce, documenti, domotica,
                gioco_aiuto, giochi_attivi, imparare, libreria_giochi, permessi,
@@ -473,6 +473,8 @@ async def ciclo_vita(app: FastAPI):
         # accanto all'utente mentre gioca: il tasto rapido e le risposte sopra il gioco (morgana/gioco_aiuto.py)
         asyncio.create_task(_sicuro(gioco_aiuto.ciclo(), "aiuto nei giochi")),
         asyncio.create_task(_sicuro(scene.ciclo(), "scene a un'ora precisa")),
+        # un progetto appena esportato da un programma di disegno 3D: si può vedere subito in ologramma (cad.py)
+        asyncio.create_task(_sicuro(cad.ciclo(avvisi.notifica), "progetti 3D esportati")),
         # la pagina «INSTALLA SU UN ALTRO PC.html» resta uguale alla lista delle app (morgana/app_necessarie.py)
         asyncio.create_task(_sicuro(asyncio.to_thread(app_necessarie.scrivi_pagina), "pagina delle app")),
     ]
@@ -1924,23 +1926,25 @@ async def api_modelli3d(facce: int = 0):
         def cerca(cartella):
             if not cartella.is_dir():
                 return []
-            trovati = [f for est in ("*.stl", "*.glb", "*.obj") for f in cartella.rglob(est)
+            trovati = [f for est in ("*.3mf", "*.stl", "*.glb", "*.obj") for f in cartella.rglob(est)
                        if f.is_file() and f.stat().st_size < 150_000_000]
             return sorted(trovati, key=lambda f: f.stat().st_mtime, reverse=True)
         def nome(f):  # nome_annomesegiorno_ora si legge «nome · giorno/mese ora:minuti»
             return re.sub(r"_(20\d\d)(\d\d)(\d\d)_(\d\d)(\d\d)\d\d(_\d+)?$", r" · \3/\2 \4:\5", f.stem).replace("_", " ")[:60]
 
         miei = cerca(config.OLOGRAMMI)
-        return [{"nome": ("📁 " if f in miei else "") + nome(f), "url": strumenti.url_media(f),
-                 "tipo": f.suffix[1:].lower(), "data": f.stat().st_mtime}
-                for f in (miei[:30] + cerca(config.GENERATI))[:60]]
+        lista = [{"nome": ("📁 " if f in miei else "") + nome(f), "url": strumenti.url_media(f),
+                  "tipo": f.suffix[1:].lower(), "data": f.stat().st_mtime}
+                 for f in (miei[:30] + cerca(config.GENERATI))[:60]]
+        dagli_altri = [c for c in cad.elenco() if not cad.da_url(c["url"]).is_relative_to(config.OLOGRAMMI.resolve())]
+        return sorted(dagli_altri[:12] + lista[:len(miei[:30])], key=lambda x: -x["data"]) + lista[len(miei[:30]):]
     modelli = await asyncio.to_thread(elenco)
     if facce > 0:
         async def prepara():
             await asyncio.sleep(4)  # prima quello che sta aprendo adesso
             for m in modelli[:8]:
                 percorso = _modello_da_url(m["url"])
-                if percorso:
+                if percorso and percorso.suffix.lower() != ".3mf":
                     try:
                         await asyncio.to_thread(modello_leggero.leggero, percorso, _facce_leggere(facce))
                     except Exception as e:  # noqa: BLE001 - un file strano: si leggerà l'originale
@@ -1957,9 +1961,34 @@ def _modello_da_url(url: str) -> Path | None:
     for base, prefisso in ((config.GENERATI, "/media/generati/"), (config.PROGETTI, "/media/progetti/")):
         if url.startswith(prefisso):
             percorso = (base / url[len(prefisso):]).resolve()
-            if percorso.is_relative_to(base.resolve()) and percorso.suffix.lower() in (".stl", ".glb", ".obj") and percorso.is_file():
+            if percorso.is_relative_to(base.resolve()) and percorso.suffix.lower() in cad.TIPI and percorso.is_file():
                 return percorso
-    return None
+    return cad.da_url(url)
+
+
+# --- 🔗 I progetti esportati dai programmi di disegno 3D (vedi cad.py) ---
+@app.get("/media/cad/{ident}/{nome}")
+async def media_cad(ident: str, nome: str):
+    """Il file di un progetto trovato nelle cartelle guardate: solo quelli, mai un percorso scelto da chi chiede."""
+    file = await asyncio.to_thread(cad.versione, ident)
+    if file is None:
+        return Response(status_code=404)
+    return FileResponse(file, media_type="application/octet-stream", headers={"Cache-Control": "no-cache"})
+
+
+@app.get("/api/cad/stato")
+async def api_cad_stato(url: str = ""):
+    """Quando è stato salvato l'ultima volta il modello aperto nell'ologramma: se cambia, la pagina lo rilegge."""
+    ora = await asyncio.to_thread(lambda: cad.stato(url, _modello_da_url(url)))
+    if not ora:
+        return Response(status_code=404, headers={"X-Cad": "1"})
+    return {"data": ora}
+
+
+@app.get("/api/cad/trova")
+async def api_cad_trova(nome: str = "", grande: int = 0, ora: float = 0):
+    """Il file scelto con 📂 nella pagina, se è in una delle cartelle guardate: da lì l'ologramma si aggiorna da solo."""
+    return {"url": await asyncio.to_thread(cad.trova, nome[:200], grande, ora)}
 
 
 @app.get("/api/modelli3d/leggero")
@@ -1968,6 +1997,8 @@ async def api_modelli3d_leggero(url: str = "", facce: int = 60_000):
     percorso = _modello_da_url(url)
     if percorso is None:
         return Response(status_code=404)
+    if percorso.suffix.lower() == ".3mf":  # nomi, colori e misure sono nel file: lo legge la pagina
+        return Response(status_code=204)
     try:
         pronto = await asyncio.to_thread(modello_leggero.leggero, percorso, _facce_leggere(facce))
     except Exception as e:  # noqa: BLE001 - un file strano: la pagina legge l'originale

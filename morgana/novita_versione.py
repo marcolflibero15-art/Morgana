@@ -22,4 +22,5 @@ NOVITA = (
     (18, "🎨", "Creo meglio immagini, video, modelli 3D e ologrammi", "immagini più grandi e ripassate nei dettagli, video più nitidi e senza scatti, modelli 3D colorati da ogni lato e ologrammi anche a colori veri: dimmi «mettilo a colori»"),
     (19, "👩‍💻", "Programmo davvero, e capisco meglio", "app, giochi e script li scrivo, li provo e li correggo prima di darteli, e poi si cambiano parlando; le richieste doppie le faccio tutte, e quando mi correggi («no, ho detto…», «d'ora in poi…») imparo"),
     (20, "📱", "Capisco meglio anche dal telefono da solo", "dalla 1.40 le richieste doppie, le correzioni («intendevo…»), i tuoi modi di dire e le regole («d'ora in poi…») valgono anche a computer spento, e quello che imparo passa al PC"),
+    (21, "📏", "L'ologramma diventa un banco da lavoro", "misuri tra due punti con il dito o le mani («prendi il metro»), i pezzi pesano e cadono («metti la gravità»), i progetti del tuo programma 3D si aggiornano da soli quando li esporti, e c'è il visore"),
 )
