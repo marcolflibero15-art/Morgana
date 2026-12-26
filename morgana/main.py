@@ -24,10 +24,10 @@ from fastapi import FastAPI, File, Form, Request, UploadFile, WebSocket, WebSock
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 
-from . import (aggiornamenti_pc, app_necessarie, app_su_misura, apprendimento, approvazioni, crescita, dispositivo, arrivi, ascolto, aspetto, avvisi, capacita, carattere, cellulare, cervello,
+from . import (aggiornamenti_pc, app_necessarie, app_su_misura, apprendimento, approvazioni, crescita, dispositivo, arrivi, ascolto, aspetto, avvisi, capacita, capire, carattere, cellulare, cervello,
                chiavi, codice_pc, conoscenze, github_rilasci,
                casa_marche, casa_regole, casa_voce, documenti, domotica,
-               gioco_aiuto, giochi_attivi, libreria_giochi, permessi,
+               gioco_aiuto, giochi_attivi, imparare, libreria_giochi, permessi,
                comandi_rapidi,
                computer, concentrazione, config, creativita, cucina, diario, lettura, interprete, llm, lol, memoria, migliorie,
                modello_leggero, programmatore,
@@ -585,7 +585,7 @@ BISCOTTO_APP = "morgana_app"  # il gettone del telefono collegato con il codice 
 # senza essere collegati si può solo aprire la pagina che chiede il codice (e mandare il codice)
 LIBERI = {"/telefono", "/installa", "/manifest.webmanifest", "/sw.js", "/static/icona.png", "/api/telefono/abbina",
           "/api/versione", "/static/telefono.js", "/static/plancia.js", "/static/temi.js", "/static/ponte.js",  # il programma della pagina, niente di personale
-          "/static/app_su_misura.js", "/static/su_misura.json", "/static/su_misura_testa.html",
+          "/static/app_su_misura.js", "/static/su_misura.json", "/static/su_misura_testa.html", "/static/capire.js",
           "/app/Morgana.apk",  # l'app Android: per collegarla serve comunque il codice del PC
           "/app/MorganaAmici.apk",  # la versione per gli amici (da sola, senza PC: niente di personale)
           "/static/come_installare.html", "/static/come_installare.pdf",  # la guida per installarla
@@ -2486,6 +2486,9 @@ def _istantanea_memoria() -> dict:
         "profilo": apprendimento.testo_profilo(massimo=1600, senza=("routine",)),
         # le parole che il riconoscimento sbaglia sempre e che l'utente ha insegnato a correggere: anche a PC spento
         "correzioni": _correzioni_ascolto(),
+        # le regole dette dall'utente dopo l'ultimo riordino del profilo (le altre sono già lì dentro) e i suoi modi di dire
+        "lezioni": memoria.lezioni(12, dal=(apprendimento.profilo() or {}).get("quando", 0)),
+        "modi": [{"frase": m["frase"], "vuol_dire": m["vuol_dire"]} for m in capire.modi()],
         # e quelle che ha insegnato a dire bene (per quando il telefono parla da solo)
         "pronunce": _pronunce(),
         "impegni": [{"id": i["id"], "testo": memoria.impegno_con_chiamata(i["testo"])[0], "quando": i["quando"],
@@ -2539,7 +2542,19 @@ def _applica_cambio(c: dict, adesso: float, dal_telefono: list) -> int:
             return 0  # dimenticato sul PC dopo che il telefono l'aveva imparato
         return int(memoria.ricorda(testo))
     if tipo == "dimentica" and len(str(c.get("testo", "")).strip()) >= 3:
-        return memoria.dimentica_simili(str(c["testo"])[:100], prima_di=ts)
+        return memoria.dimentica_simili(str(c["testo"])[:100], prima_di=ts) or memoria.dimentica_lezioni(str(c["testo"])[:100], prima_di=ts)
+    if tipo == "lezione":  # «d'ora in poi…» detto al telefono a PC spento: ripassa dagli stessi controlli di qui
+        regola = imparare.regola_detta(str(c.get("testo") or "")[:400])
+        return int(bool(regola) and memoria.aggiungi_lezione(regola))
+    if tipo in ("modo", "togli_modo") and str(c.get("frase") or "").strip():  # «quando dico X intendo Y»
+        frase, vuol_dire = str(c["frase"])[:60], str(c.get("vuol_dire") or "")[:200]
+        if tipo == "togli_modo":
+            return int(capire.dimentica_modo(frase))
+        return int(len(vuol_dire.strip()) >= 2 and capire.insegna(frase, vuol_dire).startswith(("Imparato", "D'accordo")))
+    if tipo == "correzione":  # una parola che il telefono aveva sentito male, corretta dall'utente
+        from . import pronuncia
+        sentito, giusto = c.get("sentito"), c.get("giusto")
+        return int(isinstance(sentito, str) and isinstance(giusto, str) and pronuncia.impara_ascolto(sentito, giusto).startswith("Fatto"))
     if tipo == "impegno":
         quando, testo = float(c["quando"]), str(c["testo"]).strip()[:200]
         ripeti = str(c.get("ripeti") or "")

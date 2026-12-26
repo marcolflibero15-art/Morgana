@@ -372,13 +372,16 @@ function preparaPc() {
 // app installata). Se non la trova ci pensa il cervello. Le cose del PC («apri il sito…», «sul computer») no.
 const APRI_APP_TELEFONO = /^\s*(?:morgana[\s,]+)?(?:apri(?:mi)?|avvia|lancia|fammi aprire)\s+(?:l['’]\s*app(?:licazione)?\s+(?:di\s+|della\s+|del\s+)?)?(.{2,40}?)[\s.!?]*$/i;
 const NON_APP = /\b(pc|computer|sito|link|pagina|file|cartella|mappa|visore|posta|email|e-mail|video|foto|immagine)\b/i;
-function apriAppSubito(testo) {
+function appDetta(testo) {  // apre l'app nominata → «Apro Spotify», o '' se non è un'app
   const m = String(testo || '').match(APRI_APP_TELEFONO);
-  if (!m || !appNativa() || NON_APP.test(m[1])) return false;
+  if (!m || !appNativa() || NON_APP.test(m[1])) return '';
   const r = telefonoFa('apri_app', { nome: m[1] });
-  if (!r?.ok) return false;
-  aggiungi('lei', r.testo);
-  return true;
+  return r?.ok ? r.testo : '';
+}
+function apriAppSubito(testo) {
+  const fatto = appDetta(testo);
+  if (fatto) aggiungi('lei', fatto);
+  return !!fatto;
 }
 // --- Capire meglio quello che dici -----------------------------------------------------------------------------------
 // Le parole che il riconoscimento sbaglia sempre allo stesso modo e che l'utente ha insegnato al PC («quando senti X
@@ -580,6 +583,54 @@ function subitoDalTelefono(testo, adesso = new Date()) {  // → la risposta, o 
   }
   return '';
 }
+// Una cosa sola, da fare subito da qui dentro una richiesta doppia («accendi la torcia e metti un timer di 10 minuti»):
+// solo quelle che non aprono altre pagine e non segnano niente
+const SI_FA_SUBITO = (t) => [CHE_ORE, CHE_GIORNO, TORCIA, IMPOSTAZIONI, ...TIMER].some((r) => r.test(t));
+const unaCosaSubito = (t) => (SI_FA_SUBITO(t) ? subitoDalTelefono(t) : appDetta(t));
+// Prima del cervello, quando risponde il telefono da solo: i modi di dire, le correzioni, le richieste doppie e le regole
+// (vedi capire.js). → { risposta } se è già tutto fatto; se no { daFare, nota, fatte } per il cervello
+function capisciPrima(testo) {
+  const C = window.capire;
+  if (!C) return { daFare: testo, nota: '', fatte: [] };
+  const insegnato = C.comando(testo, memoria.modi || []);
+  if (insegnato) { insegnato.cambi.forEach(registra); return { risposta: insegnato.testo }; }
+  let [daFare, nota] = C.espandi(testo, memoria.modi || []);
+  if (daFare !== testo) { const r = unaCosaSubito(daFare); if (r) return { risposta: r }; }
+  const archivio = leggiL('archivio_chat', []), ultimo = archivio[archivio.length - 1] || {}, fatte = [];
+  const corretta = C.correzione(testo, ultimo.d || '', ultimo.t || 0);
+  if (corretta) {
+    // la parola sentita male si impara, se non è una parola che usa davvero
+    if (corretta.sentito && corretta.giusto && !/\s/.test(corretta.sentito) && corretta.giusto.split(/\s+/).length <= 2 && corretta.sentito.length <= 60
+      && C.somiglia(corretta.sentito, corretta.giusto) >= 0.56 && !C.parolaSua(corretta.sentito, ultimo.d, archivio.map((s) => s.d))) {
+      registra({ tipo: 'correzione', sentito: corretta.sentito, giusto: corretta.giusto });
+    }
+    if (corretta.rifatta) {
+      daFare = corretta.rifatta;
+      // (timer no: quello sbagliato di prima va fermato, ci pensa il cervello)
+      const r = TIMER.some((x) => x.test(daFare)) ? '' : unaCosaSubito(daFare);
+      if (r) return { risposta: r };
+    }
+    return { daFare, nota: nota + C.notaCorrezione(corretta, ultimo.d), fatte };
+  }
+  const pezzi = C.parti(daFare).flatMap((p) => { const cose = C.stessoVerbo(p); return cose.length && cose.every((c) => APRI_APP_TELEFONO.test(c)) ? cose : [p]; });
+  if (pezzi.length > 1) {
+    while (pezzi.length) { const r = unaCosaSubito(pezzi[0]); if (!r) break; fatte.push(r); pezzi.shift(); }
+    if (!pezzi.length) return { risposta: fatte.map((f) => f.replace(/[.\s]*$/, '.')).join(' ') };
+    if (fatte.length) {
+      daFare = pezzi.join(' e ');
+      nota += `\n\n[Nota automatica, l'utente non la vede: la prima parte l'hai già fatta tu adesso (${fatte.join(' ').slice(0, 300)}). Non rifarla e non ripeterla: manca solo «${daFare}».]`;
+    }
+  }
+  if (!fatte.length && C.ripetuta(testo, ultimo.d || '', ultimo.t || 0)) nota += C.NOTA_RIPETUTA;
+  nota += C.notaParti(daFare);
+  // «d'ora in poi…», «la prossima volta…»: la regola è già sua quando comincia a rispondere
+  const regola = C.regolaDetta(testo, memoria.utente?.nome || (SOLO ? 'L\'utente' : 'L’utente'));
+  if (regola && !(memoria.lezioni || []).includes(regola)) {
+    registra({ tipo: 'lezione', testo, regola });
+    nota += "\n\n[Nota automatica, l'utente non la vede: la regola che ti ha dato è già salvata. Confermalo in due parole e, se c'è qualcosa da fare adesso, falla già così.]";
+  }
+  return { daFare, nota, fatte };
+}
 // L'archivio delle chat sul telefono (come la «memoria delle conversazioni» degli altri assistenti): gli ultimi 300
 // scambi, solo testo e accorciati, per ritrovare «la ricetta di cui abbiamo parlato» anche senza PC.
 function archiviaScambio(testo, risposta) {
@@ -648,14 +699,15 @@ async function invia(testo, allegato, dettato = false) {
   if (!testo && !allegato) return;
   if (!allegato && senzaRisposta && RIPROVA.test(testo) && Date.now() - senzaRisposta.quando < 600000) testo = senzaRisposta.testo;
   senzaRisposta = null;
-  if (!allegato && apriAppSubito(testo)) return;
-  const pronta = allegato || inChiamata ? '' : subitoDalTelefono(testo);
+  const doppia = !allegato && !inChiamata && !!window.capire && window.capire.parti(testo).length > 1;
+  if (!allegato && !doppia && apriAppSubito(testo)) return;
+  const pronta = allegato || inChiamata || doppia ? '' : subitoDalTelefono(testo);
   if (pronta) { if (!collegata) ricordaScambio(testo, pronta); mostraRisposta({ testo: pronta }); parlaSola(pronta); return; }
   // «riattacca» scritto nell'app (o in una chiamata di Morgana): subito qui, senza il PC
   if (!allegato && RIATTACCA.test(testo) && (appNativa() || inChiamata || chiamataId)) { chiudiChiamataAVoce(); return; }
   if (SOLO) {  // da sola: risponde lei, da qui (la prima volta servono nome e chiavi)
     if (!puoPensareDaSola()) { mostraPrimoAvvio(); return; }
-    await rispondiDaSola(testo);
+    await rispondiDaSola(dettato ? correggiDettato(testo) : testo);
     return;
   }
   if (!allegato && APRITI_PC.test(testo)) { await apritiSulPc(); return; }  // «apriti sul computer»: subito, senza pensarci
@@ -2454,7 +2506,20 @@ function impegniDaTogliere(impegni, testo, quando) {
 function applicaLocale(c, m) {
   m.fatti ||= []; m.impegni ||= []; m.liste ||= {};
   if (c.tipo === 'ricorda' && c.testo && !m.fatti.some((f) => normalizza(f) === normalizza(c.testo))) m.fatti.push(c.testo);
-  if (c.tipo === 'dimentica') { const via = new Set(fattiDaDimenticare(m.fatti, c.testo)); m.fatti = m.fatti.filter((f) => !via.has(f)); }
+  if (c.tipo === 'dimentica') {
+    const via = new Set(fattiDaDimenticare(m.fatti, c.testo)), regole = new Set(via.size ? [] : fattiDaDimenticare(m.lezioni || [], c.testo));
+    m.fatti = m.fatti.filter((f) => !via.has(f));
+    if (regole.size) m.lezioni = m.lezioni.filter((r) => !regole.has(r));
+  }
+  if (c.tipo === 'lezione' && c.regola) {  // una regola detta dall'utente: vale l'ultima, se dice quasi lo stesso
+    m.lezioni = [...(m.lezioni || []).filter((r) => r !== c.regola && !window.capire?.simili(r, c.regola)), c.regola].slice(-30);
+  }
+  if ((c.tipo === 'modo' || c.tipo === 'togli_modo') && c.frase) {  // «quando dico X intendo Y»
+    const stessa = (x) => normalizza(x.frase) === normalizza(c.frase);
+    m.modi = (m.modi || []).filter((x) => !stessa(x));
+    if (c.tipo === 'modo' && c.vuol_dire) m.modi = [...m.modi, { frase: c.frase, vuol_dire: c.vuol_dire }].slice(-120);
+  }
+  if (c.tipo === 'correzione' && c.sentito && c.giusto) m.correzioni = { ...(m.correzioni || {}), [String(c.sentito).toLowerCase()]: c.giusto };
   if (c.tipo === 'impegno' && c.testo && !m.impegni.some((i) => stessoImpegno(i, c))) {
     m.impegni.push({ id: 'tel' + Math.round((c.ts || Date.now() / 1000) * 1000), testo: String(c.testo).replace(/^📞\s*/, ''), quando: c.quando, ripeti: c.ripeti || '' });
   }
@@ -2590,7 +2655,7 @@ async function sincronizza() {
       portati += d.applicati || 0;
       // la memoria del PC, più le cose fatte qui che non sono ancora arrivate di là (anche la voce: senza, a PC spento
       // parlava con la voce del telefono invece che con quella di Morgana)
-      memoria = { fatti: d.fatti, profilo: d.profilo || '', correzioni: d.correzioni || {}, pronunce: d.pronunce || {}, impegni: d.impegni, liste: d.liste, cronologia: d.cronologia, utente: d.utente, voce: d.voce, ora: d.ora, posta_regole: d.posta_regole || {}, posta_gruppi: d.posta_gruppi || {}, scadenze: d.scadenze || [] };
+      memoria = { fatti: d.fatti, profilo: d.profilo || '', correzioni: d.correzioni || {}, pronunce: d.pronunce || {}, impegni: d.impegni, liste: d.liste, cronologia: d.cronologia, utente: d.utente, voce: d.voce, ora: d.ora, posta_regole: d.posta_regole || {}, posta_gruppi: d.posta_gruppi || {}, scadenze: d.scadenze || [], lezioni: d.lezioni || [], modi: d.modi || [] };
       for (const c of cambi) applicaLocale(c, memoria);
       salvaL('memoria', memoria);
       // i messaggi scambiati qui a PC spento sono arrivati di là (e tornano nella cronologia del PC): la copia locale
@@ -3394,7 +3459,11 @@ async function strumentoSola(nome, a, ctx, testoOriginale) {
   }
   if (nome === 'promemoria') {
     const pulito = String(a.testo || '').trim().replace(/^🤖\s*/, ''), senza = pulito.replace(INSISTI, '').trim(), insisti = !!senza && senza !== pulito;
-    const quando = quandoVero(a.quando), cosa = ((a.fai === true || a.fai === 'true') ? '🤖 ' : '') + (insisti ? senza : pulito);
+    let quando = quandoVero(a.quando);
+    const detto = quando ? quandoDetto(testoOriginale) : 0, scarto = Math.abs(detto - quando);  // (mezza giornata o il giorno sbagliato, alla stessa ora)
+    if (detto > Date.now() / 1000 && scarto >= 60 && Math.min(scarto % 43200, 43200 - scarto % 43200) < 60
+      && (scarto < 43260 || (!a.ripeti && /oggi|stasera|domani|luned|marted|mercoled|gioved|venerd|sabato|domenica/i.test(testoOriginale)))) quando = detto;
+    const cosa = ((a.fai === true || a.fai === 'true') ? '🤖 ' : '') + (insisti ? senza : pulito);
     if (!quando && String(a.quando || '').trim()) return `Non capisco la data «${a.quando}»: richiama lo strumento con quando = AAAA-MM-GG HH:MM (senza richiederla all'utente se l'ha già detta).`;
     if (!quando || !cosa) return `Manca ${!cosa ? 'cosa ricordare' : 'quando'}: chiedilo all'utente in poche parole.`;
     if (quando < Date.now() / 1000 - 60) return `Quell'ora (${dataOra(quando)}) è già passata: chiedi all'utente se intende un altro giorno.`;
@@ -3427,7 +3496,8 @@ async function strumentoSola(nome, a, ctx, testoOriginale) {
     const cosa = String(a.testo || '').trim();
     if (!cosa) return 'Niente da ricordare.';
     if (a.azione === 'dimentica') {
-      const via = fattiDaDimenticare(leggiL('memoria', memoria).fatti || [], cosa);
+      const mia = leggiL('memoria', memoria), fatti = fattiDaDimenticare(mia.fatti || [], cosa);
+      const via = fatti.length ? fatti : fattiDaDimenticare(mia.lezioni || [], cosa);
       if (!via.length) return `Non trovo un ricordo con «${cosa}» (o ce ne sono troppi simili): chiedi all'utente quale.`;
       registra({ tipo: 'dimentica', testo: cosa });
       return `Dimenticato: ${via.join(' · ')}.`;
@@ -3548,6 +3618,14 @@ function quandoVero(testo, adesso = new Date()) {
   else if (passata && !/oggi|stasera|stamattina/.test(s)) d.setDate(d.getDate() + 1);
   return d.getTime() / 1000;
 }
+// L'ora detta in chiaro dentro una frase («ricordami domani alle 5 di chiamare»), in secondi; 0 se non c'è o sono due
+function quandoDetto(frase) {
+  const s = String(frase || '').toLowerCase().replace(/’/g, "'"), ore = s.match(/(?:\balle|\ball'|\bore|\bper le)\s*\d{1,2}(?:[:.]\d{2}|\s+e\s+(?:\d{2}|mezza))?(?![\d:.]\d)/g) || [];
+  if (ore.length !== 1 || /\bogni\b|\btutt[ie] (?:i|le|gli)\b/.test(s)) return 0;
+  const giorno = s.match(/oggi|stasera|stamattina|domattina|dopodomani|domani|luned[iì]|marted[iì]|mercoled[iì]|gioved[iì]|venerd[iì]|sabato|domenica/), data = s.match(new RegExp(`\\d{1,2}[°º]?\\s+(?:${MESI.join('|')})(?:\\s+\\d{4})?`));
+  const momento = s.match(/mattin|pomeriggio|\bsera\b|notte|\balba\b|svegli|presto/);
+  return quandoVero([data ? data[0] : giorno ? giorno[0] : '', ore[0], momento ? momento[0] : ''].join(' '));
+}
 // I cervelli più piccoli chiudono lo stesso con «Fammi sapere se…»: via, se prima c'è già la risposta
 function senzaChiusura(t) {
   const s = t.replace(/(?<=[.!?»]\s+)(?:fammi sapere|se (?:hai bisogno|ti serve|vuoi sapere)|per qualsiasi|resto a disposizione|sono qui (?:se|per))[^.!?\n]*[.!?]*\s*$/i, '').trim();
@@ -3569,7 +3647,13 @@ function rispostaSincera(testo) {
   }
   return '';
 }
-function istruzioniSola() {
+function regoleSue(richiesta) {
+  const regole = (memoria.lezioni || []).slice(-8), sa = quelloCheSai();
+  const utili = window.capire && richiesta ? window.capire.ricordiUtili(richiesta, [...(memoria.fatti || []).filter((f) => !fattoInutile(f)), ...(memoria.lezioni || [])], [sa, ...regole].join('\n')) : [];
+  return `${regole.length ? `\nREGOLE CHE TI HA DATO (seguile sempre):\n${regole.map((r) => '- ' + r).join('\n')}` : ''}${
+    utili.length ? `\nRICORDI CHE C'ENTRANO CON QUESTA RICHIESTA (tienine conto):\n${utili.map((r) => '- ' + r).join('\n')}` : ''}`;
+}
+function istruzioniSola(richiesta = '') {
   const adesso = Date.now() / 1000, nome = memoria.utente?.nome || (SOLO ? 'chi ti usa' : 'L’utente');
   const impegni = (memoria.impegni || []).filter((i) => i.quando > adesso - 600 && i.quando < adesso + 14 * 86400 && !/^(📞\s*)?⏳/.test(i.testo || ''))
     .map((i) => `- ${dataOra(i.quando)}: ${i.testo}${i.ripeti ? ` (si ripete: ${i.ripeti})` : ''}`);
@@ -3605,7 +3689,7 @@ Se ti chiede cosa sai di lui: 2-4 frasi sulle cose più personali (chi è, dove 
 impostazioni o le richieste vecchie. Quello che sai di lui sono fatti, non cose da fare adesso.
 Adesso: ${dataOra(adesso)} (${giornoDi(new Date())}). Prossimi giorni: ${prossimiGiorni()}.
 Cose che sai di ${nome}:
-${quelloCheSai() || '- (niente ancora)'}
+${quelloCheSai() || '- (niente ancora)'}${regoleSue(richiesta)}
 Impegni dei prossimi giorni:
 ${impegni.join('\n') || '- nessuno'}${(memoria.scadenze || []).length ? `\nSCADENZE (bollette, rate, documenti): ${memoria.scadenze.slice(0, 12).map(fraseScadenza).join('; ')}.` : ''}
 Liste:
@@ -3713,13 +3797,17 @@ async function rispondiDaSola(testo, immagine = '') {
   pensa(true);
   memoria = leggiL('memoria', memoria);  // (l'altra pagina dell'app, intera o piccola, può averla cambiata)
   const ctx = { ui: [], fonti: [], inoltra: null, promemoria: false, richiesta: testo };
+  let capita = { daFare: testo, nota: '', fatte: [] };
   try {
     storicoSola = leggiL('storico_sola', storicoSola);
-    const sincera = immagine ? '' : rispostaSincera(testo);
+    if (!immagine) try { capita = capisciPrima(testo); } catch (e) { console.warn('Frase non analizzata', e); }
+    const sincera = immagine ? '' : capita.risposta || (capita.fatte.length ? '' : rispostaSincera(testo));
     if (sincera) { ricordaScambio(testo, sincera); pensa(false); mostraRisposta({ testo: sincera }); parlaSola(sincera); return; }
-    const giorni = giorniVeri(testo);
-    const domanda = immagine ? [{ type: 'text', text: testo }, { type: 'image_url', image_url: { url: immagine } }] : testo;
-    const messaggi = [{ role: 'system', content: istruzioniSola() + (giorni ? `\nGiorni calcolati dal calendario (sono giusti): ${giorni}.` : '') },
+    const richiesta = capita.daFare;  // la frase tradotta, corretta, o quello che resta da fare
+    ctx.richiesta = richiesta;
+    const giorni = giorniVeri(richiesta);
+    const domanda = immagine ? [{ type: 'text', text: testo }, { type: 'image_url', image_url: { url: immagine } }] : (capita.fatte.length ? richiesta : testo) + capita.nota;
+    const messaggi = [{ role: 'system', content: istruzioniSola(immagine ? '' : richiesta) + (giorni ? `\nGiorni calcolati dal calendario (sono giusti): ${giorni}.` : '') },
       ...storiaBreve(), { role: 'user', content: domanda }];
     const aspetta = (s) => mostraFase(`⏳ I cervelli gratuiti sono pieni per un attimo: riprovo tra ${s} secondi`);
     let preferito = null, finale = '', ripreso = false;
@@ -3729,7 +3817,7 @@ async function rispondiDaSola(testo, immagine = '') {
       const { messaggio: m, cervello } = await chiediCervello(messaggi, { strumenti, vista: !!immagine, preferito, aspetta });
       preferito = cervello;
       if (!m.tool_calls?.length) {
-        if (SOLO || immagine || !postaNonGuardata(testo, usati) || /non (riesco|sono riuscit|posso|ho potuto)/i.test(m.content || '')) { finale = m.content; break; }
+        if (SOLO || immagine || !postaNonGuardata(richiesta, usati) || /non (riesco|sono riuscit|posso|ho potuto)/i.test(m.content || '')) { finale = m.content; break; }
         if (ripreso) { finale = 'Non sono riuscita a guardare la posta, e non voglio dirti cose a caso. Richiedimelo tra un minuto.'; break; }
         ripreso = true;
         messaggi.push({ role: 'assistant', content: m.content }, { role: 'user', content: '[Controllo automatico, l\'utente non lo vede] Non hai guardato la posta: quello che hai scritto è inventato, non usarlo. Chiama adesso lo strumento posta (azione=controlla) e rispondi solo con quello che trovi.' });
@@ -3743,13 +3831,14 @@ async function rispondiDaSola(testo, immagine = '') {
         let esito;
         usati.add(t.function?.name);
         mostraFase(FASI_SOLA[t.function?.name]);
-        try { esito = await strumentoSola(t.function?.name, a, ctx, testo); } catch (e) { esito = `Non è riuscito (${e?.message || e}).`; }
+        try { esito = await strumentoSola(t.function?.name, a, ctx, richiesta); } catch (e) { esito = `Non è riuscito (${e?.message || e}).`; }
         messaggi.push({ role: 'tool', tool_call_id: t.id, name: t.function?.name, content: String(esito).slice(0, 3500) });
       }
     }
     if (!finale) finale = (await chiediCervello(messaggi, { vista: !!immagine, preferito, aspetta })).messaggio.content;
     // (pulita anche nella storia: se no il cervello rivede i suoi asterischi e li rimette)
-    const risposta = senzaChiusura(testoPulito(eseguiAzioni(finale))) || (ctx.inoltra ? 'Ci penso dal PC.' : '…');
+    const detta = senzaChiusura(testoPulito(eseguiAzioni(finale))) || (ctx.inoltra ? 'Ci penso dal PC.' : '…');
+    const risposta = [...capita.fatte.map((f) => f.replace(/[.\s]*$/, '.')), detta].join(' ');  // anche la parte già fatta da qui
     const inChat = toniInChat(risposta);  // i segni del tono si sentono soltanto
     ricordaScambio(testo, inChat);
     if (ctx.fonti.length) ctx.ui.push({ tipo: 'fonti', fonti: ctx.fonti });
@@ -3761,9 +3850,10 @@ async function rispondiDaSola(testo, immagine = '') {
   } catch (e) {
     pensa(false);
     if (!(e instanceof SenzaCervello)) console.warn('Risposta da sola non riuscita', e);
+    if (capita.fatte?.length) aggiungi('lei', capita.fatte.join(' '));  // la prima parte è fatta: si riprova solo il resto
     avvisoRiprova(e?.senzaRete ? 'Adesso sono senza internet: riprova appena torna la connessione.'
       : e instanceof SenzaCervello ? 'Ho finito per qualche minuto le risposte gratuite dei miei cervelli (internet c\'è): riprova tra un paio di minuti, oppure apri Morgana sul PC.'
-        : 'Qualcosa è andato storto mentre pensavo.', testo);
+        : 'Qualcosa è andato storto mentre pensavo.', capita.fatte?.length ? capita.daFare : testo);
   }
 }
 // Una foto a PC spento: la guarda lei, rimpicciolita (così parte in fretta anche fuori casa)

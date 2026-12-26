@@ -724,6 +724,16 @@ def archivia_lezioni(quali: dict[int, str]) -> int:
     return len(righe)
 
 
+def dimentica_lezioni(testo: str, prima_di: float | None = None) -> int:
+    """«Dimentica la regola dell'ombrello» detto al telefono: come `dimentica_simili`, ma per le regole (si mettono da parte)."""
+    limite, frase, parole = (prima_di or time.time()) + 5, normalizza(testo), parole_fatto(testo)
+    righe = [r for r in righe_lezioni() if (r["creato"] or 0) <= limite]
+    trovate = [r for r in righe if frase and frase in normalizza(r["testo"])]
+    if not trovate and (len(parole) >= 2 or any(len(p) >= 5 for p in parole)):
+        trovate = [r for r in righe if parole <= set(normalizza(r["testo"]).split())]
+    return archivia_lezioni({r["id"]: "tolta dal telefono, su richiesta" for r in trovate}) if 0 < len(trovate) <= 3 else 0
+
+
 def tutto_quello_che_so() -> list[dict]:
     """I fatti e le lezioni, con la data: ci si pescano quelli che c'entrano con una richiesta (vedi imparare.ricordi_utili)."""
     return [dict(r) for r in _esegui("SELECT testo, creato FROM fatti UNION ALL SELECT testo, creato FROM lezioni", tutti=True)]

@@ -6,7 +6,8 @@
   prima, quindi la si ricostruisce giusta e si rifà quella, invece di prendere la frase da sola.
 - I modi di dire dell'utente («quando dico la solita intendo la mia playlist»): li insegna lui, valgono subito e per sempre.
 
-Qui non c'è nessun cervello online: sono regole, quindi rispondono all'istante e funzionano anche senza internet."""
+Qui non c'è nessun cervello online: sono regole, quindi rispondono all'istante e funzionano anche senza internet.
+Le stesse regole, per il telefono quando risponde da solo, stanno in web/capire.js: cambiandole qui vanno cambiate anche lì."""
 import difflib
 import json
 import logging
@@ -270,6 +271,15 @@ def insegna(frase: str, vuol_dire: str) -> str:
     return f"Imparato: quando dici «{frase}» intendi «{vuol_dire}»."
 
 
+def dimentica_modo(frase: str) -> bool:
+    tutti = modi()
+    restano = [x for x in tutti if piana(x["frase"]) != piana(frase)]
+    if len(restano) == len(tutti):
+        return False
+    _salva(restano)
+    return True
+
+
 def comando(testo: str) -> str | None:
     """Le frasi con cui l'utente insegna, chiede o toglie i suoi modi di dire: la risposta, o None se la frase parla d'altro."""
     testo = " ".join((testo or "").split())
@@ -278,12 +288,8 @@ def comando(testo: str) -> str | None:
         return insegna(m["x"], m["y"])
     m = _DIMENTICA.match(testo)
     if m:
-        tutti = modi()
-        restano = [x for x in tutti if piana(x["frase"]) != piana(m["x"])]
-        if len(restano) == len(tutti):
-            return f"«{m['x']}» non è tra i modi di dire che mi hai insegnato."
-        _salva(restano)
-        return f"Dimenticato: «{m['x']}» torna una frase normale."
+        return (f"Dimenticato: «{m['x']}» torna una frase normale." if dimentica_modo(m["x"])
+                else f"«{m['x']}» non è tra i modi di dire che mi hai insegnato.")
     if _ELENCO.fullmatch(piana(testo)):
         tutti = modi()
         if not tutti:
