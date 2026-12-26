@@ -77,7 +77,7 @@ ESTERNI = {"cerca_web": None, "approfondisci": None, "notizie": None, "posta": N
 # nome dello strumento → azioni che, dopo un contenuto esterno, vogliono il sì dell'utente (None = tutte). Messaggi,
 # comandi del PC, script e chiusura dei programmi lo chiedono già sempre.
 DOPO_ESTERNI = {"computer": {"apri_app", "chiudi_app", "apri", "scrivi", "tasti", "clic", "scorri", "finestre"},
-                "file": {"scrivi"}, "usa_pc": {"avvia"}, "memoria": {"ricorda", "dimentica"},
+                "file": {"scrivi"}, "programma": {"crea", "modifica", "correggi"}, "usa_pc": {"avvia"}, "memoria": {"ricorda", "dimentica"},
                 "sorveglia": {"aggiungi"}, "appunti": {"scrivi"}, "laboratorio": None, "morgana": {"spegni", "riavvia"},
                 "promemoria": {"cancella"}, "liste": {"svuota"}, "scadenze": {"fatta", "togli"}, "posta": {"disiscrivi"},
                 "avvisi_telefono": {"chiama_se", "non_chiamare_per", "quando_chiamare"},
@@ -539,9 +539,19 @@ SCHEMI = [
             "gioco": {**S, "description": "il nome del gioco, se lo dice"}}, ["azione"])),
     (2, _f("guarda_schermo", "Guarda lo schermo del PC (app, giochi, finestre, messaggi) e rispondi a una domanda su ciò che si vede.",
            {"domanda": S}, ["domanda"])),
+    (2, _f("programma", "La programmatrice: scrive programmi completi (app, giochi, siti, pagine web, script, qualunque linguaggio), li prova davvero, "
+                        "corregge quello che non va e li tiene con tutte le versioni. crea = un programma nuovo; modifica = cambiare, aggiungere o "
+                        "aggiustare qualcosa in uno già fatto («metti il punteggio», «il tasto non va», «più grande»); correggi = il codice DELL'UTENTE "
+                        "(incollato nella chat o in un file) che dà errore; spiega = cosa fa un codice; elenca = i programmi fatti; apri; esegui = avvia uno "
+                        "script; annulla = torna alla versione di prima. Usalo SEMPRE per il codice, invece di scriverlo nella chat.",
+           {"azione": {"type": "string", "enum": ["crea", "modifica", "correggi", "spiega", "elenca", "apri", "esegui", "annulla"]},
+            "richiesta": {**S, "description": "cosa deve fare o cosa cambiare: TUTTI i dettagli detti dall'utente, anche nei messaggi prima, e l'errore che vede se "
+                                              "c'è. Mai il codice."},
+            "nome": {**S, "description": "il programma già fatto di cui si parla (se manca: l'ultimo)"},
+            "file": {**S, "description": "solo per correggi e spiega, se il codice è in un file: 'ultimo' o il percorso"}}, ["azione"])),
     (2, _f("file", "Leggi file (pdf, word, excel, testo, codice, foto), cerca file per nome nelle cartelle dell'utente, "
-                   "elenca cartelle, scrivi file e app nella cartella progetti, esegui script Python dei progetti. "
-                   "Non per i modelli 3D: per quelli crea_modello_3d.",
+                   "elenca cartelle, scrivi un file di testo nella cartella progetti, esegui script Python dei progetti. "
+                   "Non per app e programmi (strumento programma) né per i modelli 3D (crea_modello_3d).",
            {"azione": {"type": "string", "enum": ["leggi", "cerca", "elenca", "scrivi", "esegui"]},
             "percorso": {**S, "description": "'ultimo' = ultimo file ricevuto o trovato; per cerca: parole del nome "
                                               "(es. bolletta luce); per scrivi/esegui: dentro progetti, es. calcolatrice/index.html"},
@@ -558,7 +568,7 @@ SCHEMI = [
                           "analisi di un file Excel/CSV con tabelle e grafici, grafici di dati, e DOCUMENTI veri da "
                           "aprire o stampare: Word (lettere, relazioni, curriculum), PowerPoint (presentazioni), Excel "
                           "(tabelle, piani, budget), PDF. I file vanno in Progetti Morgana\\Documenti e si aprono a "
-                          "schermo. Non per app e siti (strumento file) né per spiegazioni (approfondisci).",
+                          "schermo. Non per app, giochi e siti (strumento programma) né per spiegazioni (approfondisci).",
            {"richiesta": {**S, "description": "cosa fare, in italiano, completa di TUTTI i dettagli, i numeri e i dati "
                                               "detti dall'utente (anche nei messaggi prima) e del formato voluto"},
             "file": {**S, "description": "SOLO se c'è un file da usare (se no ometti del tutto questo campo, mai null): "
@@ -944,6 +954,12 @@ INDIZI = [
     ("guarda_schermo", r"schermo|cosa vedi|guarda|cosa c [eè]|livello|gioco|finestra|questa pagina|"
                        # «vedi qua sopra?», «nella home page…»: parla di quello che ha davanti
                        r"\bvedi\b|\bvedere\b|qua (al lato|sopra|sotto|a destra|a sinistra)|in (alto|basso) a|home ?page"),
+    # scrivere, cambiare, aggiustare e spiegare programmi
+    ("programma", r"\bprogramm(a|i|ino|ini|are|ami|alo|azione)\b|\bcodic[ei]\b|codific|\bscript\b|\bsit[oi]\b|pagina web|\bhtml\b|javascript|\bpython\b|\bjava\b|c\+\+|"
+                  r"arduino|\bsql\b|\bcss\b|\bbug\b|\bdebug|"
+                  r"(crea|crei|fa|fai|scriv|svilupp|costrui|realizz|invent|vorrei|voglio|mi serve)\w* .{0,30}\b(app|applicazion\w*|gioc\w+|giochino|calcolatrice|calcolatore|strumento|"
+                  r"quiz|convertitore|generatore|gestionale|tabellone|simulatore)\b|\b(def|class|import|function|return|const|print|console)\b ?[\w(.{]|"
+                  r"(errore|error|exception|traceback) |versione di prima|(punteggio|livello|tasto|pulsante|schermata) .{0,30}(gioco|app)|(nel|del|al|il) (gioco|giochino) che"),
     ("file", r"file|cartell|document|pdf|word|excel|leggi|progett|script|codice|programm|\bapp\b|applicazion|sito|"
              r"html|python|salva|trova|crea|scrivi"),
     ("documenti file", r"document|nei miei file|in (quale|che|un) file|dove (ho|avevo) (scritto|salvato|messo)|"
@@ -1093,7 +1109,7 @@ FASI = {
     "sistema": "🖥️ Controllo il PC", "posta": "📧 Guardo la posta", "computer": "🪄 Uso il PC",
     "messaggio": "💬 Preparo il messaggio", "telefono": "📲 Uso il telefono", "visore": "🪟 Preparo il visore",
     "partita": "🎮 Guardo la partita", "giochi": "🎮 Guardo i tuoi giochi", "guarda_schermo": "👁️ Guardo lo schermo", "file": "📁 Cerco tra i file",
-    "laboratorio": "🧪 Calcolo nel laboratorio", "sorveglia": "👁️ Imposto la sorveglianza", "liste": "📋 Aggiorno le liste",
+    "laboratorio": "🧪 Calcolo nel laboratorio", "programma": "👩‍💻 Lavoro al programma", "sorveglia": "👁️ Imposto la sorveglianza", "liste": "📋 Aggiorno le liste",
     "appunti": "📋 Leggo gli appunti", "musica": "🎵 Sistemo la musica", "trading": "📈 Controllo il trading",
     "lol": "🎮 Analizzo la partita", "spese": "💶 Controllo le spese", "diario": "📔 Apro il diario",
     "video": "📺 Cerco il video", "leggi_ad_alta_voce": "📖 Preparo la lettura", "quiz": "❓ Preparo il quiz",
@@ -1131,6 +1147,7 @@ SUGGERIMENTI = {
     "cucina": ["Quali ingredienti mi servono?", "Vai al passo successivo"],
     "sistema": ["Chi consuma più RAM?", "Fai un controllo completo"],
     "laboratorio": ["Fammi un grafico", "Spiegami i passaggi"],
+    "programma": ["Che programmi hai fatto?", "Spiegami come funziona"],
     "casa": ["Quali luci sono accese?", "Spegni tutte le luci", "Quali automazioni ci sono?"],
     "novita": ["Quali argomenti segui?", "Seguimi anche un altro argomento"],
     "arrivi": ["Leggimi l'ultimo", "Riassumi le email di oggi"],
@@ -2027,14 +2044,26 @@ async def _promemoria(a, ctx):
     if not a.get("quando") and a.get("minuti") is None:
         return ("NON FATTO: manca «quando». Se l'utente l'ha detto, richiama promemoria con quando=AAAA-MM-GG HH:MM "
                 "(calcolato da oggi) oppure minuti; se no chiedigli quando.")
+    quando, minuti = None, re.search(r"\d+(?:[.,]\d+)?", str(a.get("minuti") if a.get("minuti") is not None else ""))
     if a.get("quando"):
         try:
             quando = datetime.strptime(str(a["quando"]).strip().replace("T", " ")[:16], "%Y-%m-%d %H:%M").timestamp()
         except ValueError:
-            return "Data non valida: usa il formato AAAA-MM-GG HH:MM."
-    elif a.get("minuti") is not None:
-        quando = time.time() + float(a["minuti"]) * 60
-    else:
+            if not minuti:
+                return "Data non valida: usa il formato AAAA-MM-GG HH:MM."
+    if quando and a.get("quando"):  # stessa ora ma mezza giornata o il giorno sbagliato: vale quello che ha detto («domani alle 5» è il pomeriggio)
+        from . import quando as parole
+
+        for frase in (getattr(ctx, "rifatta", ""), getattr(ctx, "richiesta", "")):
+            detto, ogni = parole.dalle_parole(frase) if frase else (None, "")
+            scarto = abs(detto - quando) if detto else 0
+            giorno = re.search(r"\b(?:oggi|stasera|(?:dopo)?domani|lunedì|martedì|mercoledì|giovedì|venerdì|sabato|domenica)\b", frase or "", re.I)
+            if scarto >= 60 and min(scarto % 43200, 43200 - scarto % 43200) < 60 and (scarto < 43260 or giorno and not ogni):
+                quando = detto
+                break
+    if minuti and (quando is None or quando < time.time() - 60):  # «tra 10 minuti» vale più di un'ora calcolata male
+        quando = time.time() + float(minuti.group(0).replace(",", ".")) * 60
+    if quando is None:
         return "Dimmi quando: tra quanti minuti oppure il giorno e l'ora."
     if quando < time.time() - 60:
         return "Quel momento è già passato: controlla il giorno e l'ora."
@@ -2045,7 +2074,7 @@ async def _promemoria(a, ctx):
     chiamata = bool(a.get("chiamata"))
     ripeti = a.get("ripeti") if a.get("ripeti") in memoria.RIPETIZIONI else ""
     volte = f", e poi {memoria.RIPETIZIONI[ripeti]}" if ripeti else ""
-    if a.get("esegui"):  # un compito programmato: a quell'ora lo fa (main.esegui_compito)
+    if a.get("esegui") and not re.match(r"(?:timer|sveglia)\b", testo, re.I):  # un compito programmato: a quell'ora lo fa (main.esegui_compito)
         memoria.aggiungi_impegno(memoria.SEGNO_COMPITO + testo, quando, ripeti)
         return (f"Compito programmato: {quando_a_parole(quando)}{volte} farò «{testo}» e ti porto il risultato (a voce "
                 "qui, o sul telefono se non sei al PC).")
@@ -3249,7 +3278,16 @@ async def _file(a, ctx):
     if azione == "cerca":
         return await asyncio.to_thread(computer.cerca_file, percorso)
     if azione == "scrivi":
+        guai = []
+        if percorso.lower().endswith(".py"):  # un programma Python si legge prima di dire che è fatto
+            from . import programmatore
+
+            cartella = computer.dentro_progetti(percorso).parent
+            guai = programmatore.controlla_python(a.get("contenuto") or "", {p.stem for p in cartella.glob("*.py")} if cartella.is_dir() else set())
         esito = await asyncio.to_thread(computer.scrivi_file, percorso, a.get("contenuto") or "")
+        if guai and esito.startswith("File salvato"):
+            esito += (f"\nATTENZIONE, il programma ha degli errori: {'; '.join(guai)}. Non dire che è pronto: correggilo e riscrivilo, o usa lo strumento programma "
+                      "con azione correggi.")
         if esito.startswith("File salvato"):  # anteprima nella finestra di Morgana (app web funzionante, o il codice)
             from urllib.parse import quote
 
@@ -3625,6 +3663,12 @@ async def _controllo(a, ctx):
     return controllo.a_voce(esito)
 
 
+async def _programma(a, ctx):
+    from . import programmatore
+
+    return await programmatore.esegui(a, ctx)
+
+
 async def _laboratorio(a, ctx):
     from urllib.parse import quote
 
@@ -3667,7 +3711,7 @@ async def _tutorial(a, ctx):
             "consigliare, meteo, notizie, mappe e globo, ricerche web, immagini, video, modelli 3D da stampare, "
             "aprire la posta e dire chi ha scritto, salute e pause, controllo e ottimizzazione del PC, aprire, chiudere e usare app, mandare "
             "messaggi su Discord, WhatsApp e Telegram, vedere schermo e file, "
-            "programmare, conti esatti, grafici e documenti Word, PowerPoint, Excel e PDF con il laboratorio, "
+            "programmare app, giochi e script provandoli davvero, correggere e spiegare codice, conti esatti, grafici e documenti Word, PowerPoint, Excel e PDF con il laboratorio, "
             "interprete dal vivo con 9 lingue (traduce a voce nei due sensi, «fai da interprete con l'inglese»), controllo "
             "generale di sé stessa, comandare le finestre e modellare in 3D con le mani davanti alla webcam, ricordare e imparare le abitudini, imparare da sola funzioni su misura adatte ai componenti e ai programmi del computer, chiedere i permessi anche sul telefono, promemoria, riconoscere le voci, funzionare dal telefono con l'app (link e codice dal pulsante 📲 Telefono), cambiare aspetto e tema."
             "Invita a toccare gli esempi nella guida.")

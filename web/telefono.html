@@ -189,6 +189,13 @@
 .msg details.scheda.attento { border-color: #d9822b; }
 .persona input[type=text] { flex: 1; min-width: 0; padding: 9px 12px; border-radius: 10px; border: 1px solid var(--linea); background: var(--carta); color: var(--scritta); font: inherit; }
 .msg details.scheda summary { font-weight: 500; margin-bottom: 4px; }
+    #programma-aperto { position: fixed; inset: 0; z-index: 90; display: flex; flex-direction: column; background: var(--sfondo); }
+    #programma-aperto header { flex: none; display: flex; align-items: center; gap: 10px; padding: calc(8px + env(safe-area-inset-top)) 10px 8px 18px; border-bottom: 1px solid var(--linea); }
+    #programma-aperto header b { flex: 1; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    #programma-aperto header button { width: 44px; height: 44px; border-radius: 50%; border: 0; background: var(--carta); color: var(--scritta); font-size: 17px; }
+    #programma-aperto iframe { flex: 1; width: 100%; border: 0; background: #fff; }
+    #programma-aperto pre { flex: 1; margin: 0; padding: 14px; overflow: auto; font: 13px/1.5 monospace; }
+    #programma-aperto p { padding: 20px; color: var(--scritta-tenue); }
     .msg a.fonte { display: block; margin-top: 6px; font-size: 13px; color: var(--scritta-tenue); white-space: normal; }
     .msg a.azione { display: block; margin-top: 10px; padding: 13px 16px; border-radius: 16px; text-align: center; font-weight: 500;
                     color: var(--sfondo); background: var(--scritta); text-decoration: none; }

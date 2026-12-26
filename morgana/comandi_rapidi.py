@@ -51,6 +51,7 @@ INTENTI = [  # (intento, espressione sulla frase pulita); la prima che corrispon
     ("pausa", r"(metti )?(in )?pausa( la musica| la canzone)?|(ferma|stoppa|spegni|blocca|interrompi) (la )?(musica|canzone)|"
               r"stop( musica)?|basta musica"),
     ("avanti", r"(passa|vai|salta) (alla |a |al )?(prossima|prossimo|successiva|successivo|altra|altro)( canzone| brano| pezzo)?|"
+               r"(metti|manda) (la |il )?(prossima|prossimo|successiva|successivo)( canzone| brano| pezzo)?|"
                r"(prossima|prossimo|successiva|successivo|altra|altro) (canzone|brano|pezzo|traccia)|"
                r"cambia (canzone|brano|pezzo|musica|traccia)|salta( questa| questo)?( canzone| brano)?|"
                r"(manda|metti|vai|porta) avanti( la canzone| il brano| la musica| alla prossima)*|"
@@ -673,8 +674,12 @@ PROMEMORIA_TRA = re.compile(
 # «ricordami venerdì alle 18 di passare in farmacia», «svegliami domani alle 7», «ogni lunedì alle 20 ricordami la
 # pallavolo»: giorno e ora li calcola quando.py (sicuro, anche senza internet), il resto della frase è cosa ricordare
 PROMEMORIA_ALLE = re.compile(r"\b(ricordami|ricordamelo|rammentami|avvisami|segnami|svegliami|chiamami|telefonami|"
-                             r"fammi ricordare|metti un promemoria|promemoria)\b")
+                             r"fammi ricordare|metti un promemoria|promemoria)\b|"
+                             r"^((metti|mettimi|imposta|impostami|punta|fissa|mi serve|voglio) )?((la|una) )?sveglia( per| alle| alle ore| domani|"
+                             r" oggi| dopodomani| tutti| ogni| dal| \d)")
 _VIA_DAL_PROMEMORIA = [
+    r"^\s*((metti|mettimi|imposta|impostami|punta|fissa|mi serve|voglio) )?((la|una) )?sveglia\b( per\b)?",
+    r"(?<![\d:.,/])\d{1,2}[:.]\d{2}(?![\d:.,/])|\bdal lunedi al venerdi\b",
     r"\b(ricordami|ricordamelo|rammentami|avvisami|segnami|svegliami|chiamami|telefonami|fammi ricordare|"
     r"metti un promemoria( per)?|promemoria)\b",
     r"\b(ogni|tutti i|tutte le) (giorno|giorni|mattina|sera|settimana|mese|anno|lunedi|martedi|mercoledi|giovedi|"
@@ -707,7 +712,7 @@ def cosa_promemoria(testo: str) -> str | None:
     t = re.sub(r"^((di|che|per|a|e|mi|me)\s+)+", "", t, flags=re.I).strip()
     t = re.sub(r"(\s+(di|che|per|a|e))+$", "", t, flags=re.I).strip()
     if not t:
-        return "sveglia" if re.search(r"svegliami", testo.lower()) else None
+        return "sveglia" if re.search(r"svegliami|\bsveglia\b", testo.lower()) else None
     return t
 
 
@@ -1594,7 +1599,9 @@ async def esegui(intento: str, frase: str, ctx=None) -> str | dict | None:
         cosa = cosa_promemoria(frase)
         if not momento or not cosa:
             return None
-        chiamata = bool(re.search(r"svegliami|chiamami|telefonami|squill", frase.lower()))
+        if ctx.canale == "telefono" and re.search(r"\bsveglia\b", frase.lower()):
+            return None  # dal telefono la sveglia è quella vera del telefono: ci pensa lo strumento cellulare
+        chiamata = bool(re.search(r"svegliami|\bsveglia\b|chiamami|telefonami|squill", frase.lower()))
         return await strumenti._promemoria({"azione": "imposta", "testo": cosa, "ripeti": ripeti, "chiamata": chiamata,
                                             "quando": time.strftime("%Y-%m-%d %H:%M", time.localtime(momento))}, ctx)
     if intento == "promemoria_tra":

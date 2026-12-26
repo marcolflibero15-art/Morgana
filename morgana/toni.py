@@ -32,7 +32,7 @@ SINONIMI = {"ironico": "ironica", "ironia": "ironica", "sarcastica": "ironica", 
             "sarcastic": "ironica", "laughs": "ride", "laughing": "ride", "whispers": "sussurra",
             "whispering": "sussurra", "sings": "canta", "singing": "canta", "excited": "entusiasta", "sad": "triste",
             "sighs": "sospira", "surprised": "sorpresa", "mischievously": "maliziosa", "annoyed": "seccata"}
-NORMALE = {"normale", "seria", "neutra"}
+NORMALE = {"normale", "seria", "neutra", "serio", "neutro", "calma", "normal", "neutral", "serious", "calm"}
 # un sospiro o una risata riguardano la frase in cui stanno; gli altri valgono fino al segno dopo
 MOMENTANEI = {"ride", "sospira", "sorpresa"}
 _PAROLE = sorted(set(TONI) | set(SINONIMI) | NORMALE, key=len, reverse=True)

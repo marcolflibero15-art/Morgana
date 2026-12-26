@@ -10,8 +10,8 @@ from datetime import datetime
 from pathlib import Path
 from urllib.parse import urlparse
 
-from . import (apprendimento, approvazioni, capacita, carattere, codice_pc, comandi_rapidi, config, conoscenze, frasi, interprete, llm, memoria,
-               parlato, quiz, riservato, salute, servizi, sistema, strumenti, toni)
+from . import (apprendimento, approvazioni, capacita, capire, carattere, codice_pc, comandi_rapidi, config, conoscenze, frasi, imparare,
+               interprete, llm, memoria, programmatore, parlato, quiz, riservato, salute, servizi, sistema, strumenti, toni)
 
 try:  # l'orologio Nova è facoltativo: senza il suo modulo Morgana fa semplicemente a meno di lui
     from . import nova
@@ -63,7 +63,7 @@ LIMITI: niente che possa danneggiare l'utente o altri nella realtà (violenza, i
 # minuto ogni riga in meno conta
 REGOLE = [
     ({"file", "crea_modello_3d", "crea_immagine", "crea_video"},
-     "- Codice e app: scrivili con lo strumento file nella cartella progetti. Modelli 3D: SEMPRE lo strumento crea_modello_3d, mai lo strumento file: modo pezzi per tutti gli oggetti costruiti dall'uomo (attrezzi, apparecchi, mobili, veicoli, contenitori, giochi: li progetta guardando foto vere, coi loro componenti da smontare), modo ia per persone, personaggi, animali, piante, cibi e statue (diventano un modello 3D vero e dettagliato), modo codice (OpenSCAD in millimetri) solo per pezzi tecnici con misure precise. Per una cosa che esiste davvero (personaggio di un gioco, film o cartone, oggetto famoso, prodotto) metti SEMPRE nome_inglese: si cerca prima un modello gratuito già fatto, e se non c'è si parte da un'immagine vera; nuovo=true solo se l'utente vuole che lo crei comunque. Immagini e video: descrizioni in inglese."),
+     "- Modelli 3D: SEMPRE lo strumento crea_modello_3d, mai lo strumento file: modo pezzi per tutti gli oggetti costruiti dall'uomo (attrezzi, apparecchi, mobili, veicoli, contenitori, giochi: li progetta guardando foto vere, coi loro componenti da smontare), modo ia per persone, personaggi, animali, piante, cibi e statue (diventano un modello 3D vero e dettagliato), modo codice (OpenSCAD in millimetri) solo per pezzi tecnici con misure precise. Per una cosa che esiste davvero (personaggio di un gioco, film o cartone, oggetto famoso, prodotto) metti SEMPRE nome_inglese: si cerca prima un modello gratuito già fatto, e se non c'è si parte da un'immagine vera; nuovo=true solo se l'utente vuole che lo crei comunque. Immagini e video: descrizioni in inglese."),
     ({"sorveglia", "avvisi_telefono"},
      "- «Avvisami se/quando…», «tienimi d'occhio…», «dimmi appena…», «ogni mattina alle 8 il riassunto»: strumento "
      "sorveglia (non promemoria, che è per un'ora precisa). «Chiamami» adesso: avvisi_telefono azione chiama; "
@@ -73,11 +73,16 @@ REGOLE = [
     ({"appunti"},
      "- «Quello che ho copiato» (tradurre, riassumere, correggere): strumento appunti leggi, e se serve appunti scrivi per lasciare il risultato pronto da incollare."),
     ({"file"}, "- «Trova il file...»: strumento file con azione cerca."),
+    ({"programma"},
+     "- App, giochi, siti, pagine web, script e qualunque codice: SEMPRE lo strumento programma, mai codice scritto nella chat o con lo strumento "
+     "file. crea = una cosa nuova (metti nella richiesta TUTTO quello che ha detto, anche nei messaggi prima); modifica = cambiare o aggiungere "
+     "qualcosa a un programma già fatto («aggiungi il punteggio», «non funziona il tasto»); correggi = il suo codice che non va; spiega = capire un "
+     "codice. Lavora in sottofondo e lo prova davvero prima di consegnarlo: non promettere che è pronto finché non lo è."),
     ({"laboratorio"},
      "- Conti precisi (percentuali, mutui, interessi, equazioni, statistiche), grafici, analisi di un file Excel o CSV, "
      "e documenti da aprire o stampare (Word, PowerPoint, Excel, PDF: lettere, relazioni, presentazioni, curriculum, "
      "tabelle, budget): strumento laboratorio, scrivendo nella richiesta TUTTI i dettagli e i numeri detti dall'utente "
-     "e il formato. Mai conti lunghi a mente. Codice e app restano allo strumento file, le spiegazioni ad approfondisci."),
+     "e il formato. Mai conti lunghi a mente. Codice e app restano allo strumento programma, le spiegazioni ad approfondisci."),
     ({"musica"},
      "- Musica e volume con QUALSIASI app: strumento musica (metti, play, pausa, stop, avanti, indietro, cosa_suona, volume). Un brano, un cantante, un album, una playlist o un genere preciso («metti Vasco Rossi», «metti qualcosa di rilassante», «cambia, metti del rock»): musica metti con cosa = solo quello da ascoltare (e app solo se la nomina). «Per la musica uso X»: musica app. La playlist «Mi piace» di YouTube Music è https://music.youtube.com/playlist?list=LM (computer apri con il link; non cercarne altre sul web). Creare canzoni nuove con la musica non si può più (il creatore di musica è stato tolto il 13/11/2026 per liberare spazio): se lo chiede, diglielo. Testi di canzoni: mai quelli di canzoni esistenti; se lo chiede, proponi di scriverne uno nuovo sullo stesso tema."),
     ({"trading"},
@@ -146,7 +151,7 @@ FINALI = {"meteo", "notizie", "mappa", "percorso", "crea_immagine", "crea_video"
           "trading", "lol", "spese", "concentrazione", "diario", "video", "leggi_ad_alta_voce", "quiz", "cucina",
           "visore", "telefono", "approfondisci", "partita", "laboratorio", "controllo", "mani", "la_mia_voce"}
 # strumenti che scrivono codice o comandi: i loro argomenti restano come sono (le parentesi quadre lì hanno un senso)
-CON_CODICE = {"file", "comando", "usa_pc", "laboratorio", "crea_modello_3d", "capacita"}
+CON_CODICE = {"file", "comando", "usa_pc", "laboratorio", "crea_modello_3d", "capacita", "programma"}
 # strumenti che si possono rifare uguali nella stessa risposta (quello che mostrano cambia da un momento all'altro)
 RIPETIBILI = {"guarda_schermo", "mani", "usa_pc", "schermo", "stato_app", "sistema", "gesto"}
 # strumenti il cui esito è già la frase giusta da dire: niente seconda domanda al cervello
@@ -292,6 +297,14 @@ def prompt_sistema(ctx: strumenti.Contesto, nomi_strumenti=None) -> str:
     ]
     if lezioni:
         righe += ["", "LEZIONI IMPARATE (seguile sempre)", "\n".join(f"- {l}" for l in lezioni)]
+    if ctx.livello == "proprietario" and getattr(ctx, "richiesta", ""):
+        try:
+            utili = imparare.ricordi_utili(ctx.richiesta, "\n".join([profilo or "\n".join(fatti), *lezioni]))
+        except Exception as e:  # noqa: BLE001 - i ricordi in più non devono mai fermare una risposta
+            log.warning("Ricordi utili: %s", e)
+            utili = []
+        if utili:
+            righe += ["", "RICORDI CHE C'ENTRANO CON QUESTA RICHIESTA (tienine conto)", "\n".join(f"- {u}" for u in utili)]
     righe += [
         "",
         "SITUAZIONE ATTUALE",
@@ -697,21 +710,65 @@ async def rispondi(testo: str, canale: str = "pc", parlante: str | None = None, 
         if attesa.get("lascia"):  # era arrivata anche sul telefono: si chiude anche lì
             attesa["lascia"]()
 
+    # la conversazione è quella di QUESTA chat (PC o telefono): le due chat sono separate, la memoria no
+    recenti = memoria.cronologia(4, canale)
+    ultima = next((m for m in reversed(recenti) if m["ruolo"] == "user"), None) or {}
+    precedente = ultima.get("testo") or ""
+    # come va capita la frase: i suoi modi di dire tradotti, la richiesta corretta, le richieste doppie (vedi capire.py)
+    da_fare, nota_capire, corretta, gia_fatto = testo, "", None, []
+    if not immagine:
+        if livello == "proprietario" and (insegnato := capire.comando(testo)):
+            memoria.aggiungi_messaggio(canale, "user", testo, parlante)
+            memoria.aggiungi_messaggio(canale, "assistant", insegnato)
+            return {**_risultato(insegnato, ctx), "rapido": "modi_di_dire"}
+        da_fare, nota_capire = capire.espandi(testo)
+
     # 2) Comandi immediati (musica, volume, ora): niente cervello online, risposta in un attimo
     if not immagine:
-        rapido = comandi_rapidi.riconosci(testo)
-        if rapido:
-            risposta = await comandi_rapidi.esegui(*rapido, ctx=ctx)
-            if isinstance(risposta, dict):  # con qualcosa da mostrare (es. la lista della spesa) o da leggere
-                ctx.ui.extend(risposta.get("ui", []))
-                ctx.audio_extra.extend(risposta.get("audio_extra", []))
-                risposta = risposta.get("testo")
-            if risposta:
+        async def subito(rapido) -> str:
+            detta = await comandi_rapidi.esegui(*rapido, ctx=ctx)
+            if isinstance(detta, dict):  # con qualcosa da mostrare (es. la lista della spesa) o da leggere
+                ctx.ui.extend(detta.get("ui", []))
+                ctx.audio_extra.extend(detta.get("audio_extra", []))
+                detta = detta.get("testo")
+            if detta:
                 memoria.registra_uso(f"comando:{rapido[0]}")
-                memoria.aggiungi_messaggio(canale, "user", testo, parlante)
-                memoria.aggiungi_messaggio(canale, "assistant", risposta)
-                log.info("Comando immediato %s: %s", rapido[0], risposta)
-                return {**_risultato(risposta, ctx), "rapido": rapido[0]}
+                log.info("Comando immediato %s: %s", rapido[0], detta)
+            return detta or ""
+
+        rapido = comandi_rapidi.riconosci(da_fare)
+        if not rapido and not quiz.attivo():
+            corretta = capire.correzione(testo, precedente, ultima.get("ts"))
+            ctx.rifatta = (corretta or {}).get("rifatta") or ""
+            if corretta and corretta["rifatta"]:
+                # rifatta giusta, se è una cosa immediata; sveglie e promemoria no: prima va tolto quello sbagliato (lo fa il cervello)
+                rapido = comandi_rapidi.riconosci(corretta["rifatta"])
+                rapido = None if rapido and re.match(r"promemoria|timer|spesa|lista|tel_|rispondi|diario", rapido[0]) else rapido
+        risposta = await subito(rapido) if rapido else ""
+        # (anche «apri Spotify e Discord»: come nome di un programma solo non esiste)
+        if not risposta and not corretta and (not rapido or rapido[0] == "apri_app"):
+            comandi, resto = capire.subito(da_fare, comandi_rapidi.riconosci)
+            for i, c in enumerate(comandi):
+                detta = await subito(c)
+                if not detta:  # questo da solo non va (un'app che non c'è): lui e il resto li fa il cervello
+                    resto = " e ".join([x[1] for x in comandi[i:]] + ([resto] if resto else []))
+                    break
+                gia_fatto.append(detta)
+            risposta = " ".join(gia_fatto) if gia_fatto and not resto else ""
+            if gia_fatto and resto:
+                nota_capire += (f"\n\n[Nota automatica, l'utente non la vede: la prima parte l'hai già fatta tu adesso ({' '.join(gia_fatto)[:300]}). "
+                                f"Non rifarla e non ripeterla: manca solo «{resto}».]")
+                da_fare = resto
+            if comandi:
+                log.info("Richiesta doppia: %d cose fatte subito, resta: %s", len(gia_fatto), resto[:80] or "niente")
+                rapido = comandi[0]
+        if risposta:
+            memoria.aggiungi_messaggio(canale, "user", testo, parlante)
+            memoria.aggiungi_messaggio(canale, "assistant", risposta)
+            if corretta and livello == "proprietario" and not forse_non_per_me:
+                prima_detta = next((m["testo"] for m in reversed(recenti) if m["ruolo"] == "assistant"), "")
+                imparare.in_sottofondo(imparare.da_correzione(corretta, precedente, prima_detta, testo))
+            return {**_risultato(risposta, ctx), "rapido": rapido[0]}
 
     # 2b) Quiz in corso: la frase è la risposta alla domanda (la controlla il quiz, non la conversazione)
     if not immagine and quiz.attivo():
@@ -737,10 +794,18 @@ async def rispondi(testo: str, canale: str = "pc", parlante: str | None = None, 
     # 3) Conversazione con l'IA
     # solo gli strumenti che c'entrano (più quelli di base): metà dei "token" per domanda, meno limiti superati.
     # Con «sì, fallo» conta anche la frase prima. Se il modello cerca uno strumento che non ha, si riprova con tutti.
-    # la conversazione è quella di QUESTA chat (PC o telefono): le due chat sono separate, la memoria no
-    recenti = memoria.cronologia(4, canale)
-    precedente = next((m["testo"] for m in reversed(recenti) if m["ruolo"] == "user"), "")
     from . import cellulare
+
+    if not immagine:
+        if corretta:
+            nota_capire += capire.nota_correzione(corretta, precedente)
+        elif capire.ripetuta(testo, precedente, ultima.get("ts") or 0):
+            nota_capire += capire.NOTA_RIPETUTA
+        nota_capire += capire.nota_parti(da_fare)
+        # «d'ora in poi…», «la prossima volta…»: la regola è già sua quando comincia a rispondere
+        if livello == "proprietario" and not forse_non_per_me and imparare.dalla_frase(testo):
+            nota_capire += ("\n\n[Nota automatica, l'utente non la vede: la regola che ti ha dato è già salvata tra le tue lezioni. Confermalo in due parole e, "
+                            "se c'è qualcosa da fare adesso, falla già così.]")
 
     in_piu = ({"voci"} if voce_nuova else set()) | ({"telefono"} if canale == "telefono" else set()) | (
         {"cellulare"} if canale == "telefono" and cellulare.collegato() else set())
@@ -749,7 +814,10 @@ async def rispondi(testo: str, canale: str = "pc", parlante: str | None = None, 
         in_piu.add("arrivi")
     if capacita.utili(testo, bool(immagine)) or (len(testo.split()) < 8 and capacita.utili(precedente)):
         in_piu.add("capacita")
-    scelti = strumenti.schemi_per(f"{testo} {precedente[:300]}", in_piu=in_piu)
+    if programmatore.recente():  # «mettilo più grande», «il tasto non va»: parla del programma appena fatto
+        in_piu.add("programma")
+    # con una correzione o un modo di dire contano anche le parole giuste
+    scelti = strumenti.schemi_per(" ".join(x for x in (testo, da_fare if da_fare != testo else "", (corretta or {}).get("rifatta"), precedente[:300]) if x), in_piu=in_piu)
     if in_chiamata:  # siete già al telefono: «mi senti?» non è una richiesta di richiamarlo
         scelti = [s for s in scelti if s["function"]["name"] != "avvisi_telefono"]
     # la conversazione di poco prima, oltre gli ultimi 6 messaggi: solo le richieste dell'utente, accorciate (così
@@ -797,7 +865,7 @@ async def rispondi(testo: str, canale: str = "pc", parlante: str | None = None, 
             nota += (f"\n\n[Nota automatica, l'utente non la vede: il primo ascolto sul PC aveva capito "
                      f"«{ctx.sentito_anche}». Se nella frase qui sopra c'è una parola strana o senza senso, forse "
                      f"intendeva quella del primo ascolto.]")
-        messaggi.append({"role": "user", "content": testo + nota})
+        messaggi.append({"role": "user", "content": testo + nota_capire + nota})
 
     # I risultati degli strumenti tornano all'IA come testo normale (non come messaggi "tool"):
     # così ogni cervello gratuito li accetta e se uno si ferma a metà il successivo può continuare.
@@ -811,6 +879,7 @@ async def rispondi(testo: str, canale: str = "pc", parlante: str | None = None, 
     verificato = False  # un fatto recente detto a memoria si fa controllare sul web una volta (vedi ATTUALE)
     guardato = False  # una risposta sulle sue cose senza averle guardate si rifà una volta (vedi DA_GUARDARE)
     vuota_riprovata = False  # una risposta vuota si riprova una volta (vedi sotto)
+    richieste, contate = (0 if immagine else capire.quante_azioni(da_fare)), False  # «fai questo e quello»: si controlla di averle fatte tutte
     provider = ""
     solo_parole = False  # dopo uno strumento "finale" basta rispondere: niente elenco degli strumenti
     # Groq conta nel limite al minuto anche la lunghezza massima della risposta: a voce bastano poche frasi,
@@ -875,6 +944,16 @@ async def rispondi(testo: str, canale: str = "pc", parlante: str | None = None, 
                         "chiamato nessuno strumento, quindi non è successo niente. Chiama ora lo strumento adatto; "
                         "se non serve nessuno strumento, rispondi di nuovo in modo onesto.")})
                     continue
+                if (richieste >= 2 and not contate and usati and _riuscite(fatti_nel_turno) < richieste and provider != "ollama"
+                        and not ctx.conferma and not risposta.rstrip().endswith("?")):
+                    contate, solo_parole = True, False
+                    log.info("Richiesta con %d cose, fatte %d: la faccio ricontrollare (%s)", richieste, _riuscite(fatti_nel_turno), provider)
+                    messaggi.append({"role": "assistant", "content": risposta})
+                    messaggi.append({"role": "user", "content": (
+                        f"[Controllo automatico, l'utente non lo vede] Ti aveva chiesto {richieste} cose: «{da_fare[:300]}». Finora hai usato: "
+                        f"{', '.join(dict.fromkeys(usati))}. Se ne manca una, falla adesso con il suo strumento; se le hai fatte tutte, riscrivi la risposta "
+                        "finale. Se una non si può fare, dillo.")})
+                    continue
                 manca = da_guardare(testo, usati) if not immagine and not guardato and not ONESTA.search(risposta) else None
                 if manca and provider != "ollama":
                     guardato = True
@@ -901,7 +980,11 @@ async def rispondi(testo: str, canale: str = "pc", parlante: str | None = None, 
                 try:
                     argomenti = json.loads(c.function.arguments or "{}")
                 except json.JSONDecodeError:
-                    argomenti = {}
+                    # i dati sono arrivati tagliati (un testo o un codice troppo lungo): farlo senza dati farebbe una cosa a caso
+                    log.info("Strumento %s con i dati tagliati (%d caratteri): non lo eseguo (%s)", nome, len(c.function.arguments or ""), provider)
+                    risultati.append(f"[{nome}]\nNON FATTO: i dati dello strumento sono arrivati tagliati a metà. Rifallo con un testo più corto; per il codice "
+                                     "usa lo strumento programma, a cui basta la descrizione di cosa deve fare.")
+                    continue
                 if not isinstance(argomenti, dict):
                     argomenti = {}
                 if nome not in CON_CODICE:  # i segni del tono sono solo per la voce: mai in un messaggio o un'email
@@ -930,7 +1013,9 @@ async def rispondi(testo: str, canale: str = "pc", parlante: str | None = None, 
             if ctx.codice_chiesto:
                 # niente altro finché non arriva il codice; la richiesta va in cronologia quando si rifà
                 return _risultato(codice_pc.DOMANDA, ctx)
-            detto = _solo_aperto(esiti)
+            detto = _solo_aperto(esiti) if contate or _riuscite(fatti_nel_turno) >= richieste or richieste < 2 else ""
+            if detto and richieste >= 2:  # più cose fatte in giri diversi: si dicono tutte
+                detto = _solo_aperto(fatti_nel_turno) or detto
             if detto:  # «apri YouTube», «apri Spotify»: fatto, non serve chiedere al cervello come dirlo
                 risposta = detto
                 break
@@ -940,7 +1025,8 @@ async def rispondi(testo: str, canale: str = "pc", parlante: str | None = None, 
                 risposta = " ".join(e.strip() for _, _, e in esiti)
                 break
             messaggi.append({"role": "assistant", "content": "(uso: " + ", ".join(c.function.name for c in chiamate) + ")"})
-            solo_parole = all(c.function.name in FINALI for c in chiamate)
+            solo_parole = all(c.function.name in FINALI for c in chiamate) and bool(esiti or not risultati) and (
+                contate or richieste < 2 or _riuscite(fatti_nel_turno) >= richieste)
             messaggi.append({"role": "user", "content": (
                 "[Risultati degli strumenti, l'utente non li vede]\n" + "\n\n".join(risultati) +
                 ("\n\nOra rispondi all'utente in modo naturale usando questi risultati." if solo_parole else
@@ -986,16 +1072,27 @@ async def rispondi(testo: str, canale: str = "pc", parlante: str | None = None, 
                     "o le chiavi nel file impostazioni.txt (trovi tutto nella GUIDA). Dettagli: " + str(e))
         return _risultato(risposta, ctx)
 
+    if gia_fatto:  # la prima parte, già fatta con i comandi immediati
+        risposta = f"{' '.join(gia_fatto)} {risposta}"
     da_dire = toni.con_predefinito(risposta)  # a voce: con i toni (e quello scelto da lui, se c'è)
     risposta = toni.per_chat(risposta)  # in chat e in memoria: senza i segni
     if livello == "proprietario":  # da queste richieste capisce cosa le conviene imparare (vedi capacita.py)
         _segna_esigenza(testo, usati, bool(immagine), risposta, forse_non_per_me)
-        capacita.correzione(testo, precedente)
+        # le correzioni insegnano: a una capacità su misura o a un programma, se parlava di quelli; se no è una regola o una parola nuova
+        if not capacita.correzione(testo, precedente) and corretta and not forse_non_per_me:
+            prima_detta = next((m["testo"] for m in reversed(recenti) if m["ruolo"] == "assistant"), "")
+            imparare.in_sottofondo(imparare.da_correzione(corretta, precedente, prima_detta, testo))
     memoria.aggiungi_messaggio(canale, "user", testo or "[immagine]", parlante)
     memoria.aggiungi_messaggio(canale, "assistant", risposta)
     if memoria.conta_messaggi_utente() % 12 == 0:
         asyncio.create_task(rifletti())
     return {**_risultato(risposta, ctx), **({"testo_voce": da_dire} if da_dire != risposta else {})}
+
+
+def _riuscite(fatti: list[tuple[str, dict, str]]) -> int:
+    """Quante cose diverse sono andate a buon fine in questo turno."""
+    return len({(n, json.dumps(a, sort_keys=True, ensure_ascii=False)) for n, a, e in fatti
+                if not e.strip().startswith(("Errore", "NON FATTO", "Chi sta parlando"))})
 
 
 def _segna_esigenza(testo: str, usati: list, foto: bool, risposta: str, forse_non_per_me: bool):
@@ -1305,6 +1402,7 @@ async def rifletti():
                 righe.append("(qui ha parlato un'altra persona)")
         storia = "\n".join(righe)
         noti = "\n".join(memoria.elenco_fatti(80))
+        regole = "\n".join(memoria.lezioni(30))
         istruzioni = (
             f"Analizza la conversazione tra {config.NOME_UTENTE} e Morgana. Estrai SOLO informazioni nuove, vere e "
             f"durature su {config.NOME_UTENTE} (preferenze, gusti, persone, lavoro, progetti, abitudini, salute) che non "
@@ -1320,7 +1418,8 @@ async def rifletti():
         # in sottofondo: prima Gemini e gli altri, così non consuma la quota di Groq che serve per risponderti
         msg, _ = await llm.chat(
             [{"role": "system", "content": istruzioni},
-             {"role": "user", "content": f"FATTI NOTI:\n{noti or '(nessuno)'}\n\nCONVERSAZIONE:\n{storia}"}],
+             {"role": "user", "content": f"FATTI NOTI:\n{noti or '(nessuno)'}\n\nREGOLE GIÀ IMPARATE (non ripeterle; se una è cambiata, scrivi quella "
+                                         f"nuova):\n{regole or '(nessuna)'}\n\nCONVERSAZIONE:\n{storia}"}],
             max_token=600, temperatura=0.2, preferisci="gemini,openrouter,groq3", locale=False)
         dati = _estrai_json(_pulisci(msg.content))
         for f in dati.get("fatti", [])[:8]:
@@ -1330,6 +1429,7 @@ async def rifletti():
             if isinstance(l, str) and len(l) > 5:
                 memoria.aggiungi_lezione(l)
         log.info("Riflessione completata: %s", dati)
+        await imparare.ripassa()
     except Exception as e:
         log.warning("Riflessione non riuscita: %s", e)
 

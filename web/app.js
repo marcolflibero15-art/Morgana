@@ -963,7 +963,8 @@ function gestisciUI(u, el) {
     case 'sorveglianze': apriSorveglianze(); break;
     case 'ologramma': apriOlogramma(u.modello, u.opzione, u.pezzo); break;
     case 'telefono_push': apriTelefonoPush(); break;
-    case 'codice': if (u.url) apriProgetto(u.url, u.nome || u.percorso); break;
+    case 'codice': if (u.url) apriProgetto(u.url, u.nome || u.percorso, u.programma, u.percorso); break;
+    case 'programmi': apriProgrammi(u.elenco || []); break;
     case 'documento': apriDocumento(u); break;
     case 'canzone':
       el?.insertAdjacentHTML('beforeend', `<audio class="anteprima" src="${esc(u.url)}" controls preload="none"></audio>`);
@@ -1596,22 +1597,60 @@ async function apriCucina() {
   pulisciPannello = () => clearInterval(timer);
 }
 
-// programmi creati da Morgana: le pagine web si vedono funzionare qui (isolate dal resto), gli altri file come codice
-async function apriProgetto(url, nome) {
+// programmi creati da Morgana: le pagine web si vedono funzionare qui (isolate dal resto), gli altri file come codice. Quello che
+// salvano arriva con un messaggio e lo tiene Morgana: alla riapertura lo ritrovano (vedi programmatore.py)
+async function apriProgetto(url, nome, programma = null, percorso = '') {
   const box = document.createElement('div'); box.className = 'progetto';
-  const azioni = [link('↗️ Apri nel browser', url), link('⬇️ Scarica', url, true)];
-  if (/\.html?$/i.test(nome)) {
-    box.innerHTML = `<iframe src="${esc(urlSicuro(url))}" sandbox="allow-scripts allow-forms allow-modals allow-popups" title="${esc(nome)}"></iframe>`;
-    apriPannello('👨‍💻 ' + nome, box, azioni);
+  const pagina = /\.html?$/i.test(nome), titolo = programma ? `${programma.icona} ${programma.nome}` : '👨‍💻 ' + nome;
+  const dove = percorso || decodeURIComponent(String(url).replace(/^\/media\/progetti\//, ''));
+  const tasto = (testo, aiuto, fn) => { const b = document.createElement('button'); b.type = 'button'; b.textContent = testo; b.title = aiuto; b.onclick = fn; return b; };
+  const azioni = [link('↗️ Apri nel browser', pagina ? '/programma/' + dove.split('/').map(encodeURIComponent).join('/') : url)];
+  if (programma) {
+    if (programma.prove) {
+      const v = document.createElement('span'), tutte = programma.passate === programma.prove;
+      v.className = 'provato' + (tutte && !programma.note?.length ? '' : ' attento');
+      v.textContent = `${tutte ? '✅' : '⚠️'} ${programma.passate}/${programma.prove} controlli`;
+      v.title = programma.note?.length ? 'Da sistemare: ' + programma.note.join('; ') : 'L\'ho provato davvero: si apre, i tasti funzionano, va bene anche sul telefono';
+      azioni.unshift(v);
+    }
+    if (programma.note?.length) azioni.push(tasto('🔧 Sistemalo', programma.note.join('; '), () => invia(`Sistema il programma «${programma.nome}»`)));
+    if (programma.indietro) azioni.push(tasto('↶ Versione di prima', `Adesso è la versione ${programma.versione}`, () => invia(`Torna alla versione di prima del programma «${programma.nome}»`)));
+    azioni.push(tasto('🗂️ Cartella', 'I file sul Desktop', () => post('/api/programmi/cartella', { id: programma.id }).catch(() => {})));
+  } else azioni.push(link('⬇️ Scarica', url, true));
+  if (pagina) {
+    box.innerHTML = `<iframe src="${esc(urlSicuro(url))}" allow="fullscreen; autoplay" sandbox="allow-scripts allow-forms allow-modals allow-popups allow-downloads allow-pointer-lock" title="${esc(nome)}"></iframe>`;
+    apriPannello(titolo, box, azioni);
+    const quadro = box.querySelector('iframe').contentWindow;
+    let ultimi = null, attesa = 0;
+    const salva = () => { if (ultimi) post('/api/programmi/memoria', { percorso: dove, dati: ultimi }).catch(() => {}); ultimi = null; };
+    const ascolta = (e) => {
+      if (e.source !== quadro || !e.data?.morganaProgramma) return;
+      ultimi = e.data.dati; clearTimeout(attesa); attesa = setTimeout(salva, 250);
+    };
+    addEventListener('message', ascolta);
+    pulisciPannello = () => { clearTimeout(attesa); salva(); removeEventListener('message', ascolta); };
     return;
   }
-  apriPannello('👨‍💻 ' + nome, box, azioni);
+  apriPannello(titolo, box, azioni);
   try {
     const r = await fetch(url, { cache: 'no-store' });
     const pre = document.createElement('pre'); pre.className = 'codice';
     pre.textContent = (await r.text()).slice(0, 200000);
     box.replaceChildren(pre);
   } catch { box.textContent = 'Non riesco ad aprire il file.'; }
+}
+
+// «che programmi hai fatto?»: una scheda per ognuno
+function apriProgrammi(elenco) {
+  const box = document.createElement('div'); box.className = 'programmi';
+  for (const u of elenco) {
+    const p = u.programma, b = document.createElement('button'), testo = document.createElement('span'), nome = document.createElement('b'), sotto = document.createElement('small'), i = document.createElement('i');
+    b.type = 'button'; i.textContent = p.icona; nome.textContent = p.nome; sotto.textContent = u.descrizione || '';
+    testo.append(nome, sotto); b.append(i, testo);
+    b.onclick = () => apriProgetto(u.url, u.nome, p, u.percorso);
+    box.appendChild(b);
+  }
+  apriPannello('👩‍💻 I programmi che ho fatto', box);
 }
 
 // ---------------------------------------------------------------- mani (telecamera)
@@ -2045,7 +2084,7 @@ addEventListener('message', (e) => {
 });
 
 // in diretta, sotto la sfera: lavori in sottofondo, cosa tiene d'occhio, il prossimo impegno, il telefono collegato
-const ICONE_LAVORO = [[/3d/i, '🧊'], [/video/i, '🎬'], [/canzon|music/i, '🎵'], [/immagin/i, '🖼️']];
+const ICONE_LAVORO = [[/programma|modifica a|codice/i, '👩‍💻'], [/3d/i, '🧊'], [/video/i, '🎬'], [/canzon|music/i, '🎵'], [/immagin/i, '🖼️']];
 function minutiSecondi(s) { return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; }
 async function aggiornaInDiretta() {
   const el = $('#in-diretta');
@@ -2568,7 +2607,7 @@ const TUTORIAL = [
   ['🩺', 'Controllo generale', 'Controllo una per una le mie parti (microfono, internet, chiavi, cervelli, voce, modelli, disco, codice del PC, telefono, documenti) e ti dico cosa non va e come sistemarlo.', ['Morgana, funziona tutto?', 'Fai un controllo generale']],
   ['📄', 'Cerco dentro i tuoi documenti', 'Leggo da sola (quando non usi il PC) i PDF, Word, Excel e PowerPoint di Desktop, Documenti e Download, e trovo quello che parla di un argomento. Il testo resta sul PC.', ['Trova il documento dove parlo del contratto d\'affitto', 'In quale file ho scritto la ricetta del tiramisù?']],
   ['🎙️', 'La mia voce ElevenLabs', 'Con la tua chiave gratuita di ElevenLabs (🔑 Chiavi) parlo con la voce più naturale. Se finiscono i crediti del mese uso la voce di prima e te lo scrivo.', ['Quanti crediti di voce mi restano?', 'Usa la voce ElevenLabs', 'Torna alla voce di prima']],
-  ['👨‍💻', 'Programmare', 'Scrivo codice e creo piccole app nella cartella «progetti».', ['Creami una calcolatrice in HTML', 'Scrivi uno script Python che rinomina le foto per data']],
+  ['👩‍💻', 'Programmare', 'Scrivo app, giochi, siti e script, li provo davvero e li correggo prima di darteli. Poi si cambiano parlando («aggiungi il record», «il tasto non va»), tengo le versioni e i dati restano salvati.', ['Fammi un gioco dove una navicella schiva gli asteroidi', 'Scrivi uno script che rinomina le foto per data', 'Che programmi hai fatto?', 'Torna alla versione di prima']],
   ['🧠', 'Imparo e penso da sola', 'Imparo i tuoi gusti e le tue abitudini parlando con te e misurando le tue routine, e ogni giorno riordino tutto in un profilo che non dimentica niente. Ogni tanto, se ho una cosa davvero utile (un impegno con la pioggia, una tua routine che sta per cominciare), te la dico io: al massimo tre volte al giorno, mai mentre giochi. Posso anche fare cose a un\'ora precisa, ogni giorno. Usa 👍 e 👎 per insegnarmi.', ['Cosa sai di me?', 'Ogni mattina alle 8 dimmi meteo e notizie', 'Basta suggerimenti', 'Torna a darmi suggerimenti']],
   ['⏰', 'Promemoria', 'Te lo ricordo io al momento giusto, anche ogni giorno, ogni settimana, ogni mese o ogni anno. Se dici «chiamami», al momento giusto ti faccio squillare il telefono, anche fuori casa. Se dici «insisti», te lo ripeto finché non mi rispondi «fatto» (utile per le medicine).', ['Ogni giorno alle 20 ricordami la pastiglia e insisti', 'Ricordami tra 20 minuti di togliere la pasta', 'Ogni lunedì alle 20 ho pallavolo', 'Chiamami alle 7 per svegliarmi']],
   ['✨', 'Il mio corpo olografico', 'Mi vedi con il mio volto e il mio corpo (i disegni fatti per me): respiro, sbatto le palpebre, la bocca si muove quando parlo e la testa segue la voce. Posso girarmi, fare un inchino, annuire, ballare, saltare, fare l\'occhiolino. Il volto è fisso: lo cambi solo tu, fuori da me. Tema, sfera e tasti visibili sono in ⚙️ Impostazioni.', ['Girati', 'Fai un inchino', 'Balla', 'Mostrati come sfera', 'Metti il tema smeraldo']],

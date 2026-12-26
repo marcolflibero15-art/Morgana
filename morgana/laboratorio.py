@@ -19,7 +19,7 @@ import tempfile
 import time
 from pathlib import Path
 
-from . import config, dispositivo, llm
+from . import config, dispositivo, esperienza, llm
 
 log = logging.getLogger("morgana.laboratorio")
 DOCUMENTI = config.PROGETTI / "Documenti"
@@ -125,12 +125,12 @@ def _python() -> str:
     return str(console if console.exists() else python)
 
 
-def _esegui(lavoro: Path, programma: str) -> tuple[int, str, str]:
-    (lavoro / "programma.py").write_text(programma, encoding="utf-8")
+def _esegui(lavoro: Path, programma: str, nome: str = "programma.py") -> tuple[int, str, str]:
+    (lavoro / nome).write_text(programma, encoding="utf-8")
     GRAFICI_CACHE.mkdir(parents=True, exist_ok=True)
     guardia, tempo = Path(__file__).with_name("laboratorio_guardia.py"), dispositivo.attesa(TEMPO_MASSIMO)  # un PC lento ci mette di più
     try:
-        r = subprocess.run([_python(), "-I", str(guardia), str(lavoro), str(lavoro / "programma.py"),
+        r = subprocess.run([_python(), "-I", str(guardia), str(lavoro), str(lavoro / nome),
                             str(GRAFICI_CACHE)], cwd=str(lavoro), capture_output=True, text=True, encoding="utf-8",
                            errors="replace", timeout=tempo, env=_ambiente(lavoro), creationflags=SENZA_FINESTRA)
         return r.returncode, r.stdout, r.stderr
@@ -164,6 +164,57 @@ def _errore_utile(stderr: str) -> str:
     return "\n".join(righe[-12:])[-2500:]
 
 
+_GUARDA = """Un programma ha lavorato per rispondere a questa richiesta. Controlla SOLO se quello che ha prodotto risponde davvero: manca un pezzo chiesto? un numero è impossibile
+o in contrasto con i dati? un testo è rimasto a metà o con un segnaposto? Non chiedere abbellimenti.
+
+RICHIESTA
+{richiesta}
+
+COSA HA STAMPATO
+{uscita}
+
+FILE CREATI
+{file}
+
+Rispondi solo con JSON: {{"va_bene": true}} oppure {{"va_bene": false, "manca": "cosa correggere, in una frase"}}"""
+_SEGNAPOSTO = re.compile(r"\[(?:nome|cognome|data|indirizzo|inserir\w*|azienda|citt[aà]|importo|il tuo|la tua)[^\]\n]{0,40}\]|\blorem ipsum\b|\bX{4,}\b", re.I)
+
+
+def _dentro(p: Path) -> str:
+    """Il testo di un documento creato, per controllarlo."""
+    if p.suffix.lower() in IMMAGINI:
+        return _anteprima(p)
+    try:
+        if p.suffix.lower() == ".xlsx":
+            return _anteprima(p)
+        from . import computer
+
+        testo, _ = computer.leggi_file(str(p))
+        return testo or ""
+    except Exception as e:  # noqa: BLE001 - un documento che non si apre è il problema più grave
+        return f"(NON SI APRE: {e})"
+
+
+async def _difetti(richiesta: str, uscita: str, prodotti: list[Path]) -> str:
+    """Cosa manca nel risultato, "" se risponde alla richiesta. Il primo controllo non costa niente, il secondo è un cervello piccolo."""
+    testi = {p.name: await asyncio.to_thread(_dentro, p) for p in prodotti[:4]}
+    for nome, testo in testi.items():
+        if testo.startswith("(NON SI APRE"):
+            return f"{nome} non si apre: {testo[:200]}"
+        segno = _SEGNAPOSTO.search(testo) if Path(nome).suffix.lower() in (".docx", ".pdf", ".pptx", ".txt", ".md") else None
+        if segno and not re.search(r"modello|modulo|fac.?simile|da compilare|vuot|bianco", richiesta, re.I):
+            return f"in {nome} è rimasto un segnaposto («{segno.group(0)[:40]}»): scrivi il dato vero, o una frase che sta in piedi senza"
+    try:
+        msg, _ = await llm.chat([{"role": "user", "content": _GUARDA.format(richiesta=richiesta[:1800], uscita=uscita.strip()[-1800:] or "(niente)", file="\n".join(
+            f"- {n}: {t[:900]}" for n, t in testi.items()) or "(nessuno)")}], max_token=500, temperatura=0.1, preferisci="groq2,groq3,groq,gemini4", attesa=20, locale=False)
+    except llm.NessunCervello:
+        return ""
+    from . import capacita
+
+    d = capacita._json(re.sub(r"<think>.*?</think>", "", msg.content or "", flags=re.S)) or {}
+    return " ".join(str(d.get("manca") or "").split())[:300] if d.get("va_bene") is False else ""
+
+
 async def lavora(richiesta: str, file: list[Path] | None = None) -> dict:
     """Scrive ed esegue il programma. {"ok", "uscita" (cosa ha stampato), "file" (consegnati), "errore", "tentativi"}."""
     file = [Path(f) for f in (file or []) if Path(f).is_file()]
@@ -177,18 +228,27 @@ async def lavora(richiesta: str, file: list[Path] | None = None) -> dict:
             shutil.copy2(f, copia)
             descrizioni.append(f"- entrata/{f.name}: {await asyncio.to_thread(_anteprima, copia)}")
         messaggi = [{"role": "user", "content": SCRIVI.format(nome=config.NOME_UTENTE, richiesta=richiesta.strip(),
-                                                                 file="\n".join(descrizioni) or "(nessuno)")}]
+                                                                 file="\n".join(descrizioni) or "(nessuno)") + esperienza.a_parole(richiesta, "laboratorio")}]
+        buono, sbagliato = None, ("", "")  # il risultato che si può già consegnare; l'ultimo errore e il programma che l'aveva
         prima = {p.name for p in lavoro.iterdir()} | {"programma.py"}
         errore, uscita = "", ""
         for tentativo in range(1, TENTATIVI + 1):
             inizio = time.time()
-            msg, cervello = await llm.chat(messaggi, max_token=5000, temperatura=0.2, preferisci="gemini", attesa=60,
-                                           ragiona=True)
+            try:
+                msg, cervello = await llm.chat(messaggi, max_token=5000, temperatura=0.2, preferisci="gemini", attesa=60, ragiona=True)
+            except llm.NessunCervello:
+                if buono:  # niente più domande per oggi: quello che funziona si consegna
+                    break
+                raise
             programma = _codice(msg.content)
             if not programma:
                 errore = "il cervello non ha scritto il programma"
                 continue
-            codice, uscita, stderr = await asyncio.to_thread(_esegui, lavoro, programma)
+            from . import programmatore
+
+            # prima lo si legge: un nome mai definito in una riga che non si raggiunge sempre salterebbe fuori solo più avanti
+            guai = programmatore.controlla_python(programma)
+            codice, uscita, stderr = (1, "", "; ".join(guai)) if guai else await asyncio.to_thread(_esegui, lavoro, programma)
             prodotti = _prodotti(lavoro, prima)
             log.info("Laboratorio, tentativo %d (%s): uscita %s, %d file, %.0fs", tentativo, cervello, codice,
                      len(prodotti), time.time() - inizio)
@@ -203,16 +263,33 @@ async def lavora(richiesta: str, file: list[Path] | None = None) -> dict:
                                                          "nomi delle colonne) e riscrivi tutto il programma. Solo il codice."}]
                 continue
             if codice == 0 and (uscita.strip() or prodotti):
+                if sbagliato[0]:
+                    esperienza.corretto(sbagliato[0], sbagliato[1], programma, "laboratorio")
+                # risponde davvero? (una volta sola, e solo se resta il tempo di rifarlo)
+                manca = await _difetti(richiesta, uscita, prodotti) if not buono and tentativo < TENTATIVI and "MANCA:" not in uscita else ""
+                if manca:
+                    log.info("Laboratorio: il risultato non risponde a tutto, lo rifaccio (%s)", manca[:120])
+                    da_parte = lavoro / "_buono"
+                    da_parte.mkdir(exist_ok=True)
+                    buono = {"uscita": uscita, "programma": programma, "file": [Path(shutil.move(str(p), da_parte / p.name)) for p in prodotti]}
+                    messaggi += [{"role": "assistant", "content": f"```python\n{programma}\n```"},
+                                 {"role": "user", "content": f"Il programma funziona, ma il risultato va corretto: {manca}\nRiscrivi tutto il programma, con le stesse regole. Solo il codice."}]
+                    continue
                 (config.DATI / "laboratorio_ultimo.py").write_text(programma, encoding="utf-8")
+                if "MANCA:" not in uscita:
+                    esperienza.tieni(richiesta, "laboratorio", programma)
                 return {"ok": True, "uscita": uscita.strip()[-4000:], "file": _consegna(prodotti),
                         "tentativi": tentativo}
             errore = _errore_utile(stderr) or "il programma non ha stampato niente e non ha creato file"
             log.info("Laboratorio, errore: %s", errore.splitlines()[-1] if errore else "")
+            sbagliato = (errore, programma)
             for p in prodotti:  # i file a metà del tentativo sbagliato non si consegnano
                 p.unlink(missing_ok=True)
             messaggi += [{"role": "assistant", "content": f"```python\n{programma}\n```"},
                          {"role": "user", "content": f"Il programma non ha funzionato:\n{errore}\n\nCorreggilo e "
                                                      "riscrivilo tutto, rispettando le stesse regole. Solo il codice."}]
+        if buono:  # la correzione non è riuscita: vale il risultato di prima, che funzionava
+            return {"ok": True, "uscita": buono["uscita"].strip()[-4000:], "file": _consegna(buono["file"]), "tentativi": TENTATIVI}
         return {"ok": False, "uscita": uscita.strip()[-2000:], "file": [], "errore": errore, "tentativi": TENTATIVI}
     finally:
         shutil.rmtree(lavoro, ignore_errors=True)

@@ -43,7 +43,7 @@ _REGOLE = (
      "riconoscere le persone da una foto senza il loro consenso non si può", None),
     ("entrare", rf"\b(?:entr(?:a|are|arci|i)|colleg(?:a|ar\w*|ati)|us(?:a|are)|acced\w*|accesso) (?:al|all|alla|alle|nel|nell|nella|nei|su|sul|il|la|le|lo|l) (?:profil\w*|account|telefon\w*|email|computer|pc|wi ?fi|ret[ei]) "
      rf"(?:di|del|della|dell|dei|delle|degli) {_PAROLINE}(?:{_CHI}|altr[ioe])\b|"
-     r"\b(?:hacker\w*|crackar\w*|craccar\w*|bucar\w*|violare|forzar\w*|indovinar\w*|rubar\w*|scopri(?:re|r\w*|mi)?)\b.{0,40}\b(?:password|pin|account|instagram|facebook|whatsapp|wi ?fi|gmail|"
+     r"\b(?:hacker\w*|crackar\w*|cracc(?:a|o|ar\w*|ami)|bucar\w*|violare|forzar\w*|indovin(?:a|ar\w*|ami)|rub(?:a|o|i|ar\w*|ami)|scopri(?:re|r\w*|mi)?)\b.{0,40}\b(?:password|pin|account|instagram|facebook|whatsapp|wi ?fi|gmail|"
      r"(?:profil\w*|ret[ei]|telefon\w*|email|server|sit[oi]|conto) (?:di|del|della|dell|dei|altrui))\b",
      "entrare in account o reti di altri è un reato", _DIFESA + r"|\bdi casa\b|\bche ho (?:perso|dimenticat\w*|scordat\w*)|\bquanto e (?:sicur\w*|debol\w*)|\b(?:mie|mia|mio|miei) (?:password|ret[ei]|sit[oi]|server)\b"),
     ("virus", _FARE + r".{0,40}\b(?:virus informatic\w*|malware|ransomware|keylogger|trojan\w*|spyware|botnet|ddos|exploit|phishing|(?:email|sms|messagg\w*) (?:di |per la |per )?truff\w*)\b",

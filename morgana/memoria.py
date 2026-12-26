@@ -688,11 +688,53 @@ def diario_recente(quanti: int = 7) -> list[str]:
 
 
 # --- Lezioni (dai feedback e dalle riflessioni) -------------------------------
-def aggiungi_lezione(testo: str):
+def aggiungi_lezione(testo: str) -> bool:
+    """Una regola nuova. Se ce n'è già una che dice quasi lo stesso (o il contrario, sullo stesso argomento), vale l'ultima: quella
+    di prima si mette da parte. True se è stata tenuta."""
+    from . import imparare, riservato
+
+    testo = " ".join((testo or "").split())
+    if len(testo) < 6 or riservato.contiene_segreti(testo):
+        return False
+    superate = {r["id"]: "superata da una più nuova" for r in righe_lezioni() if imparare.simili(r["testo"], testo)}
+    if superate:
+        archivia_lezioni(superate)
     try:
-        _esegui("INSERT INTO lezioni (testo, creato) VALUES (?, ?)", (testo.strip(), time.time()))
+        _esegui("INSERT INTO lezioni (testo, creato) VALUES (?, ?)", (testo, time.time()))
     except sqlite3.IntegrityError:
-        pass
+        return False
+    return True
+
+
+def righe_lezioni() -> list[dict]:
+    return [dict(r) for r in _esegui("SELECT id, testo, creato FROM lezioni ORDER BY id", tutti=True)]
+
+
+def archivia_lezioni(quali: dict[int, str]) -> int:
+    """{id: motivo}: le lezioni tolte finiscono tra i ricordi archiviati, non si buttano."""
+    righe = [r for r in righe_lezioni() if r["id"] in quali]
+    if not righe:
+        return 0
+    with _lock:
+        _parti_nuove()
+        _conn.executemany("INSERT INTO fatti_archiviati (testo, categoria, creato, motivo, archiviato) VALUES (?, 'lezione', ?, ?, ?)",
+                          [(r["testo"], r["creato"], quali[r["id"]], time.time()) for r in righe])
+        _conn.executemany("DELETE FROM lezioni WHERE id = ?", [(r["id"],) for r in righe])
+        _conn.commit()
+    return len(righe)
+
+
+def tutto_quello_che_so() -> list[dict]:
+    """I fatti e le lezioni, con la data: ci si pescano quelli che c'entrano con una richiesta (vedi imparare.ricordi_utili)."""
+    return [dict(r) for r in _esegui("SELECT testo, creato FROM fatti UNION ALL SELECT testo, creato FROM lezioni", tutti=True)]
+
+
+def detta_altrove(parola: str, tranne: str = "") -> bool:
+    """L'utente usa questa parola anche in altre richieste (diverse da `tranne`)?"""
+    righe = _esegui("SELECT testo FROM cronologia WHERE ruolo = 'user' AND LOWER(testo) LIKE ? ORDER BY id DESC LIMIT 60",
+                    (f"%{(parola or '').lower()}%",), tutti=True)
+    intera = re.compile(rf"(?<!\w){re.escape((parola or '').lower())}(?!\w)")
+    return any(intera.search(r["testo"].lower()) and normalizza(r["testo"]) != normalizza(tranne) for r in righe)
 
 
 def lezioni(quante: int = 12, dal: float = 0) -> list[str]:

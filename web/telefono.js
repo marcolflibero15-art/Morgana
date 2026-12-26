@@ -47,7 +47,7 @@ const SINONIMI_TONO = { ironico: 'ironica', ironia: 'ironica', sarcastica: 'iron
   laughs: 'ride', laughing: 'ride', whispers: 'sussurra', whispering: 'sussurra', sings: 'canta', singing: 'canta', excited: 'entusiasta',
   sad: 'triste', sighs: 'sospira', surprised: 'sorpresa', mischievously: 'maliziosa', annoyed: 'seccata' };
 const TONI_MOMENTANEI = new Set(['ride', 'sospira', 'sorpresa']);  // una risata o un sospiro: solo la loro frase
-const PAROLE_TONO = [...Object.keys(TONI_VOCE), ...Object.keys(SINONIMI_TONO), 'normale', 'seria', 'neutra'].sort((a, b) => b.length - a.length);
+const PAROLE_TONO = [...Object.keys(TONI_VOCE), ...Object.keys(SINONIMI_TONO), 'normale', 'seria', 'neutra', 'serio', 'neutro', 'calma', 'normal', 'neutral', 'serious', 'calm'].sort((a, b) => b.length - a.length);
 const segnoTono = () => new RegExp(`\\[\\s*(${PAROLE_TONO.join('|')})\\s*\\]`, 'gi');
 function tonoDi(parola) {
   const p = String(parola || '').trim().toLowerCase(), t = Object.prototype.hasOwnProperty.call(SINONIMI_TONO, p) ? SINONIMI_TONO[p] : p;
@@ -316,6 +316,8 @@ function mostraRisposta(r) {
       if (u.file?.length) { const n = document.createElement('small'); n.textContent = `📄 Nel PC, in Progetti Morgana › Documenti: ${u.file.map((f) => f.nome).join(', ')}`; el.appendChild(n); }
     }
     if (u.tipo === 'modello3d' && u.url) el.appendChild(tastoOlogramma(u));
+    if (u.tipo === 'codice' && u.url) el.appendChild(tastoProgramma(u));
+    if (u.tipo === 'programmi') for (const p of (u.elenco || []).slice(0, 12)) el.appendChild(tastoProgramma(p));
     if (u.tipo === 'app_su_misura' && modo !== 'piccola') setTimeout(() => window.suMisura?.foglio(), 600);
     if (u.tipo === 'domande') (u.elenco || []).forEach(mostraDomanda);  // «cosa devo approvare?»
     if (u.tipo === 'fonti') {  // da dove viene la risposta (ricerca su internet fatta dal telefono)
@@ -452,6 +454,49 @@ function tastoOlogramma(u) {  // un modello 3D nuovo: si apre qui, e se è fatto
   b.textContent = `🛸 ${u.nome || 'Modello 3D'}: ${pezzi ? 'aprilo e smontalo' : 'guardalo in ologramma'}`;
   b.onclick = () => apriOlogramma({ modello: u.url, ...(pezzi ? { vista: 'componi' } : {}) });
   return b;
+}
+// Un programma fatto da Morgana sul PC: si apre qui a tutto schermo, isolato, e quello che salva lo tiene il PC
+function tastoProgramma(u) {
+  const b = document.createElement('button'), p = u.programma;
+  b.type = 'button'; b.textContent = p ? `${p.icona} Apri «${p.nome}»` : `👩‍💻 Apri ${u.nome}`;
+  b.onclick = () => apriProgramma(u);
+  return b;
+}
+async function apriProgramma(u) {
+  document.querySelector('#programma-aperto')?.remove();
+  const box = document.createElement('div'), testa = document.createElement('header'), titolo = document.createElement('b'), via = document.createElement('button');
+  box.id = 'programma-aperto'; box.setAttribute('role', 'dialog'); box.setAttribute('aria-label', u.programma?.nome || u.nome);
+  titolo.textContent = u.programma ? `${u.programma.icona} ${u.programma.nome}` : u.nome;
+  via.type = 'button'; via.textContent = '✕'; via.setAttribute('aria-label', 'Chiudi il programma');
+  testa.append(titolo, via); box.appendChild(testa); document.body.appendChild(box);
+  let quadro = null, ultimi = null, attesa = 0;
+  const salva = () => {
+    if (ultimi) fetch('/api/programmi/memoria', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ percorso: u.percorso, dati: ultimi }) }).catch(() => {});
+    ultimi = null;
+  };
+  const ascolta = (e) => {
+    if (!quadro || e.source !== quadro.contentWindow || !e.data?.morganaProgramma) return;
+    ultimi = e.data.dati; clearTimeout(attesa); attesa = setTimeout(salva, 300);
+  };
+  addEventListener('message', ascolta);
+  const chiudi = () => { clearTimeout(attesa); salva(); removeEventListener('message', ascolta); removeEventListener('keydown', esci); box.remove(); };
+  const esci = (e) => { if (e.key === 'Escape') chiudi(); };
+  via.onclick = chiudi; addEventListener('keydown', esci);
+  const pagina = /\.html?$/i.test(u.nome || '');
+  try {
+    if (pagina) {
+      quadro = document.createElement('iframe'); quadro.title = u.programma?.nome || u.nome; quadro.allow = 'fullscreen; autoplay';
+      quadro.setAttribute('sandbox', 'allow-scripts allow-forms allow-modals allow-popups allow-downloads allow-pointer-lock');
+      if (REMOTO) {  // senza Tailscale i file del PC arrivano solo dal collegamento diretto
+        const r = await fetch(u.url); if (!r.ok) throw new Error('non c\'è');
+        quadro.srcdoc = await r.text();
+      } else quadro.src = urlSicuro(u.url);
+      box.appendChild(quadro);
+    } else {
+      const r = await fetch(u.url), pre = document.createElement('pre'); if (!r.ok) throw new Error('non c\'è');
+      pre.textContent = (await r.text()).slice(0, 60000); box.appendChild(pre);
+    }
+  } catch { const p = document.createElement('p'); p.textContent = 'Non riesco ad aprirlo: serve il PC acceso, con Morgana aperta.'; box.appendChild(p); }
 }
 function apriOlogramma(dettagli = {}) {
   location.href = '/static/ologramma.html?' + new URLSearchParams({ ...dettagli, torna: location.pathname + location.search });
@@ -1063,6 +1108,8 @@ async function eventoDalPc(d) {
     if (!domanda || !messaggi.querySelector(`button[data-domanda="${domanda}"]`)) {
       const riga = aggiungi('avviso', '💜 ' + d.testo, foto?.url ? await mediaPc(foto.url) : undefined), solido = (d.ui || []).find((u) => u.tipo === 'modello3d' && u.url);
       if (solido && riga) riga.appendChild(tastoOlogramma(solido));
+      const programma = (d.ui || []).find((u) => u.tipo === 'codice' && u.url);
+      if (programma && riga) riga.appendChild(tastoProgramma(programma));
       pulsantiAvviso(riga, d.azioni);
       if (domanda) salvaL('domande_viste', [...leggiL('domande_viste', []), domanda].slice(-20));
     }
@@ -3490,6 +3537,8 @@ function quandoVero(testo, adesso = new Date()) {
   if (h < 0 || h > 24) return 0;
   const min = !ora ? 0 : ora[3] === 'mezza' ? 30 : +(ora[2] || ora[3] || 0);
   if (h < 12 && h > 0 && /pomeriggio|sera|stasera/.test(s)) h += 12;
+  // «domani alle 3» è il pomeriggio: alle 3 di notte si direbbe (come sul PC, vedi quando.py)
+  else if (ora && h >= 1 && h <= 6 && !/mattin|notte|\balba\b|svegli|presto/.test(s) && !/(^|\D)0\d[:.]\d\d/.test(s)) h += 12;
   const d = new Date(adesso.getFullYear(), adesso.getMonth(), adesso.getDate(), h, min), passata = d <= adesso;
   const giorno = ['domenica', 'luned', 'marted', 'mercoled', 'gioved', 'venerd', 'sabato'].findIndex((g) => s.includes(g));
   if (data) { d.setFullYear(+data[3] || adesso.getFullYear(), MESI.indexOf(data[2]), +data[1]); if (!data[3] && d < adesso) d.setFullYear(d.getFullYear() + 1); }

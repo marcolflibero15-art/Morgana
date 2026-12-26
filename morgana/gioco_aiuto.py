@@ -108,9 +108,10 @@ def fotografa():
 ALTRO = re.compile(
     r"\b(mail|email|posta|whatsapp|messaggi\w*|telegram|discord|meteo|tempo fa|piove|agenda|promemoria|ricordami|appuntament\w*|"
     r"spes[ae]|euro|luc[ei]|tapparell\w*|serrand\w*|termosifon\w*|timer|sveglia|musica|canzone|volume|notizie|traduci|chiama(mi)?|"
-    r"scadenz\w*|bollett\w*|calendario|ricetta|immagine di|modello 3d|ologramm\w*|telefono|browser|youtube|domani|compito|compiti)\b", re.I)
+    r"scadenz\w*|bollett\w*|calendario|ricetta|immagine di|modello 3d|ologramm\w*|telefono|browser|youtube|domani|compito|compiti|programm[ai]|script|app|"
+    r"applicazione|codice|screenshot|versione di prima|schermo del (?:pc|computer|telefono)|(?:crea|scriv|inventa|svilupp|fa)\w* un (?:altro |bel |piccolo )?(?:gioco|giochino|quiz|sito))\b", re.I)
 DEL_GIOCO = re.compile(
-    r"\b(boss|nemic\w+|mostr\w+|livell\w+|mission\w+|quest|obiettiv\w+|armi?|arma|spada|arco|fucil\w+|armatur\w+|scud\w+|build|abilit\w+|"
+    r"\b(boss|nemic\w+|mostr[iou]\w*|livell\w+|mission\w+|quest|obiettiv\w+|armi?|arma|spada|arco|fucil\w+|armatur\w+|scud\w+|build|abilit\w+|"
     r"talent\w*|perk|punti|statistich\w+|oggett\w+|inventari\w+|zaino|pozion\w+|cassa|casse|chiave|enigm\w+|puzzle|mappa|dungeon|raid|"
     r"zona|villaggi\w*|castell\w+|porta|leva|capitol\w+|att[oi]|killer|sopravvissut\w+|generator\w+|campion\w+|corsia|drago|barone|"
     r"mondo|risors\w+|material\w+|craft\w*|fabbric\w+|costrui\w+|classe|personaggi\w*|combo|schivat\w*|parata|parr\w+|spawn|loot|"
@@ -121,7 +122,7 @@ QUI = re.compile(
     r"\b(quest[aoeiì]|quell[aoei]|qui|qua|adesso|ora|schermo|vedi|guarda|davanti|lo tengo|la tengo|lo vendo|la vendo|tenerl[aoei]|venderl[aoei]|"
     r"prenderl[aoei]|cosa faccio|che faccio|cosa devo fare|dove vado|dove devo andare|sono bloccat[ao]|mi sono pers[ao]|aiut\w+|consigli\w*)\b", re.I)
 SUBITO = re.compile(
-    r"(e )?(adesso |ora )?((cosa|che) (faccio|devo fare|mi conviene fare|conviene fare|mi consigli)|dove (vado|devo andare)|"
+    r"(e )?(adesso |ora )?((cosa|che) (faccio|devo fare|mi conviene fare|conviene fare|mi consigli|compro|prendo|scelgo|potenzio)|dove (vado|devo andare)|"
     r"(quest[aoei]|quell[aoei]) (cosa|che cosa) [eè]|(cosa|che cosa|cos) [eè] quest[aoei]( oggetto| cosa| arma)?|"
     r"(quest[aoei] )?(lo|la|li|le) (tengo|vendo|prendo|uso|butto)( o (lo|la|li|le) (vendo|lascio|butto|tengo))?|"
     r"(dammi )?(un )?(aiuto|consiglio)|aiutami|sono bloccat[ao]( qui)?|come (lo|la|li|le) (batto|sconfiggo|supero|uccido|uso|apro|risolvo)|"

@@ -30,7 +30,7 @@ from . import (aggiornamenti_pc, app_necessarie, app_su_misura, apprendimento, a
                gioco_aiuto, giochi_attivi, libreria_giochi, permessi,
                comandi_rapidi,
                computer, concentrazione, config, creativita, cucina, diario, lettura, interprete, llm, lol, memoria, migliorie,
-               modello_leggero,
+               modello_leggero, programmatore,
                insistenza, musica, ponte, posta, quiz, remoto, riservato, salute, scadenze, scene, servizi, settimana, sistema,
                sorveglianze, spese, strumenti,
                telefono_app,
@@ -527,6 +527,9 @@ class FileIsolati(StaticFiles):
             return risposta
         risposta.headers["Content-Security-Policy"] = ISOLATA
         if tipo.startswith("text/html") and risposta.status_code == 200 and isinstance(risposta, FileResponse):
+            if self is PROGETTI_ISOLATI:  # i programmi fatti da Morgana ritrovano quello che avevano salvato
+                return Response(programmatore.con_memoria(Path(risposta.path).read_text(encoding="utf-8", errors="replace"), programmatore.dati_salvati(path)),
+                                media_type="text/html", headers={"Content-Security-Policy": ISOLATA, "Cache-Control": "no-cache"})
             corpo = Path(risposta.path).read_bytes()
             testa = re.search(rb"<head[^>]*>", corpo[:4096], re.I)
             punto = testa.end() if testa else 0
@@ -538,7 +541,8 @@ class FileIsolati(StaticFiles):
 app.mount("/media/generati", FileIsolati(directory=config.GENERATI), name="generati")
 app.mount("/media/caricati", FileIsolati(directory=config.CARICATI), name="caricati")
 # le app e i programmi che Morgana crea: si vedono funzionare dentro la sua finestra (isolati, vedi sopra)
-app.mount("/media/progetti", FileIsolati(directory=config.PROGETTI, html=True), name="progetti")
+PROGETTI_ISOLATI = FileIsolati(directory=config.PROGETTI, html=True)
+app.mount("/media/progetti", PROGETTI_ISOLATI, name="progetti")
 
 # --- Chi può usare Morgana: questo PC, e i dispositivi collegati con il codice di 6 cifre (vedi telefono_app) -------
 LOCALI = {"127.0.0.1", "::1", "localhost", "testclient"}
@@ -2793,6 +2797,30 @@ async def api_miglioria_pagina(uno: str):
     if html is None:
         return PlainTextResponse("Non c'è.", status_code=404)
     return Response(html, media_type="text/html; charset=utf-8", headers={"Content-Security-Policy": migliorie.RECINTO})
+
+
+# un programma fatto da Morgana, aperto nel browser: la pagina che lo ospita gli conserva i dati (vedi programmatore.py)
+@app.get("/programma/{percorso:path}")
+async def pagina_programma(percorso: str):
+    html = await asyncio.to_thread(programmatore.pagina_ospite, percorso)
+    return Response(html, media_type="text/html; charset=utf-8", headers={"Cache-Control": "no-cache"}) if html else PlainTextResponse("Non c'è.", status_code=404)
+
+
+@app.post("/api/programmi/memoria")
+async def api_programmi_memoria(request: Request):
+    d = await request.json()
+    fatto = isinstance(d, dict) and await asyncio.to_thread(programmatore.salva_dati, str(d.get("percorso") or ""), d.get("dati"))
+    return {"ok": bool(fatto)}
+
+
+@app.post("/api/programmi/cartella")
+async def api_programmi_cartella(request: Request):
+    """Apre sul PC la cartella di un programma (solo dal PC)."""
+    s = programmatore.scheda(str((await request.json()).get("id") or ""))
+    if not s or not dal_pc(request):
+        return {"ok": False}
+    os.startfile(str(programmatore.cartella_di(s)))
+    return {"ok": True}
 
 
 @app.get("/api/migliorie/{uno}/foto")

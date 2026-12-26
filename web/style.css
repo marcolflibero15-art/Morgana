@@ -319,6 +319,16 @@ body.visore #pannello-corpo .mani-aiuto { font-size: 11px; }
 #pannello-corpo .doc-carta b { font-size: 17px; word-break: break-word; }
 #pannello-corpo .doc-carta small { opacity: .7; }
 #pannello-corpo .progetto { position: absolute; inset: 0; display: flex; }
+#pannello-azioni .provato { font-size: 12.5px; padding: 5px 4px; white-space: nowrap; color: #9be8b5; }
+#pannello-azioni .provato.attento { color: #ffcf8a; }
+#pannello-corpo .programmi { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 12px; padding: 16px; }
+.programmi button { display: flex; gap: 12px; align-items: center; min-height: 72px; padding: 12px 14px; text-align: left; border-radius: 16px; cursor: pointer;
+  border: 1px solid var(--bordo); background: rgba(var(--rgb-primario), .16); color: var(--testo); font: inherit; transition: background .18s, transform .18s; }
+.programmi button:hover { background: rgba(var(--rgb-primario), .32); transform: translateY(-1px); }
+.programmi button:active { transform: none; }
+.programmi i { font-style: normal; font-size: 30px; line-height: 1; }
+.programmi b { display: block; font-size: 15px; }
+.programmi small { display: block; margin-top: 2px; opacity: .75; font-size: 12.5px; line-height: 1.35; }
 #pannello-corpo .progetto iframe { flex: 1; border: 0; background: #fff; border-radius: 0 0 14px 14px; }
 #pannello-corpo .progetto pre.codice { flex: 1; margin: 0; padding: 16px; overflow: auto; font: 13px/1.5 Consolas, monospace;
   color: var(--testo); background: rgba(var(--rgb-scuro), .65); white-space: pre; }

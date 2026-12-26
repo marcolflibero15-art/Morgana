@@ -50,7 +50,9 @@ def _ora(t: str) -> tuple[int, int] | None:
     if re.search(r"\b(a|per|verso) mezzanotte\b", t):
         return 0, 0
     m = re.search(rf"\b(?:alle|all|per le|verso le|dalle|ore)(?: ore)? {_NUM}"
-                  rf"(?:(?:[:.,]| e )(\d{{1,2}}|mezza|mezzo|un quarto|tre quarti|{_NUM[1:-1]}))?\b", t)
+                  rf"(?:(?:[:.,]| e )(\d{{1,2}}|mezza|mezzo|un quarto|tre quarti|{_NUM[1:-1]}))?\b", t) \
+        or re.search(r"(?<![\d:.,/])(\d{1,2})[:.](\d{2})(?![\d:.,/%€]| ?(?:euro|gradi|km|kg|per cento))", t) \
+        or re.search(rf"\bsveglia(?: per)?(?: domani| oggi)? {_NUM}(?: e (mezza|un quarto|tre quarti))?$", t.strip(" .!"))
     if not m:
         return None
     ora = _numero(m.group(1))
@@ -111,6 +113,8 @@ def dalle_parole(testo: str, adesso: datetime | None = None) -> tuple[float | No
             prossimi.append(datetime(g.year, g.month, g.day, h, mi))
         momento = min(prossimi)
         return momento.timestamp(), ripeti
+    if 1 <= ora[0] <= 6 and not re.search(r"mattin|notte|\balba\b|svegli|presto|(?<!\d)0\d[:.]\d\d", t):
+        ora = (ora[0] + 12, ora[1])  # «domani alle 3» è il pomeriggio: alle 3 di notte lo direbbe
     momento = datetime(giorno.year, giorno.month, giorno.day, ora[0], ora[1])
     if momento < adesso - timedelta(minutes=1):
         return None, ripeti  # già passato («oggi alle 9» detto alle 10): meglio chiedere
