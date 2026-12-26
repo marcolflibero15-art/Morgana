@@ -32,7 +32,7 @@ export function capacita({ apriPannello, pannelloAperto, get, post, schede, invi
           Versione ${c.versione}${c.versione > 1 ? ` (${esc(c.perche)})` : ''}, usata ${c.usi === 1 ? 'una volta' : `${c.usi} volte`}${c.secondi >= 1 ? `, ci metto circa ${Math.round(c.secondi) === 1 ? 'un secondo' : `${Math.round(c.secondi)} secondi`}` : ''}.${c.limiti ? ` ${esc(c.limiti)}` : ''}</p>
         ${c.corretto?.length ? `<p class="mg-nota">📝 Quello che mi hai corretto: ${c.corretto.map((x) => `«${esc(x)}»`).join(', ')}</p>` : ''}
         <h4>Le prove che ha superato</h4>${prove(c.prove)}${c.dubbi ? `<p class="mg-nota">🔎 Si può fare ancora meglio: ${esc(c.dubbi)}</p>` : ''}
-        <div class="mg-tasti"><button data-fai="migliora">✏️ Migliora</button>${c.indietro ? '<button data-fai="annulla">↶ Versione di prima</button>' : ''}<button data-fai="butta">🗑 Butta</button></div></div>` : ''}
+        <div class="mg-tasti"><button data-fai="migliora">✏️ Migliora</button>${c.indietro ? '<button data-fai="annulla">↶ Versione di prima</button>' : ''}<button data-fai="metti_via" title="Non la uso: la ricordo, e se la richiedi torna subito">📦 Metti via</button></div></div>` : ''}
       <button class="cp-piu" data-fai="apri" aria-expanded="${su}">${su ? 'Chiudi' : 'Com\'è fatta'}</button></article>`;
   }
   const giorno = (t) => { const g = Math.floor((new Date().setHours(0, 0, 0, 0) - new Date(t * 1000).setHours(0, 0, 0, 0)) / 864e5); return g <= 0 ? 'oggi' : g === 1 ? 'ieri' : quando(t); };
@@ -121,9 +121,6 @@ export function capacita({ apriPannello, pannelloAperto, get, post, schede, invi
       if (fai === 'lascia') { guarda = null; bozza = ''; corpo.querySelector('form[data-impara] input').value = ''; disegna(); return; }
       if (fai === 'apri') { aperta = aperta === uno ? '' : uno; disegna(); return; }
       if (fai === 'migliora') { guarda = c; disegna(); corpo.querySelector('form[data-impara] input').focus(); corpo.scrollIntoView({ block: 'start' }); return; }
-      if (fai === 'butta' && !b.dataset.sicuro) {
-        b.dataset.sicuro = '1'; b.textContent = 'Sicuro? La perdi per sempre'; setTimeout(() => { if (b.isConnected) { delete b.dataset.sicuro; b.textContent = '🗑 Butta'; } }, 3500); return;
-      }
       b.disabled = true; azione(fai, { id: uno });
     });
     const tutto = crea('div'); tutto.append(schede('capacita'), corpo);

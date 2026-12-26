@@ -13,6 +13,9 @@ una sola memoria condivisa tra computer e telefono.
 - **Funzioni su misura**: qui c'è la Morgana di base, più il motore con cui impara. Dalle esigenze di chi la usa (un
   architetto, un programmatore, un chimico…) scrive le funzioni che servono, le prova e tiene solo quelle che
   funzionano. Restano sul PC di chi le usa: ogni Morgana diventa diversa.
+- **Poche funzioni per volta**: all'inizio ci sono solo quelle di tutti i giorni. Le altre riposano e si svegliano
+  quando servono; quello che non si usa più torna a riposo o nel cassetto dei ricordi, e se lo si richiede ricompare
+  subito. Non si cancella niente.
 - **Si adatta al computer**: guarda i componenti e i programmi che ci sono e fa ogni cosa al meglio per quelli, da un
   portatile vecchio a un computer potente. Racconta ogni novità, e resta dentro la legge.
 - **Telefono**: un'app Android che continua la stessa conversazione, con chiamate e avvisi di Morgana; senza PC

@@ -18,7 +18,7 @@ import re
 import time
 from datetime import datetime
 
-from . import config, crescita, limiti, llm, memoria, migliorie
+from . import config, crescita, limiti, llm, memoria, migliorie, ricordi
 from .migliorie import Problema
 
 log = logging.getLogger("morgana.app_su_misura")
@@ -379,8 +379,6 @@ def stato(versioni: dict | None = None, quando_dati: dict | None = None) -> dict
 
 def _applica(op: dict):
     """Una cosa fatta sull'app (anche a PC spento): vale una volta sola, ripeterla non cambia niente."""
-    from . import approvazioni
-
     azione, s = op.get("azione"), _sua(str(op.get("id") or ""))
     if azione == "modo":
         imposta_modo(str(op.get("valore") or ""))
@@ -392,9 +390,8 @@ def _applica(op: dict):
         migliorie.installa(s["id"])
     elif azione == "togli":
         migliorie.spegni(s["id"])
-    elif azione == "butta":
-        approvazioni.scorda("miglioria", id=s["id"])
-        migliorie.butta(s["id"])
+    elif azione in ("metti_via", "butta"):
+        migliorie.metti_via(s["id"], "me l'hai chiesto dal telefono")
     elif azione == "fissa":
         s["fissa"] = bool(op.get("si"))
         migliorie._scrivi(s)
@@ -403,7 +400,7 @@ def _applica(op: dict):
 def _nata_sul_telefono(n: dict):
     """Una fatta dal telefono a PC spento: si controlla da capo prima di tenerla."""
     uno = str(n.get("id") or "")
-    if not re.fullmatch(r"t_[a-z0-9]{6,24}", uno) or migliorie._scheda(uno) or len(tutte()) >= migliorie.MASSIME + 6:
+    if not re.fullmatch(r"t_[a-z0-9]{6,24}", uno) or migliorie._scheda(uno) or ricordi.scheda("migliorie", uno) or len(tutte()) >= migliorie.MASSIME + 6:
         return
     nome, tipo, html = " ".join(str(n.get("nome") or "").split())[:32], n.get("tipo"), str(n.get("html") or "")
     s = {"id": uno, "nome": nome or "Dal telefono", "icona": str(n.get("icona") or "🧩")[:4], "tipo": tipo, "dove": "telefono", "descrizione": str(n.get("descrizione") or "")[:200],
@@ -552,6 +549,11 @@ async def esegui(a: dict, ctx) -> str:
             return f"Gliel'ho proposto, con i pulsanti per rispondere: {testo} Diglielo in una frase, NON dire che è già fatto."
         if cosa == "crea":
             richiesta = richiesta or nome or ctx.richiesta
+            via = migliorie.ricordata(richiesta, "telefono")
+            if via:
+                s = migliorie.riporta(via["id"])
+                await migliorie._avvisa()
+                return f"Fatto: «{s['nome']}» l'avevo messa via, ed è di nuovo nell'app con i suoi dati."
             migliorie.comincia(richiesta, dove="telefono")
             return ("Ho cominciato a preparare questa funzione per l'app del telefono (un paio di minuti): la scrivo, la provo e poi gli chiedo se metterla. "
                     "NON dire che è già pronta.")
@@ -570,12 +572,14 @@ async def esegui(a: dict, ctx) -> str:
             await migliorie._avvisa()
             return f"Tolta «{s['nome']}» dall'app. Resta tra quelle spente, se la rivuole."
         if cosa == "butta":
-            return f"Per eliminare «{s['nome']}» per sempre, con i suoi dati, deve premere 🗑 nell'app: ☰ → Aggiorna Morgana."
+            migliorie.metti_via(s["id"], "me l'hai chiesto")
+            await migliorie._avvisa()
+            return f"Messa via «{s['nome']}», con i suoi dati: se la rivuole torna subito."
         if cosa == "cambia":
             if s["tipo"] == "tasto":
                 n = metti_tasto(richiesta or s["frase"], s["nome"])
                 if n["id"] != s["id"]:
-                    migliorie.butta(s["id"])
+                    migliorie._elimina(s["id"])
                 await migliorie._avvisa()
                 return f"Fatto: il tasto «{n['nome']}» adesso chiede «{n['frase']}»."
             migliorie.comincia(richiesta or ctx.richiesta, s, dove="telefono")

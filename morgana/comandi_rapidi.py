@@ -808,6 +808,12 @@ def riconosci(testo: str) -> tuple[str, str] | None:
             return "hud_grandezza", frase
     if len(frase.split()) <= 6 and CHI_SEI.fullmatch(frase):
         return "chi_sei", frase
+    if len(frase.split()) <= 14:
+        from . import funzioni
+
+        cosa = funzioni.capisci(frase)
+        if cosa:
+            return f"funzioni_{cosa}", frase
     if len(frase.split()) <= 11:
         from . import approvazioni, crescita, limiti
 
@@ -1530,6 +1536,10 @@ async def esegui(intento: str, frase: str, ctx=None) -> str | dict | None:
             return None  # niente app collegata, o una voce che non può: decide il cervello
         r = await cellulare.comanda("riattacca", {}, attesa=8)
         return r["testo"]
+    if intento.startswith("funzioni_"):  # mettere via, riprendere, fare pulizia
+        from . import funzioni
+
+        return await funzioni.a_voce(intento[9:], frase) if ctx is not None and ctx.livello == "proprietario" else None
     if intento in ("crescita", "domande", "domande_si", "domande_no"):  # cosa ha cambiato di sé, e cosa aspetta da lui
         from . import approvazioni, crescita
 

@@ -11,7 +11,8 @@ smontare le molecole nell'ologramma. Ogni capacità nasce così:
    risultato è giusto. Se qualcosa non va la corregge (fino a cinque volte), se no la butta;
 4. la usa quando serve. Se un giorno va in errore si ripara da sola; le versioni di prima restano, e si torna indietro.
 5. la migliora da sola: quando l'utente la corregge, quando il collaudatore aveva notato qualcosa, quando sul computer arriva un
-   programma che la renderebbe più utile, o quando il computer cambia. La versione nuova resta solo se è davvero meglio.
+   programma che la renderebbe più utile, o quando il computer cambia. La versione nuova resta solo se è davvero meglio;
+6. se non serve più la mette via, senza cancellarla (ricordi.py): se un giorno la si richiede torna in un attimo, già provata.
 
 Il computer non si dà per scontato: ogni funzione è fatta per i componenti e i programmi che ci sono davvero (dispositivo.py), e
 resta dentro la legge (limiti.py). Ogni cambiamento finisce nel quaderno e l'utente lo viene a sapere (crescita.py).
@@ -38,7 +39,7 @@ from datetime import datetime
 from pathlib import Path
 from urllib.parse import quote
 
-from . import config, crescita, dispositivo, laboratorio, llm, memoria
+from . import config, crescita, dispositivo, laboratorio, llm, memoria, ricordi
 from . import limiti as legge
 
 log = logging.getLogger("morgana.capacita")
@@ -230,21 +231,58 @@ def accendi(uno: str, si: bool = True) -> dict:
     return s
 
 
-def butta(uno: str) -> bool:
+def metti_via(uno: str, perche: str = "", chi: str = "lui") -> dict | None:
+    """Fuori da quelle che sa fare, ma ricordata intera: ricetta, programma, prove, versioni."""
     s = scheda(uno)
     if not s:
-        return False
-    if s.get("nata") == "da sola":  # non la vuole: non gliela ripropone
+        return None
+    if s.get("nata") == "da sola":  # non gli serve: non gliela ripropone di sua iniziativa
         _annota_rifiuto(s["nome"], s.get("richiesta", ""))
-    shutil.rmtree(CARTELLA / uno, ignore_errors=True)
-    return True
+    return ricordi.metti_via("capacita", CARTELLA / uno, perche, chi)
+
+
+def ricordata(testo: str) -> dict | None:
+    """Una messa via di cui parla questa frase."""
+    return ricordi.trova("capacita", testo)
+
+
+async def riporta(uno: str) -> tuple[dict, bool | None]:
+    """Una messa via torna com'era e si riprova subito sul suo esempio, qui e adesso (un secondo, senza cervello online). False: qui
+    non funziona più, e la sta sistemando partendo da com'era: ci mette meno che impararla da capo. None: da sola non si può provare
+    (serve un cervello, una fonte su internet): si vede alla prima volta che si usa, e se va in errore si ripara lì."""
+    if len(attive()) >= MASSIME_ATTIVE:
+        raise Problema("ne hai già tante accese: metti via qualcuna prima")
+    s = await asyncio.to_thread(ricordi.riporta, "capacita", uno, CARTELLA)
+    if not s:
+        raise Problema("quella non la trovo più")
+    s.update(stato="attiva", errori=0)
+    _scrivi(s)
+    d = _esigenze()  # la rivuole: non è più tra quelle rifiutate
+    d["rifiutate"] = [r for r in d.get("rifiutate", []) if not r.startswith(f"{s['nome']}: ")]
+    _scrivi_esigenze(d)
+    corpo, buona = _corpo(s["id"]), None
+    if not corpo["programma"]:
+        buona = False
+    elif not s.get("fonti") and (not s.get("pensa") or corpo["esempio"].get("dati")):
+        try:
+            buona = bool(await _risposta_di_prova(s, corpo, corpo["esempio"]))
+        except Exception as e:  # noqa: BLE001
+            log.info("Capacità «%s» ripresa, prova non riuscita: %s", s["nome"], e)
+            buona = False
+    if buona is False:
+        try:
+            comincia("è tornata dopo tanto tempo e qui non supera più la sua prova: trova la causa e sistemala", s, motivo="era messa via e non funzionava più", nata="da sola")
+        except Problema as e:  # ne sta già imparando altre: la ripara alla prima occasione
+            log.info("Capacità «%s»: %s", s["nome"], e)
+    await avvisa()
+    return s, buona
 
 
 def _nome_libero(nome: str) -> str:
     base = unicodedata.normalize("NFKD", nome.lower()).encode("ascii", "ignore").decode()
     base = re.sub(r"[^a-z0-9]+", "_", base).strip("_")[:28] or "capacita"
     uno, n = base, 2
-    while (CARTELLA / uno).exists():
+    while (CARTELLA / uno).exists() or ricordi.scheda("capacita", uno):
         uno, n = f"{base}_{n}", n + 1
     return uno
 
@@ -286,6 +324,8 @@ def utili(testo: str, immagine: bool = False) -> list[dict]:
 
 def descrizione_strumento() -> str:
     """Per il cervello che conversa: quali capacità ha questa Morgana e quando usarle."""
+    from . import funzioni
+
     accese = attive()[:16]
     elenco = "; ".join(
         f"«{s['nome']}» ({s['descrizione'][:110]}" + (", vuole una foto o un disegno" if (s.get("entrata") or {}).get("foto") else
@@ -297,8 +337,9 @@ def descrizione_strumento() -> str:
             + "azione: usa (nome, richiesta; file solo se dice quale); impara (richiesta = la funzione nuova che vuole, completa: «impara "
               "a…», «vorrei che sapessi…», «aggiungiti la funzione…»); migliora (nome, richiesta = cosa cambiare o cosa ha sbagliato); "
               "annulla (nome: torna alla versione di prima); accendi, spegni (nome); elenca; idee (richiesta = il lavoro o l'interesse "
-              "dell'utente: propone cosa potresti imparare); da_sola (stato si/chiedi/no: se impari cose nuove di tua iniziativa); ferma. "
-              "Per decorazioni e riquadri della finestra c'è migliorie.")
+              "dell'utente: propone cosa potresti imparare); da_sola (stato si/chiedi/no: se impari cose nuove di tua iniziativa); ferma;"
+            + funzioni.per_lo_strumento() + (" "
+              "Per decorazioni e riquadri della finestra c'è migliorie."))
 
 
 # --- Cosa può leggere da internet (solo queste fonti, scelte qui: il programma non va mai online) -------------------------------
@@ -1128,14 +1169,27 @@ async def _passo(n: int, sotto: str = "", **altro):
         await avvisa()
 
 
+class Ricordata(Problema):
+    """È proprio una che aveva messo via: si riprende quella."""
+
+    def __init__(self, s: dict):
+        super().__init__(f"questa la sapevo già fare: è «{s['nome']}», che avevo messo via")
+        self.s = s
+
+
 async def progetta(richiesta: str, motivo: str = "") -> dict:
-    altre = attive()
+    altre, via = attive(), ricordi.elenco("capacita")[:20]
     p = _json(await _cervello([{"role": "user", "content": _PROGETTO.format(
         richiesta=richiesta, motivo=f"PERCHÉ SERVE: {motivo}\n" if motivo else "", fonti="; ".join(f"«{k}»: {v.split('. Nei dati')[0]}" for k, v in FONTI.items()),
-        altre=(" Capacità su misura che ha già: " + "; ".join(f"{s['nome']} ({s['descrizione'][:90]})" for s in altre) + ".") if altre else "",
+        altre=((" Capacità su misura che ha già: " + "; ".join(f"{s['nome']} ({s['descrizione'][:90]})" for s in altre) + ".") if altre else "")
+        + (("\nCAPACITÀ MESSE VIA MA RICORDATE: " + "; ".join(f"{s['nome']} ({s['descrizione'][:90]})" for s in via)
+            + ". Se la funzione chiesta fa proprio la stessa cosa di una di queste rispondi solo {\"ricordata\": \"il suo nome\"}.") if via else ""),
         legge=legge.LEGGE, computer=await asyncio.to_thread(dispositivo.a_parole), usalo=dispositivo.USALO)}], 4000))
     if not isinstance(p, dict):
         raise Problema("non sono riuscita a progettarla: riprova spiegandomi meglio cosa deve fare")
+    gia = next((s for s in via if p.get("ricordata") and _semplice(s["nome"]) == _semplice(str(p["ricordata"]))), None)
+    if gia:
+        raise Ricordata(gia)
     if p.get("si_puo") is False:
         raise Problema(str(p.get("perche") or "questa cosa non la posso imparare da sola")[:240].rstrip("."))
     s = _in_scheda(p, richiesta)
@@ -1234,6 +1288,9 @@ async def costruisci(richiesta: str, da: dict | None = None, motivo: str = "", n
         doppione = next((x for x in tutte() if _semplice(x["nome"]) == _semplice(s["nome"])), None)
         if doppione:
             raise Problema(f"lo so già fare con «{doppione['nome']}»: se non va come vuoi, dimmi cosa cambiare")
+        gia = next((x for x in ricordi.elenco("capacita") if _semplice(x["nome"]) == _semplice(s["nome"])), None)
+        if gia:
+            raise Ricordata(gia)
         consegna = "Scrivila."
     await _passo(2, s["descrizione"], nome=s["nome"], icona=s["icona"])
     vuole = s["entrata"]
@@ -1565,6 +1622,7 @@ gli servirebbe davvero nel lavoro o in quello che fa spesso.
 CHI È: {chi_e}
 PROGETTI: {progetti}
 GLI PIACE: {gusti}
+MESSE VIA PERCHÉ NON LE USAVA (non riproporle, a meno che adesso ci sia un motivo nuovo e forte): {via}
 RICHIESTE CHE RACCONTANO COSA GLI SERVE (non_riesce = non sono riuscita a farla; lavoro = fatta al volo; foto = chiesta su una foto):
 {eventi}
 CAPACITÀ CHE HO GIÀ: {altre}
@@ -1594,7 +1652,7 @@ async def pensa_esigenza() -> dict | None:
     p = _json(await _cervello([{"role": "user", "content": _PENSA.format(
         chi_e="; ".join(m["chi_e"]) or "non lo so ancora", progetti="; ".join(m["progetti"]) or "non lo so ancora", gusti="; ".join(m["gusti"]) or "-",
         eventi="\n".join(f"- ({e['tipo']}) {e['testo']}" for e in m["eventi"]) or "- nessuna", altre=altre,
-        rifiutate="; ".join(d.get("rifiutate", [])[-12:]) or "nessuna", computer=await asyncio.to_thread(dispositivo.a_parole),
+        rifiutate="; ".join(d.get("rifiutate", [])[-12:]) or "nessuna", via="; ".join(s["nome"] for s in ricordi.elenco("capacita")[:12]) or "nessuna", computer=await asyncio.to_thread(dispositivo.a_parole),
         legge=legge.LEGGE)}], 3000))
     _scrivi_esigenze({**_esigenze(), "impronta": impronta})
     if not isinstance(p, dict) or not p.get("idea") or not p.get("richiesta"):
@@ -1864,13 +1922,24 @@ def _frase(s: dict) -> str:
     return f" Prova a dirmi: «{s['quando'][0].strip('«».')}»." if s.get("quando") else ""
 
 
+async def impara(richiesta: str) -> str:
+    """«Impara a…»: se è una che aveva messo via la riprende subito e lo dice; se no comincia a impararla e restituisce ""."""
+    gia = ricordata(richiesta)
+    if not gia:
+        comincia(richiesta)
+        return ""
+    s, buona = await riporta(gia["id"])
+    return (f"{s['icona']} «{s['nome']}» la sapevo già fare: l'avevo messa via e adesso è tornata. "
+            + ("Qui però non va più come prima: la sto sistemando e ti avviso." if buona is False else ("L'ho riprovata e funziona." if buona else "") + _frase(s)))
+
+
 def comincia(richiesta: str, da: dict | None = None, motivo: str = "", nata: str = "richiesta") -> bool:
     """Impara in sottofondo: intanto Morgana ascolta e risponde, e alla fine lo dice. False: ne sta già imparando una, questa dopo."""
     perche_no = legge.vietato(richiesta)
     if perche_no:
         raise Problema(f"questa non la imparo: {perche_no}")
     if not da and len(attive()) >= MASSIME_ATTIVE:
-        raise Problema("ne so già tante: spegni o butta qualche capacità che non usi, poi ne imparo altre")
+        raise Problema("ne so già tante: metti via qualche capacità che non usi (la ricordo lo stesso), poi ne imparo altre")
     coda, nuova = _coda() if lavoro else [], {"richiesta": richiesta, "da": da["id"] if da else "", "motivo": motivo, "nata": nata, "quando": time.time()}
     if any(x["richiesta"] == richiesta and x.get("da", "") == nuova["da"] for x in coda):
         raise Problema(f"la sto già imparando («{lavoro['nome']}»): ti avviso quando è pronta")
@@ -1893,7 +1962,7 @@ def _avvia(x: dict, da: dict | None):
         global lavoro
         from . import avvisi
 
-        chiesta, chiusa, frase, ui, novita = nata != "da sola", False, "", [], None
+        chiesta, chiusa, frase, ui, novita, ripresa = nata != "da sola", False, "", [], None, None
         _paziente.set(True)
         try:
             await _passo(0)
@@ -1907,11 +1976,13 @@ def _avvia(x: dict, da: dict | None):
                 frase = f"{s['icona']} Ho imparato «{s['nome']}»: {s['descrizione']}{'' if s['descrizione'].endswith('.') else '.'}{_frase(s)}"
             else:
                 frase = (f"{s['icona']} Ho imparato da sola una cosa nuova, {motivo or 'perché penso ti serva'}: «{s['nome']}». {s['descrizione']}"
-                         f"{'' if s['descrizione'].endswith('.') else '.'}{_frase(s)} Se non ti serve, dimmi di spegnerla.")
+                         f"{'' if s['descrizione'].endswith('.') else '.'}{_frase(s)} Se non ti serve, dimmi di metterla via.")
             novita = novita or ("nuova", s["descrizione"] + ("" if chiesta else f" ({motivo})" if motivo else ""))
             ui = [{"tipo": "capacita_apri", "id": s["id"]}] if chiesta else []
         except asyncio.CancelledError:
             chiusa = True  # fermata dall'utente (la coda la svuota ferma) o Morgana si sta chiudendo: la bozza resta
+        except Ricordata as e:
+            ripresa = e.s
         except Problema as e:
             log.info("Capacità non imparata: %s", e)
             frase = f"🧬 {str(e)[:1].upper()}{str(e)[1:]}." if chiesta else ""
@@ -1924,7 +1995,16 @@ def _avvia(x: dict, da: dict | None):
             lavoro = None
             if not chiusa:
                 _scrivi_coda(_coda()[1:])
-                riprendi()  # la prossima, se c'è
+                if ripresa:  # non serve impararla: è tra quelle messe via
+                    try:
+                        s, buona = await riporta(ripresa["id"])
+                        frase = (f"{s['icona']} «{s['nome']}» la sapevo già fare: l'avevo messa via e adesso è tornata."
+                                 + (" Qui però non va più come prima: la sto sistemando." if buona is False else _frase(s)))
+                        novita, ui = ("ripresa", s["descrizione"]), [{"tipo": "capacita_apri", "id": s["id"]}] if chiesta else []
+                    except Problema as e:
+                        log.info("Capacità non ripresa: %s", e)
+                if not lavoro:
+                    riprendi()  # la prossima, se c'è
             await avvisa()
         if novita:  # detta subito, e in una riga alla prossima accensione
             await crescita.racconta(novita[0], s["nome"], frase, novita[1], s["icona"], s["id"], ui=ui)
@@ -1993,6 +2073,12 @@ def _materiale_per(s: dict, a: dict, ctx) -> list[Path]:
 async def _usa_a_voce(a: dict, ctx) -> str:
     accese = attive()
     s = trova(str(a.get("nome") or ""), accese) or trova(str(a.get("richiesta") or ctx.richiesta), accese)
+    via = None if s else ricordata(str(a.get("nome") or "")) or ricordata(str(a.get("richiesta") or ctx.richiesta))
+    if via:  # l'aveva messa via, e adesso serve: torna e si usa subito
+        s, buona = await riporta(via["id"])
+        ctx.riprese = [*getattr(ctx, "riprese", []), f"(«{s['nome']}» l'avevo messa via: l'ho ripresa.)"]
+        if buona is False:
+            return f"NON FATTO: «{s['nome']}» era messa via e qui non funziona più come prima. La stai già sistemando: avviserai tu quando è pronta."
     if not s:
         return ("Nessuna capacità accesa con quel nome. Quelle accese: " + (", ".join(x["nome"] for x in accese) or "nessuna")
                 + ". Rispondi con gli altri strumenti, oppure proponi di impararla.")
@@ -2037,6 +2123,10 @@ async def esegui(a: dict, ctx) -> str:
     azione, nome, richiesta = a.get("azione") or "usa", str(a.get("nome") or ""), str(a.get("richiesta") or "").strip()
     apri = {"tipo": "capacita_apri"}
     try:
+        if azione in ("metti_via", "butta", "riprendi", "riordina"):
+            from . import funzioni
+
+            return await funzioni.esegui({"butta": "metti_via"}.get(azione, azione), nome or richiesta, ctx)
         if azione == "usa":
             return await _usa_a_voce(a, ctx)
         if azione == "elenca":
@@ -2047,6 +2137,10 @@ async def esegui(a: dict, ctx) -> str:
                     + {"si": " Le cose nuove le imparo anche di mia iniziativa.", "chiedi": " Prima di imparare di mia iniziativa chiedo.",
                        "no": " Imparo solo quando me lo chiedi."}[da_sola()])
         if azione == "impara":
+            gia = ricordata(richiesta or nome) or ricordata(ctx.richiesta)
+            if gia:
+                ctx.ui.append(apri)
+                return await impara(gia["nome"])
             subito = comincia(richiesta or nome or ctx.richiesta)
             ctx.ui.append(apri)
             if not subito:
@@ -2084,9 +2178,6 @@ async def esegui(a: dict, ctx) -> str:
             s = torna_indietro(s["id"])
             await avvisa()
             return f"Fatto: «{s['nome']}» è tornata com'era alla versione {s['versione']}."
-        if azione == "butta":
-            ctx.ui.append(apri)
-            return f"Per eliminare «{s['nome']}» per sempre l'utente deve premere 🗑 nel pannello, che ho aperto."
     except Problema as e:
         return f"NON FATTO: {e}."
     except llm.NessunCervello:

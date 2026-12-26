@@ -8,7 +8,8 @@
   modello 3D dell'utente (un file .vrm, di solito morgana.vrm; barra.vrm per la figurina sulla barra delle app).
   Morgana non li può cambiare in nessun modo (non c'è uno strumento né una pagina per farlo): li cambia solo
   l'utente, a mano, sostituendo quei file fuori da Morgana;
-- tasti_nascosti: i tasti in basso che l'utente non vuole vedere (si scelgono in ⚙️ Impostazioni).
+- tasti_nascosti: i tasti in basso che l'utente non vuole vedere (si scelgono in ⚙️ Impostazioni). Quelli delle funzioni a
+  riposo (funzioni.py) spariscono e tornano da soli.
 """
 import json
 import logging
@@ -56,11 +57,13 @@ def interfaccia() -> dict:
     if not isinstance(dati["chat"], bool):
         dati["chat"] = PREDEFINITE["chat"]
     dati["tasti_nascosti"] = [t for t in dati["tasti_nascosti"] if t in TASTI]
-    return _vrm_nuovo(dati)
+    from . import funzioni
+
+    return {**_vrm_nuovo(dati), "a_riposo": funzioni.tasti_a_riposo()}  # il tasto di una funzione che dorme non si vede
 
 
 def aggiorna(**cambi) -> dict:
-    dati = interfaccia()
+    dati = {k: v for k, v in interfaccia().items() if k in PREDEFINITE}
     for k, v in cambi.items():
         if k in PREDEFINITE and v is not None:
             dati[k] = v

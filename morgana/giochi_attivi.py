@@ -210,12 +210,14 @@ async def _voce_e_partita(pausa: bool, gioco: str):
 def _segna_partita(gioco: str):
     """Quante volte e per quanto ci hai giocato (libreria_giochi.py); quando un gioco si apre o si chiude partono anche
     le scene legate a lui (scene.py)."""
-    from . import libreria_giochi, scene
+    from . import funzioni, libreria_giochi, scene
 
     nome = gioco if gioco and not libreria_giochi.NON_GIOCHI.search(gioco) else ""
     prima = libreria_giochi.in_corso()[0]
     cosa = libreria_giochi.segna(nome)
     if cosa:
+        if cosa == "aperto":  # gioca: se la parte dei giochi dormiva ancora, è il momento di svegliarla
+            funzioni.segnale("giochi")
         asyncio.get_running_loop().create_task(scene.al_gioco(cosa, nome or prima))
 
 

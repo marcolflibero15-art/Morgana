@@ -85,7 +85,7 @@ DOPO_ESTERNI = {"computer": {"apri_app", "chiudi_app", "apri", "scrivi", "tasti"
                          "bianco", "temperatura", "modo", "automazione", "togli_automazione"},
                 "aether": {"aggiungi", "togli", "sposta", "dimensione", "ordina", "tema", "messaggio", "ruota", "ricarica"},
                 "scena": {"crea", "esegui", "togli"}, "migliorie": {"crea", "installa", "cambia", "tasto"},
-                "capacita": {"impara", "migliora", "da_sola"}, "officina": {"migliora", "installa", "annulla", "aggiorna"},
+                "capacita": {"impara", "migliora", "da_sola", "metti_via", "riordina"}, "officina": {"migliora", "installa", "annulla", "aggiorna"},
                 "cellulare": {"apri_app", "sveglia", "timer", "torcia", "volume", "musica", "trova", "naviga",
                               "apri_link", "copia", "parcheggio", "casa_qui", "ricorda_luogo", "silenzioso", "riattacca"}}
 CORNICE = ("⟦", "⟧")
@@ -333,7 +333,7 @@ SCHEMI = [
                         "promemoria e liste, né per aprire un'app. azione: crea (richiesta = cosa vuole, completo); tasto (solo telefono: "
                         "richiesta = la frase che il tasto ti manda, nome = come si chiama); consiglia (solo telefono: «cosa mi consigli di "
                         "aggiungere all'app?»); installa (quella pronta, quando dice sì); togli; cambia (nome + richiesta); elenca; ferma; "
-                        "butta. Quelle nuove le provi e le installi solo dopo il suo sì.",
+                        "butta (la metti via: la ricordi, se la richiede torna con i suoi dati). Quelle nuove le provi e le installi solo dopo il suo sì.",
            {"azione": {"type": "string", "enum": ["crea", "tasto", "consiglia", "installa", "togli", "cambia", "elenca", "ferma", "butta"]},
             "dove": {"type": "string", "enum": ["finestra", "telefono"], "description": "telefono se parla dell'app o del telefono"},
             "nome": {**S, "description": "quale, per installa/togli/cambia/butta (es. 'luci', 'contatore')"},
@@ -342,8 +342,8 @@ SCHEMI = [
     # la descrizione è solo l'inizio: quella vera, con le capacità di questa Morgana, la dà capacita.py (vedi schemi)
     (1, _f("capacita", "Le tue capacità su misura: funzioni nuove che impari da sola per l'utente.",
            {"azione": {"type": "string", "enum": ["usa", "impara", "migliora", "annulla", "accendi", "spegni", "elenca", "idee",
-                                                  "da_sola", "ferma"]},
-            "nome": {**S, "description": "quale capacità (per usa, migliora, annulla, accendi, spegni)"},
+                                                  "da_sola", "ferma", "metti_via", "riprendi", "riordina"]},
+            "nome": {**S, "description": "quale (per usa, migliora, annulla, accendi, spegni, metti_via, riprendi)"},
             "richiesta": {**S, "description": "usa: cosa vuole l'utente, completo, con le sue parole; impara: la funzione nuova, "
                                               "descritta bene; migliora: cosa cambiare; idee: di cosa si occupa"},
             "file": {**S, "description": "solo se l'utente dice quale file del PC usare (nome o percorso)"},
@@ -942,7 +942,9 @@ INDIZI = [
     ("capacita", r"\bimpar(a|are|i|erai|ato|asti|iamo)\b|capacit[aà]|funzion[ei] nuov|nuov[ae] funzion|(crea|costruisci|sviluppa|scrivi|implementa)\w* (una|la) funzion|cosa sai fare|"
                  r"sai (gi[aà] )?fare|insegn(o|arti)|aggiungiti|(vorrei|voglio) che (tu )?(sapessi|sappia|imparassi|riuscissi|facessi)|"
                  r"(automiglior|migliorati|potenziati|evolvi)|mi occupo di|(sono|faccio) (un |una |l |il |la |lo )?\w+(ista|tore|trice|"
-                 r"etto|etta|iere|iera|ologo|ologa|ico|ica|ante|ente)\b|di (lavoro|mestiere) (faccio|sono)|del tuo ultimo risultato"),
+                 r"etto|etta|iere|iera|ologo|ologa|ico|ica|ante|ente)\b|di (lavoro|mestiere) (faccio|sono)|del tuo ultimo risultato|"
+                 # quelle da mettere via, da riprendere, da riordinare
+                 r"\bfunzioni\b|(la|quella|una|questa|mia|tua) funzione|metti\w* via|a riposo|messo via|messe via|non (mi )?serv\w+ pi[uù]|non (la|lo|le|li)? ?uso (mai|pi[uù])"),
     ("cellulare", r"cellulare|smartphone|(sul|del|al|dal|nel) (mio )?telefono|torcia|sveglia|\bsms\b|fai squillare|"
                   r"batteria del|telegram|rispondi(gli|le)?\b|parcheggi|lasciato (la )?(macchina|auto)|"
                   r"dove (sono|si trova)|casa mia|quando (arrivo|esco|torno)|esco di casa|arrivo a casa"),
@@ -1050,11 +1052,15 @@ _INDIZI = [(set(nomi.split()), re.compile(espr, re.I)) for nomi, espr in INDIZI]
 
 def schemi_per(testo: str, livello: str = "proprietario", in_piu=frozenset()) -> list[dict]:
     """Gli strumenti utili per questa richiesta (testo = la frase, più la precedente per i «sì, fallo»)."""
+    from . import funzioni
+
     pulito = " " + re.sub(r"[^\w\sàèéìòù]", " ", (testo or "").lower()) + " "
-    utili = set(DI_BASE) | set(in_piu)
+    utili = set(DI_BASE)
     for nomi, espr in _INDIZI:
         if espr.search(pulito):
             utili |= nomi
+    # quelle a riposo arrivano solo se la frase parla proprio di loro (funzioni.py); se servono lo stesso, il secondo giro le ha tutte
+    utili = (utili - funzioni.strumenti_a_riposo(pulito)) | set(in_piu)
     return [s for s in schemi(livello) if s["function"]["name"] in utili]
 
 
@@ -1253,8 +1259,13 @@ async def esegui(nome: str, a: dict, ctx: Contesto) -> str:
 
 
 async def _esegui_strumento(nome: str, a: dict, ctx: Contesto) -> str:
-    memoria.registra_uso(nome + (f":{a['azione']}" if a.get("azione") else ""))
-    from . import giochi_attivi
+    from . import funzioni, giochi_attivi
+
+    azione = nome + (f":{a['azione']}" if a.get("azione") else "")
+    memoria.registra_uso(azione)
+    ripresa = funzioni.usata(azione, getattr(ctx, "livello", "proprietario"))  # riposava: si risveglia, e lo dice in fondo alla risposta
+    if ripresa and ctx is not None:
+        ctx.riprese = [*getattr(ctx, "riprese", []), ripresa]
 
     if nome == "crea_modello_3d" and (a.get("modo") or "ia") == "ia" and not getattr(ctx, "da_rimandato", False):
         a = {**a, "modo": await _strada_modello(a, ctx)}  # un oggetto costruito viene molto meglio progettato che indovinato da un'immagine

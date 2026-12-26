@@ -129,13 +129,13 @@ export function migliorie({ centro, apriPannello, pannelloAperto, get, post, sch
       <p><b>Costruita e provata. Non è ancora installata.</b> ${esc(m.descrizione)}</p>
       ${m.foto ? `<img src="/api/migliorie/${m.id}/foto?v=${m.versione}" alt="Come si vede «${esc(m.nome)}»">` : ''}
       ${n ? `<details><summary>${m.prove.filter((p) => p.ok).length} prove superate su ${n}</summary>${prove(m.prove)}</details>` : ''}
-      <div class="mg-tasti"><button class="primario" data-fai="installa">Installa</button><button data-fai="cambia">✏️ Cambia</button><button data-fai="butta">🗑 Butta</button></div></article>`;
+      <div class="mg-tasti"><button class="primario" data-fai="installa">Installa</button><button data-fai="cambia">✏️ Cambia</button><button data-fai="metti_via">📦 Non adesso</button></div></article>`;
   }
   function riga(m) {
     const data = m.fino ? ` · fino al ${new Date(`${m.fino}T12:00`).toLocaleDateString('it-IT', { day: 'numeric', month: 'long' })}` : '';
     return `<li data-id="${m.id}"><span class="mg-ico">${esc(m.icona)}</span><div><b>${esc(m.nome)}</b><small>${esc(m.descrizione)}${esc(data)}</small></div>
       <button class="mg-leva" role="switch" aria-checked="${m.stato === 'installata'}" aria-label="${esc(m.nome)}" data-fai="${m.stato === 'installata' ? 'togli' : 'installa'}"></button>
-      <button data-fai="cambia" title="Falla diversa" aria-label="Cambia ${esc(m.nome)}">✏️</button><button data-fai="butta" title="Elimina per sempre, con i suoi dati" aria-label="Elimina ${esc(m.nome)}">🗑</button></li>`;
+      <button data-fai="cambia" title="Falla diversa" aria-label="Cambia ${esc(m.nome)}">✏️</button><button data-fai="metti_via" title="Mettila via: la ricordo con i suoi dati, e se la richiedi torna" aria-label="Metti via ${esc(m.nome)}">📦</button></li>`;
   }
   function disegna() {
     if (!corpo?.isConnected) return;
@@ -173,9 +173,6 @@ export function migliorie({ centro, apriPannello, pannelloAperto, get, post, sch
       const id = b.closest('[data-id]')?.dataset.id, fai = b.dataset.fai;
       if (fai === 'lascia') { guarda = null; bozza = ''; corpo.querySelector('input').value = ''; disegna(); return; }
       if (fai === 'cambia') { guarda = stato.elenco.find((m) => m.id === id); disegna(); corpo.querySelector('input').focus(); return; }
-      if (fai === 'butta' && !b.dataset.sicuro) {  // si perde anche quello che ci hai scritto: due tocchi
-        b.dataset.sicuro = '1'; b.textContent = 'Sicuro?'; setTimeout(() => { if (b.isConnected) { delete b.dataset.sicuro; b.textContent = '🗑'; } }, 3000); return;
-      }
       b.disabled = true; azione(fai, id);
     });
     const tutto = crea('div'); tutto.append(schede('finestra'), corpo);

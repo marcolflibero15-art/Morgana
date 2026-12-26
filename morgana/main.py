@@ -27,11 +27,11 @@ from fastapi.staticfiles import StaticFiles
 from . import (aggiornamenti_pc, app_necessarie, app_su_misura, apprendimento, approvazioni, crescita, dispositivo, arrivi, ascolto, aspetto, avvisi, cad, capacita, capire, carattere, cellulare, cervello,
                chiavi, codice_pc, conoscenze, github_rilasci,
                casa_marche, casa_regole, casa_voce, documenti, domotica,
-               gioco_aiuto, giochi_attivi, imparare, libreria_giochi, permessi,
+               funzioni, gioco_aiuto, giochi_attivi, imparare, libreria_giochi, permessi,
                comandi_rapidi,
                computer, concentrazione, config, creativita, cucina, diario, lettura, interprete, llm, lol, memoria, migliorie,
                modello_leggero, programmatore,
-               insistenza, musica, ponte, posta, quiz, remoto, riservato, salute, scadenze, scene, servizi, settimana, sistema,
+               insistenza, musica, ponte, posta, quiz, remoto, ricordi, riservato, salute, scadenze, scene, servizi, settimana, sistema,
                sorveglianze, spese, strumenti,
                telefono_app,
                telefono_push, trading, urgenze, utilita, voce, voce_mani)
@@ -414,6 +414,7 @@ async def ciclo_vita(app: FastAPI):
     asyncio.get_running_loop().set_exception_handler(_ignora_disconnessioni)
     inizio = time.time()
     memoria.inizializza()
+    funzioni.prepara()
     database = time.time() - inizio
     voce.pulisci_audio_vecchi()
     if time.time() - inizio > 2:  # a PC appena acceso il disco è lento: si vede quale dei due ha fatto aspettare
@@ -433,25 +434,25 @@ async def ciclo_vita(app: FastAPI):
         asyncio.create_task(_sicuro(_messaggi_aggiornamento(), "messaggi dell'aggiornamento")),
         asyncio.create_task(_sicuro(github_rilasci.ciclo_suggerimento(avvisi.notifica), "versione da pubblicare")),
         # il testo dei documenti dell'utente, per cercarci dentro (solo con il PC libero: documenti.py)
-        asyncio.create_task(_sicuro(documenti.ciclo(), "indice dei documenti")),
+        asyncio.create_task(_sicuro(funzioni.a_turno("archivio", documenti.ciclo), "indice dei documenti")),
         asyncio.create_task(_sicuro(salute.ciclo(avvisi.notifica), "salute")),
         asyncio.create_task(_sicuro(sistema.ciclo(avvisi.notifica), "sistema")),
         asyncio.create_task(_sicuro(ciclo_previsioni(), "previsioni")),
         asyncio.create_task(_sicuro(ciclo_promemoria(), "promemoria")),
-        asyncio.create_task(_sicuro(sorveglianze.ciclo(avvisi.notifica), "sorveglianze")),
+        asyncio.create_task(_sicuro(funzioni.a_turno("sorveglianze", lambda: sorveglianze.ciclo(avvisi.notifica)), "sorveglianze")),
         asyncio.create_task(_sicuro(ciclo_pioggia(), "avviso pioggia")),
         asyncio.create_task(_sicuro(conoscenze.ciclo(), "novità su misura")),
         asyncio.create_task(_sicuro(settimana.ciclo(), "resoconto della settimana")),
         asyncio.create_task(_sicuro(cellulare.ciclo_promemoria(), "promemoria sulla sveglia del telefono")),
-        asyncio.create_task(_sicuro(casa_regole.ciclo(), "automazioni della casa")),
+        asyncio.create_task(_sicuro(funzioni.a_turno("casa", casa_regole.ciclo), "automazioni della casa")),
         asyncio.create_task(_sicuro(saluto_automatico(), "saluto all'accensione")),
         asyncio.create_task(_sicuro(utilita.ciclo_backup(), "backup settimanale")),
         asyncio.create_task(_sicuro(_prepara_chiamate(), "risposte alla chiamata")),
         asyncio.create_task(_sicuro(ciclo_copia_voce(), "copia della voce")),
-        asyncio.create_task(_sicuro(trading.ciclo(avvisi.notifica), "trading simulato")),
-        asyncio.create_task(_sicuro(lol.ciclo(avvisi.notifica), "League of Legends")),
-        asyncio.create_task(_sicuro(concentrazione.ciclo(avvisi.notifica), "concentrazione")),
-        asyncio.create_task(_sicuro(diario.ciclo(avvisi.notifica), "riepilogo della sera")),
+        asyncio.create_task(_sicuro(funzioni.a_turno("trading", lambda: trading.ciclo(avvisi.notifica)), "trading simulato")),
+        asyncio.create_task(_sicuro(funzioni.a_turno("giochi", lambda: lol.ciclo(avvisi.notifica)), "League of Legends")),
+        asyncio.create_task(_sicuro(funzioni.a_turno("studio", lambda: concentrazione.ciclo(avvisi.notifica)), "concentrazione")),
+        asyncio.create_task(_sicuro(funzioni.a_turno("diario", lambda: diario.ciclo(avvisi.notifica)), "riepilogo della sera")),
         # impara da sola (il profilo dell'utente, riordinato ogni giorno) e prende l'iniziativa (apprendimento.py)
         asyncio.create_task(_sicuro(apprendimento.ciclo_profilo(), "profilo dell'utente")),
         asyncio.create_task(_sicuro(apprendimento.ciclo_iniziativa(), "iniziativa")),
@@ -462,6 +463,8 @@ async def ciclo_vita(app: FastAPI):
         # cosa è cambiato in lei dall'ultima accensione, e le domande che aspettano un sì (crescita.py, approvazioni.py)
         asyncio.create_task(_sicuro(crescita.all_avvio(), "novità dall'ultima accensione")),
         asyncio.create_task(_sicuro(approvazioni.ciclo(), "domande al telefono")),
+        # quello che non serve più va a riposo, e torna quando serve (funzioni.py)
+        asyncio.create_task(_sicuro(funzioni.ciclo(), "funzioni a riposo")),
         # email e WhatsApp in arrivo, dalle notifiche di Windows (arrivi.py)
         asyncio.create_task(_sicuro(arrivi.ciclo(), "email e WhatsApp in arrivo")),
         # le email nuove dalla casella di Gmail nel Visore e dalla posta di Gmail collegata (si dicono le importanti)
@@ -471,10 +474,10 @@ async def ciclo_vita(app: FastAPI):
         # modalità gioco: durante le partite la scheda video è del gioco (morgana/giochi_attivi.py)
         asyncio.create_task(_sicuro(giochi_attivi.ciclo(), "modalità gioco")),
         # accanto all'utente mentre gioca: il tasto rapido e le risposte sopra il gioco (morgana/gioco_aiuto.py)
-        asyncio.create_task(_sicuro(gioco_aiuto.ciclo(), "aiuto nei giochi")),
-        asyncio.create_task(_sicuro(scene.ciclo(), "scene a un'ora precisa")),
+        asyncio.create_task(_sicuro(funzioni.a_turno("giochi", gioco_aiuto.ciclo), "aiuto nei giochi")),
+        asyncio.create_task(_sicuro(funzioni.a_turno("scene", scene.ciclo), "scene a un'ora precisa")),
         # un progetto appena esportato da un programma di disegno 3D: si può vedere subito in ologramma (cad.py)
-        asyncio.create_task(_sicuro(cad.ciclo(avvisi.notifica), "progetti 3D esportati")),
+        asyncio.create_task(_sicuro(funzioni.a_turno("modelli3d", lambda: cad.ciclo(avvisi.notifica)), "progetti 3D esportati")),
         # la pagina «INSTALLA SU UN ALTRO PC.html» resta uguale alla lista delle app (morgana/app_necessarie.py)
         asyncio.create_task(_sicuro(asyncio.to_thread(app_necessarie.scrivi_pagina), "pagina delle app")),
     ]
@@ -1306,6 +1309,7 @@ async def _esegui_rapido(rapido: tuple[str, str], inizio: float) -> bool:
     if not testo:
         return False
     memoria.registra_uso(f"comando:{rapido[0]}")
+    testo = " ".join(x for x in (testo, funzioni.usata(f"comando:{rapido[0]}")) if x)
     memoria.aggiungi_messaggio("pc", "user", rapido[1], config.NOME_UTENTE)
     memoria.aggiungi_messaggio("pc", "assistant", testo)
     _mostra_hud_o_finestra()
@@ -2824,8 +2828,8 @@ async def api_migliorie_azione(dati: dict):
             migliorie.installa(uno)
         elif azione == "togli":
             migliorie.spegni(uno)
-        elif azione == "butta":
-            migliorie.butta(uno)
+        elif azione in ("metti_via", "butta"):
+            migliorie.metti_via(uno, "me l'hai chiesto")
         elif azione == "ferma":
             await migliorie.ferma()
         else:
@@ -2915,15 +2919,17 @@ async def api_capacita_azione(dati: dict):
     richiesta, scheda = str(dati.get("richiesta") or "").strip()[:900], capacita.scheda(uno)
     try:
         if azione == "impara" and richiesta:
-            capacita.comincia(richiesta)
+            tornata = await capacita.impara(richiesta)
+            if tornata:  # la sapeva già fare: era tra quelle messe via
+                return {**capacita.stato(), "detto": tornata}
         elif azione == "migliora" and richiesta and scheda:
             capacita.comincia(richiesta, scheda)
         elif azione in ("accendi", "spegni"):
             capacita.accendi(uno, azione == "accendi")
         elif azione == "annulla":
             capacita.torna_indietro(uno)
-        elif azione == "butta":
-            capacita.butta(uno)
+        elif azione in ("metti_via", "butta"):
+            capacita.metti_via(uno, "me l'hai chiesto")
         elif azione == "da_sola":
             capacita.imposta_da_sola(str(dati.get("stato") or ""))
         elif azione == "idee" and richiesta:
@@ -2939,6 +2945,46 @@ async def api_capacita_azione(dati: dict):
         return {"errore": "Adesso i cervelli online sono occupati: riprova tra qualche minuto."}
     await capacita.avvisa()
     return capacita.stato()
+
+
+# --- Le funzioni sveglie e quelle a riposo, e il cassetto di quelle messe via (vedi funzioni.py e ricordi.py) ---------------
+@app.get("/api/funzioni")
+async def api_funzioni():
+    return await asyncio.to_thread(funzioni.stato)
+
+
+@app.post("/api/funzioni")
+async def api_funzioni_azione(request: Request, dati: dict):
+    azione, tipo, uno = str(dati.get("azione") or ""), str(dati.get("tipo") or "funzione"), str(dati.get("id") or "")
+    detto = ""
+    try:
+        if azione == "usata":  # ha aperto la sua pagina: se dormiva si risveglia
+            return {"detto": funzioni.tocca(uno)}
+        if azione == "guarda":  # cosa metterebbe via, prima di farlo
+            return {"scelte": await asyncio.to_thread(funzioni.da_mettere_via, True)}
+        if azione == "riordina" and isinstance(dati.get("scelte"), list):
+            scelte = [x for x in dati["scelte"] if isinstance(x, dict)]
+            detto = await funzioni.pulizia(scelte=[x for x in await asyncio.to_thread(funzioni.da_mettere_via, True)
+                                                   if any(x["tipo"] == y.get("tipo") and x["id"] == y.get("id") for y in scelte)])
+        elif azione == "metti_via":
+            fatte = await asyncio.to_thread(funzioni.metti_via, [{"tipo": tipo, "id": uno, "nome": uno, "perche": "me l'hai chiesto"}])
+            if not fatte:
+                return {"errore": "Quella non la trovo."}
+        elif azione == "riprendi":
+            detto = await funzioni.riprendi(tipo, uno)
+        elif azione == "fissa":
+            funzioni.fissa(uno, bool(dati.get("si")))
+        elif azione == "dimentica" and dal_pc(request):  # per sempre, con i suoi dati: solo dal PC, con due tocchi
+            if not await asyncio.to_thread(ricordi.dimentica, tipo, uno):
+                return {"errore": "Quella non la trovo."}
+        else:
+            return JSONResponse({"errore": "Richiesta non valida."}, status_code=400)
+    except (capacita.Problema, migliorie.Problema) as e:
+        testo = str(e)
+        return {"errore": testo[:1].upper() + testo[1:] + "."}
+    await migliorie._avvisa()
+    funzioni.mostra()
+    return {**await asyncio.to_thread(funzioni.stato), "detto": detto}
 
 
 @app.get("/api/crescita")

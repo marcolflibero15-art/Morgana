@@ -769,6 +769,12 @@ def registra_uso(azione: str):
     )
 
 
+def usi_per_azione() -> list[tuple[str, int, float]]:
+    """(azione, quante volte, quando l'ultima) di tutto quello che è stato usato: dice quali funzioni servono davvero."""
+    return [(r["azione"], r["volte"], r["ultima"]) for r in _esegui(
+        "SELECT azione, COUNT(*) AS volte, MAX(ts) AS ultima FROM uso GROUP BY azione", (), tutti=True)]
+
+
 def previsioni(ora: int | None = None, minimo_giorni: int = 3) -> list[str]:
     """Azioni fatte in almeno `minimo_giorni` giorni diversi, nell'ultimo mese, attorno a quest'ora."""
     ora = datetime.now().hour if ora is None else ora

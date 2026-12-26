@@ -26,6 +26,7 @@ TIPI = {
     "migliora": (7 * GIORNO, "capacita:migliora_approvata", ""),
     "miglioria": (14 * GIORNO, "migliorie:installa_approvata", ""),
     "app": (14 * GIORNO, "app_su_misura:fai_approvata", "app_su_misura:rifiutata"),
+    "pulizia": (10 * GIORNO, "funzioni:pulizia_approvata", "funzioni:pulizia_rifiutata"),
     "officina": (3 * GIORNO, "officina:metti_approvata", ""),
     "pubblica": (GIORNO, "github_rilasci:pubblica_approvata", ""),
     "subito": (15 * 60, "", ""),

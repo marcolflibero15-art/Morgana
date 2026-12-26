@@ -10,7 +10,7 @@ from datetime import datetime
 from pathlib import Path
 from urllib.parse import urlparse
 
-from . import (apprendimento, approvazioni, capacita, capire, carattere, codice_pc, comandi_rapidi, config, conoscenze, frasi, imparare,
+from . import (apprendimento, approvazioni, capacita, capire, carattere, codice_pc, comandi_rapidi, config, conoscenze, frasi, funzioni, imparare,
                interprete, llm, memoria, programmatore, parlato, quiz, riservato, salute, servizi, sistema, strumenti, toni)
 
 try:  # l'orologio Nova è facoltativo: senza il suo modulo Morgana fa semplicemente a meno di lui
@@ -738,6 +738,8 @@ async def rispondi(testo: str, canale: str = "pc", parlante: str | None = None, 
             if detta:
                 memoria.registra_uso(f"comando:{rapido[0]}")
                 log.info("Comando immediato %s: %s", rapido[0], detta)
+                detta = " ".join(x for x in (detta, *getattr(ctx, "riprese", []), funzioni.usata(f"comando:{rapido[0]}", livello)) if x)
+                ctx.riprese = []
             return detta or ""
 
         rapido = comandi_rapidi.riconosci(da_fare)
@@ -816,7 +818,7 @@ async def rispondi(testo: str, canale: str = "pc", parlante: str | None = None, 
     # appena arrivato un avviso («[Avviso] WhatsApp da…»): «me lo leggi?», «chi è?» parlano di quello
     if any(m["ruolo"] == "assistant" and m["testo"].startswith("[Avviso]") for m in recenti[-3:]):
         in_piu.add("arrivi")
-    if capacita.utili(testo, bool(immagine)) or (len(testo.split()) < 8 and capacita.utili(precedente)):
+    if capacita.utili(testo, bool(immagine)) or (len(testo.split()) < 8 and capacita.utili(precedente)) or capacita.ricordata(testo):
         in_piu.add("capacita")
     if programmatore.recente():  # «mettilo più grande», «il tasto non va»: parla del programma appena fatto
         in_piu.add("programma")
@@ -1083,6 +1085,8 @@ async def rispondi(testo: str, canale: str = "pc", parlante: str | None = None, 
         elif gia_fatto or _riuscite(fatti_nel_turno) < richieste:
             risposta = f"{risposta} Per il resto dammi un minuto, i miei cervelli gratuiti sono al limite: poi ridimmi solo quello che manca.".strip()
 
+    for frase in getattr(ctx, "riprese", []):  # una funzione che riposava, tornata adesso (vedi funzioni.py)
+        risposta = f"{risposta.rstrip()} {frase}"
     if gia_fatto:  # la prima parte, già fatta con i comandi immediati
         risposta = f"{' '.join(gia_fatto)} {risposta}"
     da_dire = toni.con_predefinito(risposta)  # a voce: con i toni (e quello scelto da lui, se c'è)

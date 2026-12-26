@@ -117,7 +117,7 @@
     materiale().then(() => {
       c.appendChild(quadro(s.html, s.dati, s.alta || 320, id));
       const p = document.createElement('div'); p.className = 'fila-tasti';
-      p.innerHTML = s.stato === 'pronta' ? '<button type="button" class="si" data-mia-fai="metti">✅ Mettila nell\'app</button><button type="button" data-mia-fai="butta">No, buttala</button>'
+      p.innerHTML = s.stato === 'pronta' ? '<button type="button" class="si" data-mia-fai="metti">✅ Mettila nell\'app</button><button type="button" data-mia-fai="butta">Non adesso</button>'
         : `<button type="button" data-mia-fai="fissa">${s.fissa ? '📌 Togli dalla Home' : '📌 Tienila aperta nella Home'}</button><button type="button" data-mia-fai="cambia">✏️ Cambiala</button>`;
       p.dataset.id = id; c.appendChild(p);
     }).catch((e) => { c.innerHTML = `<p>Non riesco ad aprirla: ${escT(frase(e))}.</p>`; });
@@ -154,18 +154,24 @@
       ${idea.no ? '' : '<div class="fila-tasti"><button type="button" class="si" data-idea="si">✅ Sì</button><button type="button" data-idea="no">No, grazie</button></div>'}</section>` : '';
     const ordine = { pronta: 0, installata: 1, spenta: 2 }, righe = [...casa.elenco].sort((a, b) => ordine[a.stato] - ordine[b.stato] || b.creata - a.creata);
     $('#agg-elenco').innerHTML = righe.length ? `<h4>Fatte per te</h4>${righe.map(riga).join('')}` : '<h4>Fatte per te</h4><p>Ancora niente. Quando noto una cosa che ti serve spesso te la propongo, oppure chiedimela tu qui sotto.</p>';
+    if (casa.via?.length) $('#agg-elenco').insertAdjacentHTML('beforeend', `<h4>Messe via</h4>${casa.via.map((s) => `<article class="mia spenta" data-id="${escT(s.id)}"><div class="nome"><i>${escT(s.icona || '⚡')}</i><span><b>${escT(s.nome)}</b><small>${escT(s.descrizione || '')}</small></span></div><div class="fila-tasti"><button type="button" data-mia-fai="riprendi" aria-label="Riprendi: ${escT(s.nome)}">Riprendi</button></div></article>`).join('')}`);
     document.querySelectorAll('#agg-modo button').forEach((b) => { const si = b.dataset.modoApp === casa.modo; b.setAttribute('aria-checked', si); b.classList.toggle('scelto', si); });
     $('#agg-nuova [type=submit]').disabled = !!lavoro; $('#agg-consiglio').disabled = chiedendo;
   }
   function riga(s) {
     const t = (fai, testo, titolo, classe = '') => `<button type="button" class="${classe}" data-mia-fai="${fai}" aria-label="${escT(titolo)}: ${escT(s.nome)}">${testo}</button>`;
-    const tasti = s.stato === 'pronta' ? t('prova', 'Provala', 'Provala') + t('metti', '✅ Metti', 'Mettila nell\'app', 'si') + t('butta', '🗑', 'Buttala')
+    const tasti = s.stato === 'pronta' ? t('prova', 'Provala', 'Provala') + t('metti', '✅ Metti', 'Mettila nell\'app', 'si') + t('butta', '📦', 'Non adesso, mettila via')
       : s.stato === 'installata' ? (s.tipo === 'scheda' ? t('fissa', '📌', s.fissa ? 'Togli dalla Home' : 'Tieni aperta nella Home', s.fissa ? 'si' : '') : '') + t('cambia', '✏️', 'Cambia') + t('togli', 'Togli', 'Togli')
-        : t('rimetti', 'Rimetti', 'Rimetti') + t('butta', '🗑', 'Elimina per sempre');
+        : t('rimetti', 'Rimetti', 'Rimetti') + t('butta', '📦', 'Mettila via');
     return `<article class="mia ${s.stato}" data-id="${escT(s.id)}"><button type="button" class="nome" data-mia-fai="apri"><i>${escT(s.icona || '⚡')}</i><span><b>${escT(s.nome)}</b><small>${
       s.stato === 'pronta' ? '✨ È pronta e provata. ' : s.stato === 'spenta' ? 'Spenta. ' : ''}${escT(s.descrizione || '')}</small></span></button><div class="fila-tasti">${tasti}</div></article>`;
   }
   async function fai(id, cosa, tasto) {
+    if (cosa === 'riprendi') {
+      if (accese().length >= MASSIME) { detto.testo = 'Ne hai già tante: togline qualcuna prima.'; disegna(); return; }
+      cambia((c) => { const x = (c.via || []).find((y) => y.id === id); if (x) { c.via = c.via.filter((y) => y.id !== id); c.elenco.push({ ...x, stato: 'installata' }); detto.testo = `«${x.nome}» è di nuovo nell'app, con i suoi dati.`; } });
+      disegna(); return;
+    }
     const s = sua(id);
     if (!s) return;
     if (cosa === 'apri' || cosa === 'prova') { if (s.stato !== 'spenta') apri(id); return; }
@@ -173,8 +179,8 @@
       if (s.tipo === 'tasto') { foglio(); const x = $('#agg-nuova textarea'); x.value = s.frase; x.dataset.tasto = id; x.focus(); detto.testo = 'Scrivi la frase nuova del tasto e tocca «Costruiscila».'; disegna(); return; }
       foglio(); const x = $('#agg-nuova textarea'); x.value = ''; x.dataset.cambia = id; x.placeholder = `Cosa cambio in «${s.nome}»?`; x.focus(); x.scrollIntoView({ block: 'center' }); return;
     }
-    if (cosa === 'butta' && tasto && !tasto.dataset.sicuro) {  // per sempre, con i suoi dati: serve un secondo tocco
-      tasto.dataset.sicuro = 1; tasto.textContent = 'Sicuro? Elimina'; setTimeout(() => { if (tasto.isConnected) { delete tasto.dataset.sicuro; tasto.textContent = '🗑'; } }, 4000); return;
+    if (cosa === 'butta' && tasto && !tasto.dataset.sicuro) {  // sparisce dall'app: serve un secondo tocco (il PC la ricorda, con i suoi dati)
+      tasto.dataset.sicuro = 1; tasto.textContent = 'La metto via?'; setTimeout(() => { if (tasto.isConnected) { delete tasto.dataset.sicuro; tasto.textContent = '📦'; } }, 4000); return;
     }
     if (cosa === 'metti' && accese().length >= MASSIME) { detto.testo = 'Ne hai già tante: togline qualcuna prima.'; disegna(); return; }
     cambia((c) => {
@@ -186,11 +192,11 @@
       }
       if (cosa === 'togli') x.stato = 'spenta';
       if (cosa === 'fissa') x.fissa = !x.fissa;
-      if (cosa === 'butta') { c.elenco = c.elenco.filter((y) => y.id !== id); delete c.sporchi[id]; delete c.usi[id]; }
+      if (cosa === 'butta') { if (SOLO || s.nuova) c.via = [{ ...x, stato: 'spenta', fissa: false }, ...(c.via || [])].slice(0, 20); c.elenco = c.elenco.filter((y) => y.id !== id); delete c.sporchi[id]; delete c.usi[id]; }
     });
-    if (!s.nuova) ordina({ id, azione: { metti: 'installa', rimetti: 'installa', togli: 'togli', butta: 'butta', fissa: 'fissa' }[cosa], si: cosa === 'fissa' ? !s.fissa : undefined });
+    if (!s.nuova) ordina({ id, azione: { metti: 'installa', rimetti: 'installa', togli: 'togli', butta: 'metti_via', fissa: 'fissa' }[cosa], si: cosa === 'fissa' ? !s.fissa : undefined });
     if (String(foglioAperto).startsWith('mia:')) { if (cosa === 'fissa') { chiudiFoglio(); home(); } else foglio(); }
-    detto.testo = { metti: `«${s.nome}» è nell'app.`, rimetti: `«${s.nome}» è di nuovo nell'app.`, togli: `Tolta «${s.nome}»: resta qui sotto, se la rivuoi.`, butta: `Eliminata «${s.nome}».` }[cosa] || detto.testo;
+    detto.testo = { metti: `«${s.nome}» è nell'app.`, rimetti: `«${s.nome}» è di nuovo nell'app.`, togli: `Tolta «${s.nome}»: resta qui sotto, se la rivuoi.`, butta: SOLO || s.nuova ? `Messa via «${s.nome}»: la ritrovi qui in fondo.` : `Messa via «${s.nome}»: se la rivuoi, chiedimela.` }[cosa] || detto.testo;
     disegna();
   }
   document.addEventListener('click', (e) => {

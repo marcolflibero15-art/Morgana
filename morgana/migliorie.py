@@ -25,7 +25,7 @@ import uuid
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
-from . import config, crescita, limiti, llm
+from . import config, crescita, limiti, llm, ricordi
 
 log = logging.getLogger("morgana.migliorie")
 CARTELLA = config.DATI / "migliorie"
@@ -419,7 +419,7 @@ def _nome_libero(nome: str) -> str:
     base = unicodedata.normalize("NFKD", nome.lower()).encode("ascii", "ignore").decode()
     base = re.sub(r"[^a-z0-9]+", "_", base).strip("_")[:28] or "miglioria"
     uno, n = base, 2
-    while (CARTELLA / uno).exists():
+    while (CARTELLA / uno).exists() or ricordi.scheda("migliorie", uno):
         uno, n = f"{base}_{n}", n + 1
     return uno
 
@@ -500,6 +500,9 @@ def accendi_di_serie(chiave: str, richiesta: str = "", fino: str = "") -> dict:
     if colore:
         opzioni["colore"] = colore
     gia = next((s for s in tutte() if s.get("serie") == chiave), None)
+    via = None if gia else next((s for s in ricordi.elenco("migliorie") if s.get("serie") == chiave), None)
+    if via:  # l'aveva messa via: torna quella, con quello che ci aveva scritto
+        gia = ricordi.riporta("migliorie", via["id"], CARTELLA)
     s = gia or {"id": _nome_libero(p["nome"]), "serie": chiave, "creata": time.time(), "versione": 1}
     s.update({k: p.get(k) for k in ("nome", "icona", "tipo", "descrizione", "larga", "alta")})
     s.update(stato="installata", richiesta=richiesta[:300], fino=_fino(p["fino"], fino), prove=[],
@@ -604,7 +607,7 @@ async def _riletta(richiesta: str, html: str, prove: list, foto, tipo: str, larg
 def _pota(dove: str = "finestra"):
     """Non se ne accumulano: oltre un tot spariscono le più vecchie mai installate."""
     for s in [s for s in tutte(dove) if s["stato"] == "pronta"][6:]:
-        butta(s["id"])
+        metti_via(s["id"], "non l'hai mai messa", "lei")
 
 
 async def installa_approvata(dati: dict) -> str:
@@ -632,7 +635,7 @@ def installa(uno: str) -> dict:
     vecchia = _scheda(s.get("sostituisce") or "")
     if vecchia and s["stato"] == "pronta":  # la versione nuova eredita i dati e prende il posto della vecchia
         salva_dati(uno, dati(vecchia["id"]))
-        butta(vecchia["id"])
+        _elimina(vecchia["id"])
         s["nome"] = vecchia["nome"]
         s.update({k: vecchia[k] for k in ("fissa", "usi", "ultimo", "dati_quando") if k in vecchia})
     s.update(stato="installata", sostituisce="", versione=int(time.time()))
@@ -646,16 +649,47 @@ def spegni(uno: str) -> dict:
     s = _scheda(uno)
     if not s:
         raise Problema("non trovo quella miglioria")
-    s["stato"] = "spenta"
+    s.update(stato="spenta", spenta=time.time())
     _scrivi(s)
     return s
 
 
-def butta(uno: str) -> bool:
-    if not _scheda(uno):
-        return False
-    shutil.rmtree(CARTELLA / uno, ignore_errors=True)
-    return True
+def _elimina(uno: str):
+    """Solo per quella vecchia, quando la versione nuova ha già preso il suo posto e i suoi dati."""
+    if _scheda(uno):
+        shutil.rmtree(CARTELLA / uno, ignore_errors=True)
+
+
+def metti_via(uno: str, perche: str = "", chi: str = "lui") -> dict | None:
+    """Fuori dall'elenco ma non persa: il pezzo e quello che ci è stato scritto dentro restano nel cassetto (ricordi.py)."""
+    s = _scheda(uno)
+    if not s:
+        return None
+    approvazioni_da_chiudere(uno)
+    return ricordi.metti_via("migliorie", CARTELLA / uno, perche, chi)
+
+
+def approvazioni_da_chiudere(uno: str):
+    from . import approvazioni
+
+    approvazioni.scorda("miglioria", id=uno)
+
+
+def ricordata(testo: str, dove: str = "finestra") -> dict | None:
+    return ricordi.trova("migliorie", testo, [s for s in ricordi.elenco("migliorie") if s.get("dove", "finestra") == dove])
+
+
+def riporta(uno: str) -> dict:
+    """Una messa via torna dov'era, accesa, con i suoi dati."""
+    s = ricordi.scheda("migliorie", uno)
+    if not s:
+        raise Problema("quella non la trovo più")
+    if len(installate(s.get("dove", "finestra"))) >= MASSIME:
+        raise Problema("ne hai già tante installate: togline qualcuna prima")
+    s = ricordi.riporta("migliorie", uno, CARTELLA)
+    s.update(stato="spenta", sostituisce="")
+    _scrivi(s)
+    return installa(s["id"])
 
 
 def comincia(richiesta: str, da: dict | None = None, dove: str = "finestra", subito: bool = False, motivo: str = ""):
@@ -749,6 +783,11 @@ async def esegui(a: dict, ctx) -> str:
                 await _avvisa()
                 quando = f" Si spegne da sola dopo il {_data(s['fino'])}." if s.get("fino") else ""
                 return f"Fatto: «{s['nome']}» c'era già pronta ed è accesa sulla finestra.{quando}"
+            via = ricordata(richiesta)
+            if via:
+                s = riporta(via["id"])
+                await _avvisa()
+                return f"Fatto: «{s['nome']}» l'avevo messa via, ed è di nuovo sulla finestra con i suoi dati."
             gia = trova(richiesta, installate()) if len(_semplice(richiesta).split()) <= 5 else None
             comincia(richiesta)
             ctx.ui.append(apri)
@@ -759,6 +798,11 @@ async def esegui(a: dict, ctx) -> str:
             return "Ho smesso di costruirla." if await ferma() else "Non sto costruendo niente."
         tra = {"installa": [s for s in tutte() if s["stato"] != "installata"], "togli": installate()}.get(azione)
         s = trova(nome or richiesta, tra)
+        via = ricordata(nome or richiesta) if azione == "installa" and (not s or not ricordi.e_questa(s["nome"], nome or richiesta)) else None
+        if via:
+            s = riporta(via["id"])
+            await _avvisa()
+            return f"Fatto: «{s['nome']}» l'avevo messa via, ed è di nuovo sulla finestra con i suoi dati."
         if not s:
             return {"installa": "Non c'è nessuna miglioria pronta da installare.", "togli": "Non c'è nessuna miglioria accesa "
                     "con quel nome."}.get(azione, "Non trovo quella miglioria: chiedi all'utente quale.")
@@ -771,8 +815,9 @@ async def esegui(a: dict, ctx) -> str:
             await _avvisa()
             return f"Tolta «{s['nome']}». Resta tra le migliorie, se la rivuole."
         if azione == "butta":
-            ctx.ui.append(apri)
-            return f"Per eliminare «{s['nome']}» per sempre, con i suoi dati, l'utente deve premere 🗑 nel pannello, che ho aperto."
+            metti_via(s["id"], "me l'hai chiesto")
+            await _avvisa()
+            return f"Messa via «{s['nome']}», con i suoi dati: se la rivuole torna subito."
         if azione == "cambia":
             comincia(richiesta or ctx.richiesta, s)
             ctx.ui.append(apri)

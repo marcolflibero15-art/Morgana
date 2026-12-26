@@ -2,6 +2,7 @@
 import { TEMI, applicaTema } from '/static/temi.js';
 import { migliorie } from '/static/migliorie.js';
 import { capacita } from '/static/capacita.js';
+import { funzioni } from '/static/funzioni.js';
 import { monta as montaLibreria } from '/static/libreria.js';
 import { monta as montaBlocchi } from '/static/blocchi.js';
 import { anelli } from '/static/anelli.js';
@@ -991,6 +992,7 @@ function gestisciUI(u, el) {
     case 'impostazioni': apriImpostazioni(); break;
     case 'migliorie': pezziNuovi?.apri(); break;
     case 'capacita_apri': suMisura?.apri(u.id, u.novita); break;
+    case 'funzioni': leFunzioni?.apri(); break;
     case 'domande':  // «cosa devo approvare?»: ognuna con i suoi pulsanti
       for (const x of u.elenco || []) {
         aggiungiMessaggio('notifica', x.domanda, { categoria: 'suggerimento', azioni: [{ etichetta: x.si, comando: `approva ${x.codice}` }, { etichetta: x.no, comando: `rifiuta ${x.codice}`, no: true }] });
@@ -1095,6 +1097,7 @@ const EURO = new Intl.NumberFormat('it-IT', { style: 'currency', currency: 'EUR'
 const PERC = (x) => `${x >= 0 ? '+' : ''}${x.toFixed(2).replace('.', ',')}%`;
 const prezzoBello = (x) => (x >= 1000 ? EURO.format(Math.round(x)) : EURO.format(x));
 async function apriTrading() {
+  leFunzioni.usata('trading');
   const box = document.createElement('div'); box.className = 'trading';
   const pausa = document.createElement('button'), azzera = document.createElement('button'), aggiorna = document.createElement('button');
   aggiorna.textContent = '⟳ Aggiorna'; azzera.textContent = '↺ Ricomincia da 10.000 €';
@@ -1150,6 +1153,7 @@ async function apriTrading() {
 
 // 🧩 Le scene a blocchi (blocchi.js)
 function apriScene() {
+  leFunzioni.usata('scene');
   const box = document.createElement('div');
   apriPannello('🧩 Scene', box);
   montaBlocchi(box, { get, post, dillo: (t) => aggiungiMessaggio('notifica', t, { categoria: 'suggerimento' }) });
@@ -1159,6 +1163,7 @@ function apriScene() {
 // gioco (guarda, analizza, le ultime analisi) e League of Legends (la partita in corso con squadre, oggetti, timer di drago e Barone,
 // e le ultime partite)
 async function apriGiochi(scelto = '') {
+  leFunzioni.usata('giochi');
   const contenitore = document.createElement('div'); contenitore.className = 'trading lol giochi';
   const zonaLibreria = document.createElement('div'), box = document.createElement('div');
   contenitore.append(zonaLibreria, box);
@@ -1354,6 +1359,7 @@ function apriResoconto(u) {
 }
 
 async function apriSpese() {
+  leFunzioni.usata('spese');
   const box = document.createElement('div'); box.className = 'trading spese';
   const prima = document.createElement('button'), dopo = document.createElement('button');
   prima.textContent = '‹ Mese prima'; dopo.textContent = 'Mese dopo ›';
@@ -1411,6 +1417,7 @@ async function apriSpese() {
 
 // Concentrazione: il conto alla rovescia (lavoro o pausa), i minuti fatti, +5, salta, fine
 async function apriConcentrazione() {
+  leFunzioni.usata('studio');
   const box = document.createElement('div'); box.className = 'trading focus';
   const piu = document.createElement('button'), salta = document.createElement('button'), fine = document.createElement('button');
   piu.textContent = '+5 min'; salta.textContent = '⏭ Salta'; fine.textContent = '■ Fine';
@@ -1456,6 +1463,7 @@ async function apriConcentrazione() {
 
 // Diario: le pagine degli ultimi giorni (riepiloghi di Morgana e note dettate), con un campo per scrivere
 async function apriDiario() {
+  leFunzioni.usata('diario');
   const box = document.createElement('div'); box.className = 'trading diario';
   const riepilogo = document.createElement('button'); riepilogo.textContent = '✨ Riepilogo di oggi';
   apriPannello('📔 Diario', box, [riepilogo]);
@@ -1565,6 +1573,7 @@ function apriPartita(u) {
 
 // Cucina: la ricetta con gli ingredienti (da spuntare) e i passi, quello in corso evidenziato; si va avanti anche a voce
 async function apriCucina() {
+  leFunzioni.usata('cucina');
   const box = document.createElement('div'); box.className = 'trading cucina';
   const presi = new Set();
   let ultima = '';
@@ -1885,6 +1894,7 @@ function apriModelliOnline(u) {
 // «Occhio»: cosa Morgana tiene d'occhio da sola (prezzi, meteo, novità sul web, il PC, il riassunto del mattino)
 const ICONE_SORVEGLIANZA = { prezzo: '📈', meteo: '🌦️', web: '🌐', pc: '🖥️', ogni_giorno: '☀️' };
 async function apriSorveglianze() {
+  leFunzioni.usata('sorveglianze');
   const box = document.createElement('div'); box.className = 'sorveglianze';
   const disegna = async () => {
     const d = await get('/api/sorveglianze').catch(() => ({ sorveglianze: [] }));
@@ -2041,6 +2051,7 @@ const COMANDI_OLOGRAMMA = {
   misura: [{ tipo: 'misura' }], peso: [{ tipo: 'peso' }],
 };
 function apriOlogramma(modello, opzione, pezzo) {
+  leFunzioni.usata('modelli3d');
   const aperta = document.querySelector('#pannello-corpo .ologramma iframe');
   if (aperta?.contentWindow && (COMANDI_OLOGRAMMA[opzione] || pezzo)) {
     for (const c of COMANDI_OLOGRAMMA[opzione] || []) aperta.contentWindow.postMessage(c, location.origin);
@@ -2144,6 +2155,7 @@ function caricaScript(src) {
 }
 
 async function apriMappa(d = { nome: 'Il mondo', globo: true }) {
+  leFunzioni.usata('mappe');
   const div = document.createElement('div'); div.className = 'mappa';
   let satellite = !!d.satellite;
   const bottone = document.createElement('button');
@@ -2520,6 +2532,7 @@ async function apriEdificio(u) {
 // 🏠 La casa: il pannello è lo stesso dell'app del telefono (casa.js)
 let casaAperta = null;  // la funzione che lo ridisegna, se è aperto (si aggiorna da solo con l'evento «casa»)
 function apriCasa() {
+  leFunzioni.usata('casa');
   const box = document.createElement('div'); box.className = 'casa-pannello';
   const scene = document.createElement('button'); scene.textContent = '🧩 Scene'; scene.onclick = () => apriScene();
   apriPannello('🏠 Casa', box, [scene]);
@@ -2626,10 +2639,18 @@ const TUTORIAL = [
   ['🌙', 'In sottofondo', 'Anche con la finestra chiusa ti ascolto: di\' «Apriti Morgana» (o solo «Morgana») e mi apro. L\'icona viola vicino all\'orologio serve per aprirmi o spegnermi del tutto.', ['Morgana, chiuditi']],
 ];
 
+// di quale funzione parla una carta: quelle a riposo stanno in fondo, così all'inizio si vede poco e chiaro
+const TUTORIAL_DI = { 'Trading in autonomia': 'trading', 'Giochi e allenatore': 'giochi', 'Accanto a te mentre giochi': 'giochi', 'Modalità gioco': 'giochi', 'Scene a blocchi': 'scene',
+  'Scene e protocolli': 'scene', 'Spese a voce': 'spese', Concentrazione: 'studio', Interrogazione: 'studio', 'Riassunto dei video': 'riassunti', 'Cucina a mani libere': 'cucina', Diario: 'diario',
+  'Mappe e globo': 'mappe', Immagini: 'immagini', Video: 'video', 'Modelli 3D': 'modelli3d', Ologramma: 'modelli3d', 'Mani e telecamera': 'modelli3d', 'Case ed edifici': 'edifici',
+  'Casa intelligente': 'casa', 'Laboratorio: conti, grafici e documenti': 'documenti', 'Cerco dentro i tuoi documenti': 'archivio', Programmare: 'programmi', 'Miglioro Nova e Aether': 'nova',
+  "Tengo d'occhio per te": 'sorveglianze' };
+
 function apriTutorial() {
   const box = document.createElement('div'); box.className = 'tutorial';
   box.innerHTML = '<p class="intro">Ciao! Ecco tutto quello che so fare. Tocca un esempio per provarlo subito, oppure chiedimelo con parole tue: capisco anche scherzi e ironia 😉</p>' +
-    TUTORIAL.map(([icona, titolo, testo, esempi, extra]) => `<div class="carta"><h3>${icona} ${esc(titolo)}</h3><p>${esc(testo)}</p>${esempi.map((e) => `<button class="esempio" data-esempio="${esc(e)}">“${esc(e)}”</button>`).join('')}${extra || ''}</div>`).join('');
+    TUTORIAL.map((x) => [x, leFunzioni.dorme(TUTORIAL_DI[x[1]])]).sort((a, b) => a[1] - b[1]).map(([[icona, titolo, testo, esempi, extra], dorme], i, tutte) => `${dorme && !tutte[i - 1]?.[1]
+      ? '<p class="intro fn-pronte">🗂 Queste riposano, ma sono pronte: chiedimene una e si sveglia.</p>' : ''}<div class="carta${dorme ? ' riposa' : ''}"><h3>${icona} ${esc(titolo)}</h3><p>${esc(testo)}</p>${esempi.map((e) => `<button class="esempio" data-esempio="${esc(e)}">“${esc(e)}”</button>`).join('')}${extra || ''}</div>`).join('');
   box.addEventListener('click', (e) => {
     const esempio = e.target.closest('[data-esempio]')?.dataset.esempio;
     if (esempio) { chiudiPannello(); invia(esempio); }
@@ -3193,9 +3214,10 @@ mostraChatUI(leggi('chat') !== 'no');  // subito com'era, prima ancora di sentir
 let interfaccia = { tema: leggi('tema') || 'ametista', forma: 'sfera', avatar: '', tasti_nascosti: [] };
 let avatar = null, avatarId = '', avatarModulo = '', pannelloImpostazioni = false;
 // i pezzi che Morgana ha aggiunto alla sua finestra (il Visore e l'HUD restano essenziali)
-const schedeMigliorie = (attiva) => {  // il pannello 🧩 ha due pagine: cosa ha imparato e i pezzi della finestra
+const schedeMigliorie = (attiva) => {  // il pannello 🧩: cosa ha imparato, i pezzi della finestra, le funzioni sveglie e a riposo
   const nav = document.createElement('nav'); nav.className = 'mg-schede';
-  for (const [quale, testo, apri] of [['capacita', '🧬 Cosa ho imparato', () => suMisura.apri()], ['finestra', '🧩 La mia finestra', () => pezziNuovi.apri()]]) {
+  for (const [quale, testo, apri] of [['capacita', '🧬 Cosa ho imparato', () => suMisura.apri()], ['finestra', '🧩 La mia finestra', () => pezziNuovi.apri()],
+    ...(leFunzioni?.ciSono() ? [['funzioni', '🗂 Le mie funzioni', () => leFunzioni.apri()]] : [])]) {
     const b = document.createElement('button'); b.type = 'button'; b.textContent = testo; b.onclick = apri;
     if (quale === attiva) b.setAttribute('aria-current', 'page');
     nav.append(b);
@@ -3207,11 +3229,13 @@ const pezziNuovi = VISORE ? null : migliorie({ centro: $('#centro'), apriPannell
 const suMisura = capacita({ rispondi: rispondiDomanda, apriPannello, pannelloAperto: () => !$('#pannello').hidden, get, post, schede: schedeMigliorie, invia, inHtml: schedaInHtml, urlSicuro,
   avvisa: (t) => aggiungiMessaggio('notifica', t), scegliFile: () => $('#file').click(),
   prepara: (t) => { cambiaChat(true); input.value = t; adattaInput(); input.focus(); } });
+// quelle che usa restano sveglie, le altre riposano (morgana/funzioni.py)
+const leFunzioni = funzioni({ apriPannello, pannelloAperto: () => !$('#pannello').hidden, get, post, schede: schedeMigliorie, avvisa: (t) => aggiungiMessaggio('notifica', t) });
 
 function applicaInterfaccia(imp, infoAvatar) {
   interfaccia = { ...interfaccia, ...(imp || {}) };
   colTema = applicaTema(interfaccia.tema); salva('tema', interfaccia.tema); pezziNuovi?.colori();
-  const nascosti = new Set(interfaccia.tasti_nascosti || []);
+  const nascosti = new Set([...(interfaccia.tasti_nascosti || []), ...(interfaccia.a_riposo || [])]);  // tolti da lui, o di funzioni che dormono
   for (const b of document.querySelectorAll('#comandi > button')) b.hidden = nascosti.has(b.id);
   if (typeof interfaccia.chat === 'boolean') mostraChatUI(interfaccia.chat);
   impostaForma(interfaccia.forma, infoAvatar);
@@ -3263,7 +3287,8 @@ async function apriImpostazioni() {
   const esa = (c) => `rgb(${c.join(',')})`;
   const temi = Object.entries(TEMI).map(([id, t]) => `<button type="button" class="imp-tema${id === imp.tema ? ' scelto' : ''}" data-tema="${id}">
       <span class="campione" style="background:linear-gradient(135deg, ${t.fondi[0]} 0%, ${esa(t.primario)} 40%, ${esa(t.rosa)} 72%, ${esa(t.accento)} 100%)"></span>${esc(t.nome)}</button>`).join('');
-  const tasti = Object.entries(d.tasti).map(([id, nome]) => `<label><input type="checkbox" data-tasto="${id}" ${imp.tasti_nascosti.includes(id) ? '' : 'checked'}> ${esc(nome)}</label>`).join('');
+  const dorme = (id) => (imp.a_riposo || []).includes(id);  // il tasto torna con la sua funzione
+  const tasti = Object.entries(d.tasti).map(([id, nome]) => `<label><input type="checkbox" data-tasto="${id}" ${imp.tasti_nascosti.includes(id) || dorme(id) ? '' : 'checked'}> ${esc(nome)}${dorme(id) ? ' <small>a riposo</small>' : ''}</label>`).join('');
   box.innerHTML = `
     <section class="imp-principali">
       <button type="button" id="imp-apri-voce"><span>🗣️</span><b>La mia voce</b><small>scegli come parlo e chi può darmi ordini</small></button>
@@ -3328,7 +3353,8 @@ async function apriImpostazioni() {
   box.querySelectorAll('[data-forma]').forEach((b) => { b.onclick = () => cambia({ forma: b.dataset.forma }); });
   box.querySelectorAll('[data-chat]').forEach((b) => { b.onclick = () => { mostraChatUI(b.dataset.chat === 'si'); cambia({ chat: b.dataset.chat === 'si' }); }; });
   box.querySelectorAll('[data-tasto]').forEach((c) => {
-    c.onchange = () => cambia({ tasti_nascosti: [...box.querySelectorAll('[data-tasto]')].filter((x) => !x.checked).map((x) => x.dataset.tasto) });
+    c.onchange = () => (dorme(c.dataset.tasto) ? leFunzioni.diTasto(c.dataset.tasto).then(caricaInterfaccia).then(apriImpostazioni)
+      : cambia({ tasti_nascosti: [...box.querySelectorAll('[data-tasto]')].filter((x) => (dorme(x.dataset.tasto) ? imp.tasti_nascosti.includes(x.dataset.tasto) : !x.checked)).map((x) => x.dataset.tasto) }));
   });
   get('/api/arrivi').then((ar) => {  // gli avvisi di email e WhatsApp
     const imp = ar.impostazioni, cambiaArrivi = (dati) => post('/api/arrivi', dati).then(() => apriImpostazioni()).catch(() => {});
@@ -3547,6 +3573,8 @@ function collegaWS() {
     }
     if (d.tipo === 'migliorie') { pezziNuovi?.nuovo(d); return; }  // ne sta costruendo una, o ne è cambiata una
     if (d.tipo === 'domanda_chiusa') { domandaChiusa(d); return; }  // ha risposto dal telefono (o da un'altra finestra)
+    if (d.tipo === 'interfaccia' && d.impostazioni) { applicaInterfaccia(d.impostazioni, d.avatar); return; }  // un tasto va o torna
+    if (d.tipo === 'funzioni') { leFunzioni.nuovo(d); return; }
     if (d.tipo === 'capacita_stato') { suMisura.nuovo(d); return; }  // sta imparando qualcosa
     if (d.tipo === 'casa') { if (casaAperta) casaAperta(); return; }  // un dispositivo è cambiato (anche dal telefono)
     if (d.tipo === 'fotocamera_telefono') {  // il telefono fa da webcam: si apre quello che ha scelto lui

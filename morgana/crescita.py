@@ -20,7 +20,7 @@ MASSIME = 200
 TIPI = {"nuova": ("🌱", "Ho imparato"), "migliorata": ("⬆️", "Ho migliorato"), "riparata": ("🔧", "Ho riparato"), "finestra": ("🧩", "Ho aggiunto alla finestra"),
         "telefono": ("📱", "Ho aggiunto all'app del telefono"),
         "versione": ("✨", "Sono aggiornata"), "indietro": ("↶", "Sono tornata indietro con"), "computer": ("🖥", "Ho notato"),
-        "app": ("🛠", "Ho aggiornato")}
+        "app": ("🛠", "Ho aggiornato"), "ripresa": ("🌅", "Ho ripreso"), "riposo": ("🗂", "Ho messo via")}
 _lucchetto = threading.Lock()
 
 
@@ -84,7 +84,7 @@ def _riga(x: dict) -> str:
     testo = x["testo"].rstrip(".")
     if x["tipo"] == "versione":
         return f"{x['titolo']}: {testo}." if testo else f"{x['titolo']}."
-    if x["tipo"] == "computer":
+    if x["tipo"] in ("computer", "riposo"):
         return f"{testo or x['titolo']}."
     return f"{TIPI[x['tipo']][1]} «{x['titolo']}»" + (f": {testo}." if testo else ".")
 
@@ -109,7 +109,7 @@ def riassunto(voci: list[dict], massime: int = 6) -> str:
     scelte = _senza_doppioni(voci)
     if len(scelte) == 1:
         return f"{scelte[0]['icona']} Dall'ultima accensione: {_riga(scelte[0])}"
-    ordine = {t: n for n, t in enumerate(("nuova", "finestra", "versione", "app", "migliorata", "computer", "riparata", "indietro"))}
+    ordine = {t: n for n, t in enumerate(("nuova", "ripresa", "finestra", "versione", "riposo", "app", "migliorata", "computer", "riparata", "indietro"))}
     scelte.sort(key=lambda x: (ordine.get(x["tipo"], 9), -x["ts"]))
     righe = [f"{x['icona']} {_riga(x)}" for x in scelte[:massime]]
     resto = len(scelte) - massime
