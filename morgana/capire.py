@@ -33,7 +33,7 @@ def piana(testo: str) -> str:
 _VERBI = (
     r"apr(?:i|imi|ilo|ila)|chiud(?:i|imi|ilo|ila)|mett(?:i|imi|ici|ilo|ila)|togl(?:i|imi|ilo|ila)|lev(?:a|ami|alo|ala)|abbass(?:a|ami|alo|ala)|"
     r"alz(?:a|ami|alo|ala)|spegn(?:i|imi|ilo|ila)|accend(?:i|imi|ilo|ila)|cerc(?:a|ami)|trov(?:a|ami)|dimmi|dammi|fammi|fai|mand(?:a|agli|ale|ami)|"
-    r"scriv(?:i|imi|igli|ile)|avvi(?:a|ami|alo)|ferm(?:a|alo|ala)|riavvi(?:a|alo)|mostr(?:a|ami)|ricord(?:a|ami)|segn(?:a|ami|alo)|aggiung(?:i|ici|imi)|"
+    r"scriv(?:i|imi|igli|ile)|avvi(?:a|ami|alo)|ferm(?:a|alo|ala)|riavvi(?:a|alo)|mostr(?:a|ami)|ricord(?:a|ami|ati)|segn(?:a|ami|alo|ati|atelo)|aggiung(?:i|ici|imi)|"
     r"impost(?:a|ami)|svegliami|chiam(?:a|ami|alo|ala)|legg(?:i|imi)|controll(?:a|ami)|cre(?:a|ami)|spieg(?:a|ami)|traduc(?:i|imi)|salt(?:a|alo)|"
     r"riduc(?:i|ilo|ila)|ingrandisc(?:i|ilo|ila)|minimizz(?:a|ala)|massimizz(?:a|ala)|spost(?:a|ati|alo|ala)|vai|portami|riproduci|attiv(?:a|ala|alo)|"
     r"disattiv(?:a|ala|alo)|scaric(?:a|ami)|guard(?:a|ami)|elimin(?:a|alo)|cancell(?:a|alo|ala)|rispond(?:i|igli|ile)|blocc(?:a|alo)|pulisc(?:i|imi)|"

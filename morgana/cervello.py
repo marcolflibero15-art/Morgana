@@ -554,6 +554,9 @@ def _normale(testo: str) -> str:
     return " ".join(re.sub(r"\bmorgana\b|[^\w\s]", " ", (testo or "").lower()).split())
 
 
+_DETTO_BENE = re.compile(r"(?:Ho \w+[oaie]|Fatto|Chius[oa]|Apert[oa]|Salvat[oa]|Impostat[oa])\b[^\n⟦{}]{0,150}")  # un esito già in forma di frase
+
+
 def _risposta_di_riserva(testo: str, canale: str, esiti: list[tuple[str, dict, str]]) -> str:
     """Quando il cervello non riesce a scrivere la risposta. Se in questo turno ha fatto delle azioni, quelle dette in
     breve (non «mi sono persa», visto che sono state fatte); se la richiesta è la stessa di poco fa (ripetuta mentre
@@ -566,7 +569,7 @@ def _risposta_di_riserva(testo: str, canale: str, esiti: list[tuple[str, dict, s
         riuscite = True
         if "⟦" in e or re.match(r"ok\s*:", e, re.I) or nome == "morgana":  # contenuti letti o istruzioni per lei
             continue
-        frase = _solo_aperto([(nome, argomenti, e)]) or (e if _frase_pronta(nome, e) else "")
+        frase = _solo_aperto([(nome, argomenti, e)]) or (e if _frase_pronta(nome, e) or _DETTO_BENE.fullmatch(e) else "")
         if frase and frase not in fatte:
             fatte.append(frase)
     if fatte:
@@ -1068,9 +1071,16 @@ async def rispondi(testo: str, canale: str = "pc", parlante: str | None = None, 
             risposta = risposta.rstrip() + strumenti.AVVISO_SOSPETTO
     except llm.NessunCervello as e:
         log.error("Nessun cervello disponibile: %s", e)
-        risposta = ("Ops, non riesco a raggiungere nessuno dei miei cervelli online. Controlla la connessione "
-                    "o le chiavi nel file impostazioni.txt (trovi tutto nella GUIDA). Dettagli: " + str(e))
-        return _risultato(risposta, ctx)
+        risposta = _risposta_di_riserva("", canale, fatti_nel_turno)
+        if not risposta and not gia_fatto and not ctx.conferma:
+            risposta = ("Ops, non riesco a raggiungere nessuno dei miei cervelli online. Controlla la connessione "
+                        "o le chiavi nel file impostazioni.txt (trovi tutto nella GUIDA). Dettagli: " + str(e))
+            return _risultato(risposta, ctx)
+        # finiti a metà: quello che ha già fatto lo dice, se no verrebbe da richiederlo tutto da capo
+        if ctx.conferma:
+            risposta = f"{risposta} Mi serve il tuo sì per questo: {ctx.conferma}. Procedo?".strip()
+        elif gia_fatto or _riuscite(fatti_nel_turno) < richieste:
+            risposta = f"{risposta} Per il resto dammi un minuto, i miei cervelli gratuiti sono al limite: poi ridimmi solo quello che manca.".strip()
 
     if gia_fatto:  # la prima parte, già fatta con i comandi immediati
         risposta = f"{' '.join(gia_fatto)} {risposta}"
