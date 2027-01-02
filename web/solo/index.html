@@ -1,0 +1,191 @@
+<!doctype html>
+<html lang="it">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#3b0764">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Morgana">
+  <title>Morgana</title>
+  <link rel="manifest" href="/solo/manifest.webmanifest">
+  <link rel="icon" href="/solo/icona.png">
+  <link rel="apple-touch-icon" href="/solo/icona.png">
+  <style>
+    :root { --fondo: #12041f; --vetro: rgba(76, 29, 149, .45); --bordo: rgba(216, 180, 254, .2); --testo: #f3e8ff;
+            --tenue: #c4b5fd; --ciano: #67e8f9; }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; height: 100%; }
+    body { background: radial-gradient(ellipse at 50% 0%, #3b0d6b, var(--fondo) 70%); color: var(--testo);
+           font: 16px/1.45 system-ui, sans-serif; display: flex; flex-direction: column; }
+    header { display: flex; align-items: center; gap: 12px; padding: calc(12px + env(safe-area-inset-top)) 14px 12px;
+             border-bottom: 1px solid var(--bordo); }
+    .sfera { width: 40px; height: 40px; border-radius: 50%; flex: none;
+             background: radial-gradient(circle at 35% 30%, #fdf4ff, #f0abfc 25%, #9333ea 62%, #3b0764);
+             box-shadow: 0 0 18px rgba(192, 38, 211, .6); }
+    .sfera.pensa { animation: pulsa 1s infinite; } .sfera.parla { animation: pulsa .4s infinite; }
+    @keyframes pulsa { 50% { box-shadow: 0 0 30px rgba(232, 121, 249, .95); transform: scale(1.07); } }
+    h1 { margin: 0; font-size: 18px; letter-spacing: .25em; font-weight: 400; }
+    #stato { font-size: 12px; color: var(--tenue); }
+    .tasto { flex: none; width: 44px; height: 44px; border-radius: 50%; border: 1px solid var(--bordo); display: grid;
+             place-items: center; font-size: 19px; color: var(--testo); background: var(--vetro); cursor: pointer; }
+    .tasto.invia { background: linear-gradient(135deg, #7c3aed, #c026d3); border: none; }
+    .tasto.registra { background: #dc2626; border-color: #fca5a5; animation: pulsa 1s infinite; }
+    .tasto.spento { opacity: .5; }
+    #messaggi { flex: 1; overflow-y: auto; padding: 14px 12px; display: flex; flex-direction: column; gap: 10px; }
+    .msg { max-width: 86%; padding: 9px 13px; border-radius: 16px; white-space: pre-wrap; word-wrap: break-word; }
+    .msg.tu { align-self: flex-end; background: linear-gradient(135deg, #7c3aed, #a21caf); border-bottom-right-radius: 4px; }
+    .msg.lei { align-self: flex-start; background: var(--vetro); border: 1px solid var(--bordo); border-bottom-left-radius: 4px; }
+    .msg.avviso { align-self: stretch; max-width: 100%; background: rgba(168, 85, 247, .14); border: 1px dashed var(--bordo); font-size: 14px; }
+    form { display: flex; gap: 6px; align-items: flex-end; padding: 10px 10px calc(10px + env(safe-area-inset-bottom));
+           border-top: 1px solid var(--bordo); background: rgba(20, 4, 44, .85); }
+    textarea { flex: 1; resize: none; max-height: 120px; min-height: 44px; padding: 11px 13px; border-radius: 22px;
+               border: 1px solid var(--bordo); background: rgba(10, 2, 25, .7); color: var(--testo); font: inherit; outline: none; }
+    /* la prima volta: nome e chiavi */
+    #prepara { position: fixed; inset: 0; z-index: 5; overflow-y: auto; padding: calc(22px + env(safe-area-inset-top)) 18px 30px;
+               background: radial-gradient(ellipse at 50% 0%, #3b0d6b, #0b0216 72%); display: flex; flex-direction: column;
+               align-items: center; gap: 14px; }
+    #prepara[hidden] { display: none; }
+    #prepara h2 { margin: 0; font-weight: 300; letter-spacing: .28em; }
+    #prepara p { margin: 0; color: var(--tenue); max-width: 440px; text-align: center; }
+    .campo { width: min(440px, 100%); display: grid; gap: 5px; text-align: left; }
+    .campo label { font-weight: 600; font-size: 14px; }
+    .campo small { color: var(--tenue); font-size: 12.5px; }
+    .campo a { color: var(--ciano); }
+    .campo input { padding: 11px 13px; border-radius: 12px; border: 1px solid var(--bordo); background: rgba(10, 2, 25, .8);
+                   color: #fff; font: inherit; outline: none; }
+    .grande { padding: 13px 26px; border-radius: 999px; border: none; font-size: 16px; font-weight: 600; color: #fff; cursor: pointer;
+              background: linear-gradient(135deg, #7c3aed, #c026d3); box-shadow: 0 6px 22px rgba(192, 38, 211, .4); }
+    .errore { color: #fca5a5; min-height: 1.2em; font-size: 14px; text-align: center; max-width: 440px; }
+    /* --- come Siri (sull'iPhone): tutto lo schermo, la luce che gira sui bordi, tocchi e parli --- */
+    #siri { position: fixed; inset: 0; z-index: 3; display: flex; flex-direction: column; overflow: hidden;
+            background: radial-gradient(ellipse at 50% 115%, #3b0d6b 0%, #12041f 55%, #05010b 100%);
+            padding: calc(14px + env(safe-area-inset-top)) 20px calc(18px + env(safe-area-inset-bottom)); }
+    #siri[hidden], body:not(.siri) #siri { display: none; }
+    body.siri > header, body.siri > #messaggi, body.siri > #modulo { display: none; }
+    .bordo-luce { position: absolute; inset: 0; pointer-events: none; opacity: .0; transition: opacity .45s;
+                  border-radius: 46px; padding: calc(6px + var(--livello, 0) * 10px);
+                  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+                  -webkit-mask-composite: xor; mask-composite: exclude; }
+    .bordo-luce::before { content: ""; position: absolute; left: 50%; top: 50%; width: 220vmax; height: 220vmax;
+                          margin: -110vmax 0 0 -110vmax; animation: gira-luce 3.2s linear infinite;
+                          background: conic-gradient(#f472b6, #a855f7, #6366f1, #22d3ee, #f59e0b, #f472b6); filter: blur(10px); }
+    @keyframes gira-luce { to { transform: rotate(360deg); } }
+    body[data-fase="ascolta"] .bordo-luce { opacity: 1; }
+    body[data-fase="pensa"] .bordo-luce { opacity: .75; } body[data-fase="pensa"] .bordo-luce::before { animation-duration: 1.1s; }
+    body[data-fase="parla"] .bordo-luce { opacity: .9; } body[data-fase="parla"] .bordo-luce::before { animation-duration: 2s; }
+    .siri-alto { display: flex; align-items: center; gap: 10px; position: relative; z-index: 2; }
+    .siri-alto .tasto { width: 40px; height: 40px; font-size: 17px; }
+    .siri-alto h1 { margin: 0 auto; font-size: 14px; letter-spacing: .4em; color: var(--tenue); }
+    .siri-centro { flex: 1; display: flex; flex-direction: column; justify-content: flex-end; gap: 14px; padding: 10px 2px 20px;
+                   overflow-y: auto; position: relative; z-index: 2; }
+    #s-detto { font-size: 22px; line-height: 1.3; color: rgba(243, 232, 255, .62); font-weight: 500; min-height: 1em; }
+    #s-risposta { font-size: 25px; line-height: 1.32; color: #fff; font-weight: 600; white-space: pre-wrap; }
+    #s-risposta.avviso { font-size: 18px; color: #fecaca; font-weight: 500; }
+    #s-risposta:empty, #s-detto:empty { display: none; }
+    .siri-basso { display: flex; flex-direction: column; align-items: center; gap: 12px; position: relative; z-index: 2; }
+    #s-invito { color: var(--tenue); font-size: 16px; letter-spacing: .02em; }
+    #s-sfera { width: 78px; height: 78px; border-radius: 50%; border: none; cursor: pointer;
+               background: radial-gradient(circle at 38% 32%, #fdf4ff, #f0abfc 22%, #9333ea 60%, #3b0764 88%);
+               box-shadow: 0 0 calc(30px + var(--livello, 0) * 50px) rgba(192, 38, 211, .75);
+               transform: scale(calc(1 + var(--livello, 0) * .25)); transition: transform .08s, box-shadow .08s; }
+    body[data-fase="pensa"] #s-sfera { animation: pulsa .8s infinite; }
+    .siri-riga { display: flex; gap: 10px; align-items: center; width: 100%; max-width: 520px; }
+    .siri-riga input { flex: 1; padding: 12px 16px; border-radius: 22px; border: 1px solid var(--bordo);
+                       background: rgba(255, 255, 255, .08); color: #fff; font: inherit; outline: none; }
+    #s-scrivi { border: none; background: none; padding: 0; }
+    #s-scrivi[hidden] { display: none; }
+    .guida-siri { width: min(440px, 100%); text-align: left; font-size: 14px; color: var(--tenue); background: rgba(76, 29, 149, .3);
+                  border: 1px solid var(--bordo); border-radius: 14px; padding: 12px 14px; }
+    .guida-siri ol { margin: 6px 0 0; padding-left: 20px; } .guida-siri li { margin: 4px 0; }
+    .guida-siri code { color: var(--ciano); word-break: break-all; }
+    /* installarla come app dal browser (Android): niente file da scaricare, niente avvisi */
+    #installa-app { position: fixed; z-index: 50; left: 12px; right: 12px; bottom: calc(12px + env(safe-area-inset-bottom));
+                    display: flex; align-items: center; gap: 10px; padding: 12px 12px 12px 16px; border-radius: 18px;
+                    background: linear-gradient(135deg, rgba(14, 116, 144, .96), rgba(124, 58, 237, .96));
+                    box-shadow: 0 10px 30px rgba(0, 0, 0, .45); font-size: 14px; line-height: 1.35; color: #fff; }
+    #installa-app[hidden] { display: none; }
+    #installa-app span { flex: 1; }
+    #b-installa { border: none; border-radius: 999px; padding: 9px 16px; font-weight: 700; font-size: 15px; color: #3b0764;
+                  background: #fff; cursor: pointer; flex: none; }
+  </style>
+  <script>
+    // Chrome su Android chiede se installarla come app: la richiesta si tiene da parte per il pulsante «Installa»
+    addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); window.richiestaInstalla = e;
+      window.dispatchEvent(new Event('installabile')); });
+  </script>
+</head>
+<body>
+  <section id="siri" aria-label="Morgana">
+    <div class="bordo-luce"></div>
+    <div class="siri-alto">
+      <button class="tasto" type="button" id="s-chat" title="La conversazione">💬</button>
+      <h1>MORGANA</h1>
+      <button class="tasto" type="button" id="s-imp" title="Nome, chiavi e come chiamarla">⚙️</button>
+    </div>
+    <div class="siri-centro" id="s-centro">
+      <div id="s-detto"></div>
+      <div id="s-risposta"></div>
+    </div>
+    <div class="siri-basso">
+      <div id="s-invito">Tocca e parla</div>
+      <button type="button" id="s-sfera" aria-label="Parla con Morgana"></button>
+      <div class="siri-riga">
+        <form id="s-scrivi" class="siri-riga" hidden><input id="s-testo" placeholder="Scrivi a Morgana" autocomplete="off" enterkeyhint="send"></form>
+        <button class="tasto" type="button" id="s-tastiera" title="Scrivi" style="margin-left:auto">⌨️</button>
+      </div>
+    </div>
+  </section>
+  <header>
+    <div class="sfera" id="sfera"></div>
+    <div><h1>MORGANA</h1><div id="stato">Pronta</div></div>
+    <button class="tasto siri-solo" id="b-siri" title="A tutto schermo" style="margin-left:auto">✨</button>
+    <button class="tasto" id="b-voce" title="Risposte a voce">🔊</button>
+    <button class="tasto" id="b-impostazioni" title="Nome e chiavi">⚙️</button>
+  </header>
+  <div id="messaggi" role="log" aria-live="polite"></div>
+  <form id="modulo" autocomplete="off">
+    <button class="tasto" type="button" id="b-parla" title="Parla">🎤</button>
+    <textarea id="testo" rows="1" placeholder="Scrivi a Morgana…"></textarea>
+    <button class="tasto invia" type="submit" aria-label="Invia">➤</button>
+  </form>
+
+  <section id="prepara" hidden>
+    <button type="button" class="tasto" id="c-chiudi" title="Chiudi" hidden
+            style="position:absolute;top:calc(14px + env(safe-area-inset-top));right:16px">✕</button>
+    <div class="sfera" style="width:90px;height:90px"></div>
+    <h2>MORGANA</h2>
+    <p>Benvenuto! Questa Morgana è <b>tutta tua</b> e vive su questo dispositivo. Per pensare usa servizi di
+      intelligenza artificiale gratuiti: serve almeno una chiave (si crea in un minuto, senza carta di credito).
+      Le chiavi restano <b>solo qui</b>.</p>
+    <div class="campo"><label for="c-nome">Come ti chiami?</label><input id="c-nome" maxlength="40" autocomplete="given-name"></div>
+    <div class="campo"><label for="c-groq">Chiave Groq (consigliata: veloce, capisce anche la voce)</label>
+      <input id="c-groq" placeholder="gsk_…" autocomplete="off" spellcheck="false">
+      <small>Gratis su <a href="https://console.groq.com/keys" target="_blank" rel="noopener">console.groq.com/keys</a> → «Create API Key».</small></div>
+    <div class="campo"><label for="c-gemini">Chiave Google Gemini (facoltativa, di riserva)</label>
+      <input id="c-gemini" placeholder="AIza…" autocomplete="off" spellcheck="false">
+      <small>Gratis su <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">aistudio.google.com/apikey</a>.</small></div>
+    <div class="campo"><label for="c-openrouter">Chiave OpenRouter (facoltativa, di riserva)</label>
+      <input id="c-openrouter" placeholder="sk-or-…" autocomplete="off" spellcheck="false">
+      <small>Gratis su <a href="https://openrouter.ai/keys" target="_blank" rel="noopener">openrouter.ai/keys</a> (modelli «:free»).</small></div>
+    <button class="grande" id="c-salva">Prova e salva</button>
+    <div class="errore" id="c-errore"></div>
+    <div class="guida-siri" id="guida-siri"><b>📱 Chiamala come Siri</b> (sull'iPhone; Siri non si può togliere, ma così
+      Morgana parte con un gesto):
+      <ol>
+        <li>Apri l'app <b>Comandi</b> → <b>+</b> → <b>Aggiungi azione</b> → cerca <b>«Apri URL»</b> e incolla questo indirizzo:
+          <br><code id="link-scorciatoia"></code> <button type="button" class="tasto" id="copia-scorciatoia" style="width:auto;height:auto;padding:4px 10px;border-radius:10px;font-size:13px">Copia</button></li>
+        <li>In alto chiama la scorciatoia <b>Morgana</b> e tocca Fine. Ora basta dire <b>«Ehi Siri, Morgana»</b>.</li>
+        <li><b>Due tocchi sul retro</b> del telefono: Impostazioni → Accessibilità → Tocco → <b>Tocco posteriore</b> → Doppio tocco → <b>Morgana</b>.</li>
+        <li><b>Tasto Azione</b> (iPhone 15 Pro e più nuovi): Impostazioni → Tasto Azione → <b>Comando rapido</b> → Morgana.</li>
+      </ol>
+      La scorciatoia apre Morgana in Safari: la prima volta rimetti lì la chiave (Safari e l'icona sulla Home hanno memorie separate).</div>
+    <p style="font-size:13px">Hai il codice di una Morgana sul PC? <a href="/installa" style="color:var(--ciano)">Collegati a quella</a>.</p>
+  </section>
+  <div id="installa-app" hidden role="dialog" aria-label="Installa Morgana">
+    <span id="installa-testo">📲 <b>Installa Morgana come app</b>: si apre dalla sua icona, senza avvisi e senza scaricare file.</span>
+    <button type="button" id="b-installa">Installa</button>
+    <button type="button" class="tasto" id="installa-via" title="Non ora" style="flex:none">✕</button>
+  </div>
+  <script type="module" src="/solo/solo.js"></script>
+</body>
+</html>

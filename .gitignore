@@ -1,0 +1,24 @@
+# impostazioni, chiavi e dati personali: restano sul PC
+impostazioni.txt
+impostazioni.txt.lnk
+dati/
+*.lnk
+codice_pc.json
+*.jks
+*.key
+*.pem
+app_firma.txt
+app_firma_altri.txt
+local.properties
+# le funzioni tolte dalla propria Morgana, pronte a tornare
+magazzino/
+# file che si rifanno da soli
+__pycache__/
+*.pyc
+*.log
+.venv/
+.cache/
+build/
+.gradle/
+.kotlin/
+prova_voce_elevenlabs.mp3

@@ -1,0 +1,70 @@
+# =====================================================================
+#  IMPOSTAZIONI DI MORGANA
+#  Scrivi i valori subito dopo il segno =  (senza spazi, senza virgolette).
+#  Le righe che iniziano con # sono solo note.
+#  Dopo ogni modifica: salva (Ctrl+S), chiudi Morgana e riaprila.
+#  Tutti i servizi qui sotto sono GRATUITI e NON chiedono la carta di credito.
+# =====================================================================
+
+# --- Chi sei ---
+NOME_UTENTE=amico
+CITTA_METEO=Roma
+# "mondo" oppure un paese, es. Italia, Francia
+PAESE_NOTIZIE=mondo
+
+# --- CERVELLO (obbligatorio): Groq, gratis, si entra con l'account Google ---
+# Crea la chiave su https://console.groq.com/keys e incollala qui sotto (inizia con gsk_)
+GROQ_API_KEY=
+
+# --- VISTA (consigliato): Google Gemini, gratis, si entra con l'account Google ---
+# Crea la chiave su https://aistudio.google.com/apikey
+GEMINI_API_KEY=
+
+# --- Cervelli di riserva (facoltativi, gratis senza carta) ---
+# OpenRouter (modelli gratuiti, circa 50 domande al giorno): https://openrouter.ai/keys
+OPENROUTER_API_KEY=
+
+# --- VOCE (facoltativa): ElevenLabs, la voce più naturale ---
+# Crea la chiave su https://elevenlabs.io/app/settings/api-keys (piano gratuito: circa 20.000 lettere al mese).
+# Con la chiave Morgana parla con ElevenLabs; finiti i crediti torna alla voce di prima fino al mese dopo.
+ELEVENLABS_API_KEY=
+# Facoltativi: l'id di una voce (se no la sceglie Morgana), il modello e la velocità (0.7 - 1.2)
+# ELEVENLABS_VOCE=
+# ELEVENLABS_MODELLO=eleven_flash_v2_5
+# ELEVENLABS_VELOCITA=1.0
+
+# Ollama: cervello sul tuo PC, gratis e senza limiti (si/no)
+OLLAMA_ATTIVO=no
+
+# --- Voce di Morgana ---
+# Alternative: it-IT-IsabellaNeural, fr-FR-VivienneMultilingualNeural, de-DE-SeraphinaMultilingualNeural, en-US-AvaMultilingualNeural, en-US-EmmaMultilingualNeural
+# La voce si sceglie anche dall'app (pannello Voci). Motore: edge (Microsoft, senza limiti) o gemini (Google, ~20 frasi al giorno)
+VOCE_MOTORE=edge
+VOCE_TTS=fr-FR-VivienneMultilingualNeural
+VOCE_VELOCITA=+0%
+VOCE_TONO=+0Hz
+# Riconoscimento di chi parla (0.55 = permissivo, 0.70 = severo)
+SOGLIA_VOCE=0.62
+
+# --- Salute ---
+PAUSA_OGNI_MINUTI=50
+ACQUA_OGNI_MINUTI=90
+OTTIMIZZAZIONE_AUTOMATICA=si
+
+# --- Posta: Morgana apre la casella nel browser, senza password ---
+# Facoltativo: le tue caselle con nome e indirizzo web, separate da ;
+# es. CASELLE_POSTA=Personale=https://mail.google.com/mail/u/0/;Lavoro=https://outlook.office.com/mail/
+CASELLE_POSTA=
+
+# --- App sul telefono (stessa rete Wi-Fi del PC; il QR si trova nel Tutorial) ---
+TELEFONO=si
+
+# --- Avanzate (di solito non serve toccarle) ---
+ORDINE_PROVIDER=groq,groq2,groq3,gemini,openrouter,ollama
+ORDINE_VISIONE=gemini,openrouter,ollama
+# Dove Morgana salva app e progetti (vuoto = Desktop\Progetti Morgana)
+CARTELLA_PROGETTI=
+OPENSCAD_PERCORSO=
+PORTA=8000
+APRI_FINESTRA=no
+LINGUA=it

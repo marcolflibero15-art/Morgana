@@ -1,0 +1,29 @@
+/* i passi con la spunta (passi.js): cosa sta facendo, e le scene che vanno avanti */
+#passi { position: absolute; z-index: 6; top: 64px; left: 0; right: 0; width: fit-content; max-width: min(92%, 980px); margin: auto; transform: translateY(-14px); opacity: 0; pointer-events: none; transition: opacity .3s, transform .35s cubic-bezier(.2, .8, .3, 1); }
+#passi.su { opacity: 1; transform: none; }
+#passi p { margin: 0 0 8px; font: 600 14px "Exo 2", sans-serif; color: var(--accento); overflow-wrap: anywhere; }
+.ps-coda, .ps-scena { padding: 12px 18px 14px; border-radius: 16px; border: 1px solid var(--bordo); background: rgba(var(--rgb-scuro), .99); box-shadow: 0 12px 34px rgba(0, 0, 0, .4); }
+.ps-coda { width: max-content; max-width: min(420px, 100%); margin: auto; }
+.ps-coda ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 7px; font-size: 14px; }
+.ps-coda li { display: flex; align-items: center; gap: 10px; }
+.ps-coda li i, .ps-scena li i { flex: none; display: grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; border: 2px solid rgba(var(--rgb-chiaro), .3); font: 700 11px/1 sans-serif; }
+#passi li.fa i { border-top-color: var(--accento); animation: ps-gira .8s linear infinite; }
+#passi li.fatto i { border-color: #6ee7b7; color: #6ee7b7; background: rgba(110, 231, 183, .16); animation: ps-spunta .3s cubic-bezier(.3, 1.6, .5, 1); }
+#passi li.no i { border-color: #fda4af; color: #fda4af; background: rgba(253, 164, 175, .16); }
+#passi li.chiede i { border-color: #fcd34d; color: #fcd34d; background: rgba(252, 211, 77, .16); }
+.ps-scena ol { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 12px 30px; clip-path: inset(-20px -20px -20px -1px); }
+.ps-scena li { position: relative; display: grid; gap: 7px; align-content: center; }
+.ps-scena li > div { position: relative; display: flex; align-items: center; gap: 9px; min-height: 42px; padding: 6px 12px 6px 8px; border-radius: 12px; background: rgba(var(--rgb-primario), .26); font-size: 13.5px; transition: background .3s, box-shadow .3s, opacity .3s; }
+.ps-scena li span { display: grid; place-items: center; width: 28px; height: 28px; border-radius: 8px; background: rgba(var(--rgb-scuro), .55); font-size: 15px; }
+.ps-scena li b { font-weight: 500; max-width: 220px; overflow-wrap: anywhere; } .ps-scena li small { display: block; font-size: 11.5px; line-height: 1.2; color: var(--testo-tenue); }
+.ps-scena .rami::before, .ps-scena .rami::after { content: ""; position: absolute; background: rgba(var(--rgb-accento), .5); } .ps-scena .rami::before { left: -30px; width: 21px; top: 50%; height: 2px; }
+.ps-scena .rami::after { left: -9px; top: 21px; bottom: 21px; width: 2px; } .ps-scena .rami .ps-n::before { left: -9px; width: 9px; }
+.ps-scena .ps-n::before { content: ""; position: absolute; left: -30px; top: 50%; width: 30px; height: 2px; background: linear-gradient(90deg, var(--accento) var(--acceso, 0%), rgba(var(--rgb-chiaro), .2) var(--acceso, 0%)); }
+.ps-scena .fa, .ps-scena .fatto, .ps-scena .chiede, .ps-scena .no { --acceso: 100%; }
+.ps-scena .aspetta { opacity: .55; }
+.ps-scena .fa { box-shadow: 0 0 0 1.5px var(--accento), 0 0 18px rgba(var(--rgb-accento), .45); }
+.ps-scena .fatto { background: rgba(110, 231, 183, .13); }
+.ps-scena .chiede { box-shadow: 0 0 0 1.5px #fcd34d; }
+@keyframes ps-gira { to { transform: rotate(1turn); } }
+@keyframes ps-spunta { from { transform: scale(.3); } }
+@media (prefers-reduced-motion: reduce) { #passi, #passi li, #passi li i { transition: none; animation: none !important; } }

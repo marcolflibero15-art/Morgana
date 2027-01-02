@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="it">
+<head>
+  <meta charset="utf-8">
+  <title>Morgana - mini chat</title>
+  <!-- La mini chat sopra la figura piccola (morgana/mini_chat.py): si apre con il doppio clic su di lei. -->
+  <style>
+    :root { --rgb-primario: 124, 58, 237; --rgb-secondario: 168, 85, 247; --rgb-chiaro: 216, 180, 254; --rgb-accento: 103, 232, 249; --rgb-profondo: 76, 29, 149; --rgb-scuro: 10, 2, 25;
+      --fondo-1: #0b0214; --fondo-2: #1a0633; --fondo-3: #3b0d6b; --testo: #f3e8ff; --testo-tenue: #c4b5fd; --lilla-chiaro: #d8b4fe; --rosa: #e879f9; --accento: #67e8f9; }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; height: 100%; overflow: hidden; }
+    body { display: flex; flex-direction: column; background: radial-gradient(120% 130% at 50% 0%, var(--fondo-3) 0%, var(--fondo-2) 55%, var(--fondo-1) 100%); color: var(--testo);
+      font: 14px/1.45 "Inter", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif; border: 1px solid rgba(var(--rgb-chiaro), .28); }
+    button { font: inherit; color: inherit; cursor: pointer; background: none; border: none; }
+    :focus-visible { outline: 2px solid var(--accento); outline-offset: 1px; }
+    header { display: flex; align-items: center; gap: 8px; padding: 7px 6px 5px 13px; flex: none; }
+    header b { font-size: 13px; font-weight: 600; }
+    #stato { flex: 1; min-width: 0; font-size: 12px; color: var(--testo-tenue); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    header button { width: 28px; height: 26px; border-radius: 8px; display: grid; place-items: center; color: var(--testo-tenue); }
+    header button:hover { background: rgba(var(--rgb-chiaro), .16); color: var(--testo); }
+    header svg, form svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+    #voce[aria-pressed="false"] .onde, #voce:not([aria-pressed="false"]) .taglio { opacity: 0; }
+    #messaggi { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: 2px 11px 4px; scrollbar-width: thin; scrollbar-color: rgba(var(--rgb-secondario), .45) transparent; }
+    #messaggi:not(:has(.msg)) { display: none; }
+    #fila { display: flex; flex-direction: column; gap: 7px; padding-bottom: 3px; }
+    .msg { max-width: 90%; padding: 7px 11px; border-radius: 13px; overflow-wrap: anywhere; animation: entra .18s ease-out; }
+    .msg.tu { align-self: flex-end; background: rgba(var(--rgb-primario), .85); border-bottom-right-radius: 4px; }
+    .msg.lei { align-self: flex-start; background: rgba(var(--rgb-scuro), .5); border-bottom-left-radius: 4px; }
+    .msg.avviso { align-self: stretch; max-width: 100%; background: rgba(var(--rgb-secondario), .16); font-size: 13px; }
+    .msg.prima { opacity: .7; }
+    .msg a { color: var(--rosa); } .msg code { font-family: Consolas, monospace; font-size: 13px; }
+    .msg pre { margin: 6px 0 2px; padding: 7px; max-height: 150px; overflow: auto; border-radius: 8px; background: rgba(var(--rgb-scuro), .7); font-size: 12px; }
+    .scelte { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 7px; }
+    .scelte button { padding: 3px 12px; border-radius: 999px; font-size: 13px; background: rgba(var(--rgb-primario), .6); }
+    .scelte button.no, .scelte.dopo button { background: rgba(var(--rgb-chiaro), .13); }
+    .scelte button:hover:not(:disabled) { background: rgba(var(--rgb-secondario), .7); } .scelte button:disabled { opacity: .45; cursor: default; }
+    .scrive { display: inline-flex; gap: 4px; vertical-align: middle; } .scrive i { width: 6px; height: 6px; border-radius: 50%; background: var(--lilla-chiaro); animation: salta 1s infinite; }
+    .scrive i:nth-child(2) { animation-delay: .15s; } .scrive i:nth-child(3) { animation-delay: .3s; }
+    .fase { margin-left: 9px; font-size: 12.5px; color: var(--testo-tenue); } .fase:empty { display: none; }
+    form { flex: none; display: flex; align-items: flex-end; gap: 6px; margin: 4px 9px 9px; padding: 4px 4px 4px 12px; border-radius: 14px; background: rgba(var(--rgb-scuro), .55); box-shadow: inset 0 0 0 1px rgba(var(--rgb-chiaro), .2); }
+    form:focus-within { box-shadow: inset 0 0 0 1.5px rgba(var(--rgb-accento), .7); }
+    textarea { flex: 1; min-width: 0; height: 30px; max-height: 96px; padding: 5px 0; resize: none; border: none; outline: none !important; background: none; color: inherit; font: inherit; scrollbar-width: thin; }
+    textarea::placeholder { color: var(--testo-tenue); opacity: .85; } textarea.nascosto { -webkit-text-security: disc; }
+    #manda { flex: none; width: 32px; height: 30px; border-radius: 10px; display: grid; place-items: center; background: rgba(var(--rgb-primario), .9); } #manda:hover { background: rgb(var(--rgb-secondario)); }
+    #manda:disabled { opacity: .4; cursor: default; }
+    @keyframes entra { from { opacity: 0; transform: translateY(6px); } }
+    @keyframes salta { 30% { transform: translateY(-4px); } 60% { transform: none; } }
+    @media (prefers-reduced-motion: reduce) { * { animation: none !important; } }
+  </style>
+</head>
+<body>
+  <header>
+    <b>Morgana</b><span id="stato" aria-live="polite"></span>
+    <button id="voce" type="button"><svg viewBox="0 0 24 24"><path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5z"/><path class="onde" d="M15.5 9a4.2 4.2 0 0 1 0 6M18.3 6.5a8 8 0 0 1 0 11"/><path class="taglio" d="M16 9.5l5 5M21 9.5l-5 5"/></svg></button>
+    <button id="grande" type="button" title="Apri la finestra intera" aria-label="Apri la finestra intera"><svg viewBox="0 0 24 24"><path d="M14 5h5v5M19 5l-6.5 6.5M10 19H5v-5M5 19l6.5-6.5"/></svg></button>
+    <button id="chiudi" type="button" title="Chiudi (Esc)" aria-label="Chiudi"><svg viewBox="0 0 24 24"><path d="M6.5 6.5l11 11M17.5 6.5l-11 11"/></svg></button>
+  </header>
+  <main id="messaggi"><div id="fila" aria-live="polite"></div></main>
+  <form id="modulo">
+    <textarea id="testo" rows="1" maxlength="4000" placeholder="Scrivimi…" aria-label="Scrivi a Morgana" autocomplete="off"></textarea>
+    <button id="manda" type="submit" title="Invia" aria-label="Invia" disabled><svg viewBox="0 0 24 24"><path d="M12 19V5.5M6 11l6-6 6 6"/></svg></button>
+  </form>
+  <script type="module" src="/static/mini_chat.js"></script>
+</body>
+</html>

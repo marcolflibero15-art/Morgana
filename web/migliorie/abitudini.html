@@ -1,0 +1,27 @@
+<style>
+body{padding:12px 14px;display:flex;flex-direction:column;gap:8px}
+h1{margin:0;font-size:15px;font-weight:600;display:flex;justify-content:space-between}h1 span{color:var(--accento2)}
+ul{flex:1;margin:0;padding:0;list-style:none;display:flex;flex-direction:column;gap:5px;overflow:hidden}
+li{display:flex;align-items:center;gap:6px}
+li>button:first-child{flex:1;min-width:0;height:32px;border-radius:10px;border:1px solid var(--riga);background:none;text-align:left;padding:0 10px;display:flex;align-items:center;gap:8px}
+li span{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}li em{font-style:normal;color:var(--tenue);font-size:12px}
+.f>button:first-child{background:linear-gradient(90deg,var(--accento),transparent 160%);border-color:transparent}
+.x{width:28px;height:28px;border:0;background:none;color:var(--tenue)}
+form{display:flex;gap:6px}input{flex:1;min-width:0;height:32px;border-radius:10px;border:1px solid var(--riga);background:none;padding:0 10px;outline:none}
+form button{width:36px;height:32px;border-radius:10px;border:0;background:var(--accento);color:#fff}
+</style>
+<h1>Abitudini di oggi <span id="q"></span></h1><ul id="l"></ul>
+<form id="f"><input id="n" maxlength="32" placeholder="Aggiungi un'abitudine" aria-label="Nuova abitudine"><button aria-label="Aggiungi">+</button></form>
+<script>
+const $=(i)=>document.getElementById(i);let a=Array.isArray(morgana.dati.a)?morgana.dati.a:[];
+const k=(q=0)=>{const x=new Date();x.setDate(x.getDate()-q);return x.getFullYear()+'-'+(x.getMonth()+1)+'-'+x.getDate()};
+const fila=(g)=>{let n=0,q=g.includes(k())?0:1;while(g.includes(k(q))){n++;q++}return n};
+const salva=()=>{a.forEach((x)=>{x.g=x.g.slice(-400)});morgana.salva({a});disegna()};
+function disegna(){const l=$('l');l.replaceChildren();$('q').textContent=a.length?a.filter((x)=>x.g.includes(k())).length+'/'+a.length:'';
+ if(!a.length){const p=document.createElement('li');p.style.color='var(--tenue)';p.textContent='Scrivi qui sotto la prima: bere acqua, leggere, camminare…';l.append(p)}
+ a.forEach((x,i)=>{const li=document.createElement('li'),b=document.createElement('button'),s=document.createElement('span'),e=document.createElement('em'),t=document.createElement('button');
+  const ok=x.g.includes(k()),n=fila(x.g);li.className=ok?'f':'';s.textContent=(ok?'✓ ':'○ ')+x.n;e.textContent=n?n+(n===1?' giorno':' giorni'):'';b.append(s,e);
+  b.onclick=()=>{x.g=ok?x.g.filter((d)=>d!==k()):[...x.g,k()];salva()};t.className='x';t.textContent='✕';t.setAttribute('aria-label','Togli '+x.n);
+  t.onclick=()=>{a.splice(i,1);salva()};li.append(b,t);l.append(li)});$('f').hidden=a.length>=5}
+$('f').onsubmit=(e)=>{e.preventDefault();const n=$('n').value.trim();if(n){a.push({n,g:[]});$('n').value='';salva()}};disegna();setInterval(disegna,60000);
+</script>

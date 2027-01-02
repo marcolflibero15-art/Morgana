@@ -1,0 +1,42 @@
+<!doctype html><html lang="it"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width">
+<meta http-equiv="Content-Security-Policy" content="__RECINTO__">
+<style>
+:root{--accento:#a855f7;--accento2:#22d3ee;--testo:#ece9f7;--tenue:#a7a1c2;--sfondo:rgba(20,14,38,.72);--riga:rgba(168,85,247,.28)}
+*{box-sizing:border-box}html,body{margin:0;height:100%;background:transparent;color:var(--testo);
+font:14px/1.4 "Segoe UI",Roboto,system-ui,sans-serif;overflow:hidden}
+button,input,select{font:inherit;color:inherit}button{cursor:pointer}
+.ferma *{animation-play-state:paused!important}
+</style>
+<script>
+(()=>{const su=(d)=>parent.postMessage(Object.assign({morgana:1},d),'*');let t=0,attesa=null,ferma=false,n=0;
+const vero=window.requestAnimationFrame.bind(window),coda=new Map();let gira=false,ultimo=0;
+const passo=(o)=>{if(ferma||!coda.size){gira=false;return}if(o-ultimo>=30){ultimo=o;const c=[...coda.values()];coda.clear();for(const f of c){try{f(o)}catch(e){reportError(e)}}}vero(passo)};
+const riparti=()=>{if(!gira&&!ferma&&coda.size){gira=true;vero(passo)}};
+window.requestAnimationFrame=(f)=>{coda.set(++n,f);riparti();return n};window.cancelAnimationFrame=(k)=>coda.delete(k);
+const dati=__DATI__,opzioni=__OPZIONI__;
+window.morgana={dati,opzioni,salva(d){if(d&&typeof d==='object'){attesa=Object.assign({},d);clearTimeout(t);
+t=setTimeout(()=>{su({fai:'salva',dati:attesa})},250)}},
+chiedi(x){su({fai:'chiedi',testo:String(x||'').slice(0,300)})},copia(x){su({fai:'copia',testo:String(x||'').slice(0,4000)})},
+vibra(ms){su({fai:'vibra',ms:Math.min(400,Number(ms)||40)})}};
+try{Object.defineProperty(window,'MorganaApp',{value:undefined})}catch(e){}
+const errore=(e)=>su({fai:'errore',testo:String(e&&(e.stack||e.message)||e).slice(0,400)});
+addEventListener('error',(e)=>errore(e.error||e.message));addEventListener('unhandledrejection',(e)=>errore(e.reason));
+addEventListener('securitypolicyviolation',(e)=>su({fai:'vietato',testo:(e.violatedDirective+' '+e.blockedURI).slice(0,200)}));
+addEventListener('message',(e)=>{const d=e.data;if(!d||e.source!==parent)return;
+if('pausa' in d){ferma=!!d.pausa;document.documentElement.classList.toggle('ferma',ferma);if(!ferma)riparti()}
+if(d.tema)for(const k in d.tema)document.documentElement.style.setProperty('--'+k,String(d.tema[k]));
+if(d.esame)esame(Number(d.tocco)||24);if(d.tocca)tocca()});
+function tocca(){for(const x of [...document.querySelectorAll('input:not([type=checkbox]):not([type=radio]),textarea')].slice(0,6)){
+x.value=x.type==='number'||x.inputMode==='decimal'||x.inputMode==='numeric'?'3':x.type==='date'?new Date().toISOString().slice(0,10):x.type==='time'?'10:30':x.type==='range'?x.max||'50':'Prova';
+x.dispatchEvent(new Event('input',{bubbles:true}));x.dispatchEvent(new Event('change',{bubbles:true}))}
+for(const x of [...document.querySelectorAll('button,[role=button],input[type=checkbox]')].slice(0,14))if(x.isConnected&&x.getClientRects().length)x.click();
+setTimeout(()=>su({fai:'toccata',testo:document.body.innerText.trim().slice(0,300)}),350)}
+function esame(minimo){const b=[...document.querySelectorAll('button,[role=button],input,select,a')],r=document.documentElement;
+const piccoli=b.filter((x)=>{const q=x.getBoundingClientRect();return q.width&&(q.width<minimo||q.height<minimo)}).length;
+const muti=b.filter((x)=>!(x.innerText||x.value||x.getAttribute('aria-label')||x.title||x.placeholder||(x.labels||[]).length)).length;
+let n=0,buco=0,prima=performance.now();const inizio=prima;const passo=(o)=>{n++;buco=Math.max(buco,o-prima);prima=o;
+if(o-inizio<1200)vero(passo);else su({fai:'esame',fps:Math.round(n/(o-inizio)*1000),buco:Math.round(buco),
+pezzi:document.body.querySelectorAll('*').length,testo:document.body.innerText.trim().slice(0,300),tasti:b.length,piccoli,muti,
+largo:document.documentElement.scrollWidth-r.clientWidth,alto:document.body.scrollHeight-r.clientHeight})};vero(passo)}
+addEventListener('load',()=>su({fai:'pronta'}));})();
+</script></head><body>

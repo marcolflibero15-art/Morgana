@@ -1,0 +1,211 @@
+{
+ "deposito": "https://api.github.com/repositories/1518263924/contents/",
+ "ramo": "funzioni",
+ "pacchetti": {
+  "trading": {
+   "file": "trading-e0c6e969.zip",
+   "sha256": "e0c6e969217c2d02ae605b6c4a01ab2a0f622b2812b2fff78a1a60e94b67bd3c",
+   "peso": 7361,
+   "contenuto": {
+    "morgana/trading.py": "4d3452199e027f9a156ba736a224253aa42889d2dd959198842e2c95a0697542"
+   }
+  },
+  "spese": {
+   "file": "spese-7f0317d2.zip",
+   "sha256": "7f0317d2dff971a6a58beb21bc0503a48ce4e669d39004ed2a9b3805f94c441c",
+   "peso": 7920,
+   "contenuto": {
+    "morgana/spese.py": "577a721a0d67cfd6bb910d03eb531485d5d13a0d3b4ca15a88e36209e573c779",
+    "morgana/mese.py": "a4e4ddeb541b1e57d160fb8922ea22ea7829cc65530cf2cb4cba23a9ecbcf2cf"
+   }
+  },
+  "studio": {
+   "file": "studio-c4b5c570.zip",
+   "sha256": "c4b5c570c3759c1c836f11cbdc0febcfc6d8746bea96b8b1c400e0c7eeb05f9b",
+   "peso": 4830,
+   "contenuto": {
+    "morgana/quiz.py": "22f6eb9bf9e743813c0e93e8bdd14a39897f88fb5fbe455c21642c5a6005c0a6",
+    "morgana/concentrazione.py": "801da0c9347c91b96595e59dcf08ae7bca1364c5862d9c3ed84dfc46824cc12b"
+   }
+  },
+  "cucina": {
+   "file": "cucina-b5a085ea.zip",
+   "sha256": "b5a085ea24f41dc4d63d35df9cb213e2d4ceb2392920279b7db21f2a063dade6",
+   "peso": 2769,
+   "contenuto": {
+    "morgana/cucina.py": "3dc2d8ac662afd39c39e48157fe48e7695ba7cd12044382e6504c0da75c9163d"
+   }
+  },
+  "riassunti": {
+   "file": "riassunti-787ffc63.zip",
+   "sha256": "787ffc63e582d302b48ac50f117e2989c686260613d406e54392965248088bc9",
+   "peso": 2725,
+   "contenuto": {
+    "morgana/video.py": "6f483e47bc60eb9f28732ab6a192f4c5fb4334045b3cc3b3f44291257cddb6a4"
+   }
+  },
+  "sorveglianze": {
+   "file": "sorveglianze-f207f99f.zip",
+   "sha256": "f207f99f86015c778e4d81009004d8c4bbe5e3739157d4125dd7c02bb6fea404",
+   "peso": 5509,
+   "contenuto": {
+    "morgana/sorveglianze.py": "33bd82a3b6e2751a87c9302aa88020534a95b96f1384e98175eb56123faa6014"
+   }
+  },
+  "edifici": {
+   "file": "edifici-620f2edc.zip",
+   "sha256": "620f2edc824831819a9f29b6e1a2a6e9d9d0019af9eabdd7ca3784fcfd414007",
+   "peso": 41988,
+   "contenuto": {
+    "morgana/architettura.py": "53e9c9a0bdae4bccebc53ef1150278bd88873b8aa629713887a4ddb649fcae58",
+    "morgana/prospetti.py": "5db1b7e26197309870ccf656cb5c8f4e9597da9d8dc533e96fe035d6f91c4123"
+   }
+  },
+  "diario": {
+   "file": "diario-14d269e8.zip",
+   "sha256": "14d269e882db941d1819dffe854d6ead28fb3c8af6720cf4b55d96284239cb00",
+   "peso": 6647,
+   "contenuto": {
+    "morgana/diario.py": "1e8ec6f8557521f312ea0033c5eab25362b6a72273bd77fefa68aa6381523b5f",
+    "morgana/settimana.py": "8bbedec305462454d345ef0200fb20176276d8a88553a92a4d12af22020f7123"
+   }
+  },
+  "social": {
+   "file": "social-4c0223f7.zip",
+   "sha256": "4c0223f7173b88f4994f9f667f1a72f80f2ec420c927326c2d15b29ebda2f509",
+   "peso": 63905,
+   "contenuto": {
+    "morgana/social.py": "b43a2de516820220e378ad2a38d8d038ffc3a1f3854256af803222c7989180f5",
+    "morgana/lato.py": "3e00a739cb62c9e4d8b4e3882c8d8d35de84760899cfe83ebb9334a80dc51aa1",
+    "morgana/contenuti.py": "e84b314f78fc67ffbc84292c7ee0ef770594e413d2281b561fde5d962d31c717",
+    "web/social.js": "27e1783b2439e5cf86ce21d87b8437ddcb17adf76f7752c8c5e13410144bc69c",
+    "web/lato.js": "fef52126a309665f85cfcae5fbacd61c685d07198f403f90e562fe975db2cf97",
+    "web/lato_tel.js": "a5bac4017d8c029aa56a3e4dd991b3e6dd1249e4f5deb0fc4d68800f31fd5e82",
+    "web/loghi.js": "08ec3235f4f5ab3a2e08ae593a48873299029ea7689acd1681134d3eba207ebf"
+   }
+  },
+  "video": {
+   "file": "video-d9f98f8a.zip",
+   "sha256": "d9f98f8af7f49706d81ac411852ab9f5a17036e35be9025d90d8f01acc630fa1",
+   "peso": 53778,
+   "contenuto": {
+    "morgana/montaggio.py": "a10eb74787597c876257f683941937b0f885423c2fd466b9b092c5ee70fa5b45",
+    "morgana/regia.py": "4d148e98e792ddb8bf7e76f1b5b1e8e7af2f97b794c42a60e5bf8533573df6b9",
+    "morgana/suoni.py": "0a00e2621fcbd7eae78824cb1a3ffd716b179a91ef40bfef6062e8d8ec6b9af0",
+    "web/regia.html": "2bf7317cbae12d65ba9f0bd2f787dfd1133ba64559081dc0b3d3e8284f1535fa",
+    "web/regia.js": "27c66b8501b9f617b1df94f7562c5e062ae3d61d419e5732ba83e53dff807c1d"
+   }
+  },
+  "casa": {
+   "file": "casa-c193700a.zip",
+   "sha256": "c193700afe3b8a9f09f42be7712143d044fe75549983f186a5f2538968af4a9b",
+   "peso": 47979,
+   "contenuto": {
+    "morgana/domotica.py": "829e665b2ce83f1d2129b3e767b3f7de5cf727bc25519335633a4db4d25e7b6d",
+    "morgana/casa_marche.py": "1e114db77acbd298764be03ff9107e773444a1d909e420f1f61f5e42730568db",
+    "morgana/casa_regole.py": "48fc3f323d5e2d6f469ec9d25e492de1b09a7054adcb5e70adaa131e2b982705",
+    "morgana/casa_voce.py": "65d0a18807aba2cd99eb5920ab6075c2802ee5bee30ab4fe9db488361a7ababe",
+    "web/casa.js": "8fe5ef69fae4a6536e3dc9d88854c338a58d03f4f57aa3d8cf1962abfe8ba547",
+    "web/casa.css": "d7c6f923885758e18d575720020b37263fd8fa1b7aca3c9d276ca0c5bc155954"
+   }
+  },
+  "offerte": {
+   "file": "offerte-5ab78345.zip",
+   "sha256": "5ab783450d0f9fbf9680571d12ab59f7bf27490fb81c36d2e01b1ebcad5b968c",
+   "peso": 33711,
+   "contenuto": {
+    "morgana/offerte.py": "0ca1eadcf746d95c91e6e9707ca0658b4fedb76d053d1b9e27e7b2289ed8f31d",
+    "web/offerte.js": "2d0c998a7cc44dca66fcc0d2d827149c224ddde5bdc1ad541e0b89d74a279056"
+   }
+  },
+  "discord": {
+   "file": "discord-782c7149.zip",
+   "sha256": "782c71494f8520e45bb3fe6e41ac9db46f04557129acc86b1442c994b8e1b548",
+   "peso": 24395,
+   "contenuto": {
+    "morgana/discord_vocali.py": "72305b8cde7e28bef31dd3ce18bcb86cca373e4850b20caaa5d629f372803918"
+   }
+  },
+  "giochi": {
+   "file": "giochi-7adf1053.zip",
+   "sha256": "7adf1053bff49939f6a355963a4818626b136f1ae0c9ba76392ed1ad337a8a72",
+   "peso": 74772,
+   "contenuto": {
+    "morgana/partita.py": "18f4b5f801828ac2247ba1fef8543ac6b90e3c88d6999379ecdf535ca476d69b",
+    "morgana/lol.py": "0822247568c2afe3bbfbe5f8c7c191f490004d433a6d222285422d66a34311e4",
+    "morgana/gioco_aiuto.py": "d8bfc40650f478d17b31813913c2ef9b53412054daebe83e7308b4f5c0965169",
+    "morgana/sopra_gioco.py": "9cf1f4dca8277b5f58b8049f48047728c86bde3328d26791fa08ab50935abc13",
+    "morgana/sopra_lei.py": "1fb59f90fc9f3acc98bdcbf62e3eebe52afde6c38fb17a6e40f5a2c0f10c7711",
+    "morgana/libreria_giochi.py": "718c0516d68328bf5ac98b37abf0292d137c9fceea701e0b27da99a6900bc7ef",
+    "morgana/avvia_gioco.py": "9fab3338d56ec4ea2d1627539703331a1c7048f1426fdd25d77545b1b1a27821",
+    "morgana/frasi_pronte.py": "af1223201019542dd4d820d3a7c73d5bc168c5002046fec3dc5a993a0ed0ff37",
+    "web/libreria.js": "2950ced1554b57dfbe8ea57f25126ce03bb4f66f1463bd9e6303f9f5cdb85de1",
+    "web/giochi.css": "7088020503872f81c868aa1f4479b810d317d89c719296b8756140c151706817"
+   }
+  },
+  "mappe": {
+   "file": "mappe-c63d8551.zip",
+   "sha256": "c63d855167ae74be4cca5b887acfac0aa26877cb203ef7e0491fa16f96d1b358",
+   "peso": 77770,
+   "contenuto": {
+    "morgana/telecamere.py": "1dfcefb04b1a449bdc7467a7c4e1300885e6391799836bca3d2b684d83580762",
+    "morgana/voce_mani.py": "877cd29f44309fe6072669f7cb6cd4c8a372168705ca0e909656187b7166609e",
+    "web/mondo.js": "f334932001b8fe5f172ec83aa5f98db5563e125b56a319c5f4c3754b94200186",
+    "web/scrivania.html": "50bc166bed438122216db9b17ffe7ea71d05ca84625cf0d5e2d4bd20a970f958",
+    "web/scrivania.js": "70b2763a4303bbc2595b51ba0cf9e446bbfb3acf566705da95d9963143478504",
+    "web/mani_scrivania.js": "f92b3e53572383f49434789b13f8340412fa91f4292c54a651f98eff812f36d2",
+    "web/voce_mani.js": "18326e353728b67af263d61ab3d6590e8b481805f541033475ff05834bd63f4d",
+    "web/voce_mani.json": "2703e5f673bcdbad11afc28c034c975f56d75113f4db94dfc7f3b68db12c9e9b",
+    "web/orecchio_mani.js": "150676ad728bc14fd7653ba8da137225e84b5ccdebe1f43050f42b1304f686b3",
+    "web/gesti_mani.js": "745703e5dddbe7976567ff404b8ec6b075c74e871fd4c10ec47528de1e556b23",
+    "web/mani_lisce.js": "4f41e316a63dc1fc92de7858a2c5c749ca90e932561a252941995d1ab4ac3adf",
+    "web/occhio_mani.js": "c0d46642597dba552099c14de1e3bb2061dfd043f9fe333e95837c85feded20d",
+    "web/fotocamera_telefono.js": "469596872786fe8b4933363f76ca6519033ad1f42d97873926747361e9c159d7"
+   }
+  },
+  "modelli3d": {
+   "file": "modelli3d-b7ed1eb2.zip",
+   "sha256": "b7ed1eb2f13ca4a8c4595af636669845cc5b5a1f784cf30d55a9d86a060fbfdb",
+   "peso": 348006,
+   "contenuto": {
+    "morgana/colori_3d.py": "258afd1d1ca23ad24c0bc1853ac0136ab6b8a7000a96f7e3d263dbbf6facbcd5",
+    "morgana/forme_3d.py": "638fe94a082c04ec303233de3887ba59f4d457e30728c826b0f287bc7e4838d1",
+    "morgana/modelli_online.py": "c04df86e8f984cbce28658905d50d1729b9f7294591c9cc5f17fee0ca29c6590",
+    "morgana/modello_a_pezzi.py": "30d0c9719460e85d649edb5ab47e8b7d423283c19d68f2e7df72d1cfcefdb8b7",
+    "morgana/modello_leggero.py": "ff2837c5b65c9b8c24e8d65791994f1733b7cf39febce8a91d194f039602c843",
+    "morgana/movimenti.py": "2d5b5afba7cb20f2ebca64b460016746242b03ebec63a20c6c385f7cb917156b",
+    "morgana/prepara_foto.py": "98cfa464065ae9325756dad4917e3f691fffe5a25dfaa9c19d8b2598c6ef919b",
+    "morgana/rifinisci_3d.py": "f9b0bd3e1c8c6033da27a82bb31ba10bf74633d47f8e289db8c9cfbbee6a7025",
+    "morgana/ritratto_3d.py": "adf866a1a71e3f59e2b149a01d1107d3ade244a4176fdfb9e820e806374fd8e8",
+    "morgana/cad.py": "b45e279710a89e303769581d666f4f33cbbf3f254f23d0e3774048fc4408e504",
+    "morgana/voce_mani.py": "877cd29f44309fe6072669f7cb6cd4c8a372168705ca0e909656187b7166609e",
+    "web/ologramma.html": "2ac3521c4e52be085cb8153c427928b049f5a08e2e59638542db7b61a15832a0",
+    "web/ologramma.js": "833e6de13b391e5a6818452c83204fb1858b26a3cddcba60915daae48b29c196",
+    "web/argilla.js": "e1ca06072adc5d52dbbcc378f62211b38d82adba8a45c47b65b3e3e54270da69",
+    "web/componenti.js": "2e7edb5a6e6ee0523826ae5b06fae273e160fe3144a4fb1d54de5cb61c85768e",
+    "web/filmato.js": "c6f55af6b9a289e8f6161ce68990c33c8836a22d70429dbe96a9365ef8cd7447",
+    "web/fotocamera.html": "0de927f3036ad74e14c9fb3b0663c43b0eb130eef9100395b54859dfdc050589",
+    "web/fotocamera.js": "65b9be583b238a376fb299040f156836e28778aad6644e3e1972306b83dbd7fd",
+    "web/intenzioni_mani.js": "b7c388dffed2dd5aaa042c7f2c93079e37273093c6d49cc3c154f8f1088713fd",
+    "web/leggenda_mani.js": "d95a847ec2788baaf13ca7d07b57d8ab50bfe6accdd62289e69131fbbc614283",
+    "web/maglia.js": "22efb9b0e6b627a926955eaa26432283f6b4cd3a8d51d3186b74c769c15ba049",
+    "web/mani.js": "b05b26bb843e698ac546e853504d93705870d27fb77f6a22f41085c6aaaea9e8",
+    "web/movimenti.js": "238ac6b90f372c25dccc6ca6d6c9238db92087242fc0dd92e640f5c8faced154",
+    "web/parti.js": "5ba452102bdee08338dd32a8594034810be32e9bb9463197c4b2bf75fd1e6c19",
+    "web/peso.js": "107715e3431b04902e3481a163ea040221896e51d139a3db7b478cb8caa2b7a4",
+    "web/righello.js": "8abb30fe1eb535702d8309839f06eebbd1f087b59bcbebc0234f3997d807c7a5",
+    "web/scultura.js": "4c5aa1b79dd52df0f19b377191823601d1ca5f7612f07f3a1d271c3e8445f3e0",
+    "web/smontaggio.js": "c4afc806ac5f8d020f61b3a4a43707842bf972cf264f9dc617e01ee1e9308edd",
+    "web/tremf.js": "ab2de38feb65042b663696186d50ddff2bec345fdd838345924b13cfc9c4795d",
+    "web/visore.js": "94e65ef05ecb7765d4d805f01307ea71657d32bace81f6d86dab16266ac8eb71",
+    "web/voce_mani.js": "18326e353728b67af263d61ab3d6590e8b481805f541033475ff05834bd63f4d",
+    "web/voce_mani.json": "2703e5f673bcdbad11afc28c034c975f56d75113f4db94dfc7f3b68db12c9e9b",
+    "web/orecchio_mani.js": "150676ad728bc14fd7653ba8da137225e84b5ccdebe1f43050f42b1304f686b3",
+    "web/gesti_mani.js": "745703e5dddbe7976567ff404b8ec6b075c74e871fd4c10ec47528de1e556b23",
+    "web/mani_lisce.js": "4f41e316a63dc1fc92de7858a2c5c749ca90e932561a252941995d1ab4ac3adf",
+    "web/occhio_mani.js": "c0d46642597dba552099c14de1e3bb2061dfd043f9fe333e95837c85feded20d",
+    "web/fotocamera_telefono.js": "469596872786fe8b4933363f76ca6519033ad1f42d97873926747361e9c159d7"
+   }
+  }
+ }
+}

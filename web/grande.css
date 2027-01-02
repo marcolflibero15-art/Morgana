@@ -1,0 +1,95 @@
+/* La schermata grande (F11, vedi grande.js): misure sull'altezza dello schermo, così si legge uguale da un monitor e da una televisione. */
+body.grande { --gr-x: 4.2vw; --gr-largo: 56%; grid-template-rows: 1fr; }
+body.grande #notizie, body.grande #comandi, body.grande #barra-stato, body.grande #btn-chat, body.grande .miglioria, body.grande:not(.lato-aperto) #lato { display: none; }
+body.grande:not(.lato-aperto) .layout { grid-template-columns: var(--larghezza-chat) minmax(0, 1fr); grid-template-rows: 1fr; }
+body.grande.senza-chat:not(.lato-aperto) .layout { grid-template-columns: minmax(0, 1fr); }
+body.grande.gr-fermo, body.grande.gr-fermo * { cursor: none !important; }
+
+#grande { position: absolute; inset: 0; z-index: 2; pointer-events: none; }
+#grande[hidden] { display: none; }
+.gr-sfondo { position: absolute; inset: 0 30% 0 0; background-size: cover; background-position: center 20%; opacity: 0; transition: opacity .6s ease;
+  -webkit-mask-image: linear-gradient(90deg, #000 30%, transparent 96%), linear-gradient(180deg, #000 42%, transparent 88%); -webkit-mask-composite: source-in; mask-composite: intersect; }
+.gr-sfondo.su { opacity: .34; }
+#centro.pannello-aperto .gr-sfondo { opacity: 0; }
+.gr-corpo { position: absolute; left: 0; top: 13.5vh; bottom: 17vh; width: calc(var(--gr-largo) + var(--gr-x)); padding: 0 2vw 0 var(--gr-x); display: flex; flex-direction: column; gap: 1.6vh;
+  overflow: hidden auto; scrollbar-width: none; pointer-events: auto; transition: opacity .25s; }
+.gr-corpo::-webkit-scrollbar { display: none; }
+#centro.pannello-aperto .gr-corpo { opacity: 0; visibility: hidden; transition: opacity .25s, visibility 0s .25s; }
+.gr-corpo h1 { margin: 0 0 .4vh; font: 300 4.6vh/1.15 "Exo 2", sans-serif; letter-spacing: -.01em; text-wrap: balance; }
+
+/* quello scelto si riconosce da lontano: un anello chiaro e un passo avanti; gli altri restano fermi */
+.gr-corpo button { border: 0; color: var(--testo); font: 500 1.9vh/1.2 "Inter", system-ui, sans-serif; outline: none; transition: transform .16s cubic-bezier(.2, .8, .2, 1), background .16s, box-shadow .16s, filter .16s; }
+.gr-detto { min-height: 2.9vh; margin: 1.3vh 0 0; font-size: 1.8vh; line-height: 1.5; color: var(--testo-tenue); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+.gr-fila { display: flex; gap: 1.5vh; padding: 1.4vh 0 1.4vh 1vh; margin-left: -1vh; overflow: auto hidden; scrollbar-width: none; scroll-padding: 0 9vh 0 2vh; -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 7vh), transparent); mask-image: linear-gradient(90deg, #000 calc(100% - 7vh), transparent); } .gr-fila::-webkit-scrollbar { display: none; }
+.gr-fila button { position: relative; flex: none; width: 15.4vh; height: 23vh; padding: 0; overflow: hidden; border-radius: 1vh; background: linear-gradient(160deg, hsl(var(--t, 270) 46% 30%), hsl(var(--t, 270) 50% 13%)); box-shadow: 0 1vh 2.6vh rgba(6, 0, 18, .5); }
+.gr-fila img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.gr-fila .gr-icona { position: absolute; left: 50%; top: 32%; width: 6vh; height: 6vh; transform: translate(-50%, -50%); object-fit: contain; }
+.gr-fila b { position: absolute; left: 1.2vh; right: 1.2vh; bottom: 1.4vh; font: 600 1.75vh/1.25 "Exo 2", sans-serif; text-align: left; overflow-wrap: anywhere; }
+.gr-fila i { position: absolute; top: 1vh; right: 1vh; width: 1.5vh; height: 1.5vh; border-radius: 50%; background: var(--verde); box-shadow: 0 0 0 .4vh rgba(10, 2, 25, .75); }
+.gr-vuoto { flex: none; width: 15.4vh; height: 23vh; border-radius: 1vh; background: rgba(var(--rgb-vetro), .4); }
+.gr-fila .gr-tutti { width: 12vh; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1vh; background: rgba(var(--rgb-vetro), .55); }
+.gr-fila .gr-tutti span { font-size: 3.6vh; }
+.gr-fila button:focus { transform: scale(1.055); box-shadow: 0 0 0 .38vh var(--accento), 0 1.2vh 3.4vh rgba(var(--rgb-accento), .3); z-index: 1; }
+
+.gr-griglia { display: grid; grid-template-columns: repeat(var(--colonne, 5), minmax(0, 1fr)); gap: 1.2vh; padding: .5vh .6vh; margin: 0 -.6vh; }
+.gr-griglia button { min-height: 10.6vh; padding: 1vh; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: .9vh; text-align: center; overflow-wrap: anywhere;
+  background: linear-gradient(135deg, rgba(var(--rgb-vetro), .72), rgba(var(--rgb-scuro2), .66)); box-shadow: inset 0 0 0 1px rgba(var(--rgb-accento), .22);
+  clip-path: polygon(1.6vh 0, 100% 0, 100% calc(100% - 1.6vh), calc(100% - 1.6vh) 100%, 0 100%, 0 1.6vh); }
+.gr-griglia span { font-size: 3.5vh; line-height: 1; }
+.gr-griglia button:focus { transform: scale(1.04); background: linear-gradient(135deg, rgba(var(--rgb-primario), .92), rgba(var(--rgb-magenta), .62)); box-shadow: inset 0 0 0 .34vh var(--accento); }
+body.gr-mouse .gr-corpo button:focus { transform: none; }
+
+/* in basso: la riga per scrivere, e cosa fanno i tasti */
+body.grande.senza-chat #centro > #modulo { left: calc(var(--gr-x) - .2vh); transform: none; width: calc(var(--gr-largo) - 2vw); bottom: 8.6vh; font-size: 1.9vh; padding: .8vh; }
+body.grande #modulo #input { font-size: 1.9vh; scrollbar-width: none; }
+body.grande #pannello-corpo > .impostazioni { padding: 1.2vh 1.6vh 2vh; }
+body.grande.senza-chat #centro > #allegato-chip { left: var(--gr-x); transform: none; bottom: 15.6vh; }
+body.grande.senza-chat #centro.pannello-aperto > #modulo { left: 50%; transform: translateX(-50%); width: min(60%, 120vh); }
+.gr-guida { position: absolute; left: var(--gr-x); right: var(--gr-x); bottom: 2.6vh; display: flex; align-items: center; gap: 3.2vh; font-size: 1.65vh; color: var(--testo-tenue); pointer-events: auto; white-space: nowrap; }
+.gr-guida > :last-child { margin-left: auto; }
+.gr-guida button, .gr-guida span { display: inline-flex; align-items: center; gap: 1vh; padding: .4vh 0; border: 0; background: none; color: inherit; font: inherit; } .gr-guida button:hover { color: var(--testo); }
+.gr-guida kbd { min-width: 3.1vh; height: 3.1vh; padding: 0 .9vh; display: inline-grid; place-items: center; border-radius: .7vh; background: rgba(var(--rgb-chiaro), .14); box-shadow: inset 0 0 0 1px rgba(var(--rgb-chiaro), .3); color: var(--testo); font: 600 1.45vh/1 "Inter", system-ui, sans-serif; }
+.gr-guida kbd.tondo { padding: 0; width: 3.1vh; border-radius: 50%; }
+
+/* lei, tutta intera, dalla parte opposta */
+body.grande #centro:not(.pannello-aperto) #morgana { position: absolute; top: 0; right: 0; left: auto; width: calc(100% - var(--gr-largo) - var(--gr-x)); height: 100%; justify-content: center; }
+body.grande #centro:not(.pannello-aperto) #morgana.viva { --sotto: 21.5vh; justify-content: flex-end; padding-bottom: 6.4vh; }
+body.grande #centro:not(.pannello-aperto) #morgana.viva #avatar3d { top: 2vh; width: 100%; height: calc(100% - var(--sotto)); }
+body.grande #centro:not(.pannello-aperto) #morgana:not(.viva) :is(#orb, #avatar3d) { width: min(100%, 52vh); }
+body.grande #centro:not(.pannello-aperto) #morgana .nome { font-size: 2.3vh; }
+body.grande #centro:not(.pannello-aperto) #morgana.viva #didascalia { width: 94%; min-height: 8.4vh; }
+body.grande #didascalia #sottotitolo { font-size: 2vh; min-height: 0; }
+body.grande #stato-testo { font-size: 1.35vh; }
+
+/* l'ora e il tempo che fa, sulla stessa riga del saluto */
+body.grande #orologio, body.grande.senza-chat #orologio { left: var(--gr-x); top: 4vh; padding: .4vh 0 .4vh 1.4vh; }
+body.grande #orologio .ora { font-size: 4vh; } body.grande #orologio .ora small { display: none; } body.grande #orologio .data { font-size: 1.35vh; margin-top: .8vh; }
+body.grande #meteo { top: 4vh; right: auto; left: calc(var(--gr-x) + 31vh); min-width: 0; padding: .2vh 0; border: 0; background: none; box-shadow: none; backdrop-filter: none; }
+body.grande #meteo::before, body.grande #meteo::after { display: none; }
+body.grande #meteo :is(.m-giorni, .m-dettagli) { display: none; }
+body.grande #meteo .m-citta { font-size: 1.35vh; } body.grande #meteo .m-temp { font-size: 3.4vh; } body.grande #meteo .m-icona { font-size: 3.2vh; } body.grande #meteo .m-desc { position: absolute; left: calc(100% + 1.4vh); bottom: 1vh; font-size: 1.6vh; white-space: nowrap; color: var(--testo-tenue); }
+body.grande #anelli { left: auto; right: var(--gr-x); top: 4vh; bottom: auto; }
+
+/* un pannello aperto: tutto lo spazio, e le scritte un po' più grandi (non dove si disegna: lì il mouse perderebbe il punto) */
+body.grande:not(.visore) #pannello { top: 4vh; right: 2.4vw; bottom: 17vh; }
+body.grande #pannello header { padding-top: 1.3vh; padding-bottom: 1.3vh; }
+body.grande #pannello-titolo { font-size: 1.9vh; }
+body.grande #pannello :is(button, a, input, select, summary, [tabindex]):focus { outline: 3px solid var(--accento); outline-offset: 2px; }
+body.grande.gr-mouse #pannello :is(button, a, input, select, summary, [tabindex]):focus:not(:focus-visible) { outline: none; }
+@media (min-height: 900px) { body.grande #pannello:not(:has(canvas, iframe, video, .mappa)) #pannello-corpo { zoom: 1.15; } }
+@media (min-height: 1300px) { body.grande #pannello:not(:has(canvas, iframe, video, .mappa)) #pannello-corpo { zoom: 1.5; } body.grande #modulo :is(label, button) { zoom: 1.4; } }
+@media (min-height: 1900px) { body.grande #pannello:not(:has(canvas, iframe, video, .mappa)) #pannello-corpo { zoom: 2.1; } body.grande #modulo :is(label, button) { zoom: 2; } }
+body.grande #centro.pannello-aperto #morgana.con-avatar.vrm { bottom: 17vh; }
+
+/* il velo tra una finestra e l'altra, e l'ingresso */
+#gr-velo { position: fixed; inset: 0; z-index: 9000; display: grid; place-items: center; background: radial-gradient(ellipse at 50% 46%, var(--fondo-3), var(--fondo-1) 72%); opacity: 0; pointer-events: none; transition: opacity .34s ease; }
+#gr-velo.su { opacity: 1; transition-duration: .17s; }
+#gr-velo b { font: 400 3.4vh var(--hud-font, "Orbitron"), sans-serif; letter-spacing: .5em; padding-left: .5em; color: var(--testo); text-shadow: 0 0 3vh rgba(var(--rgb-rosa), .6); }
+body.gr-entra .gr-corpo > * { animation: gr-sale .55s cubic-bezier(.16, .9, .24, 1) backwards; }
+body.gr-entra .gr-corpo > :nth-child(2) { animation-delay: .07s; } body.gr-entra .gr-corpo > :nth-child(3) { animation-delay: .14s; }
+@keyframes gr-sale { from { opacity: 0; transform: translateY(3.4vh); } }
+
+/* finestra stretta o bassa (un browser a tutto schermo su un portatile piccolo) */
+@media (max-aspect-ratio: 13/10) { body.grande { --gr-largo: 92%; } body.grande #centro:not(.pannello-aperto) #morgana { opacity: .25; width: 60%; pointer-events: none; } body.grande #centro:not(.pannello-aperto) #morgana :is(#didascalia, .nome, #stato) { visibility: hidden; } }
+@media (prefers-reduced-motion: reduce) { .gr-corpo button, .gr-sfondo, #gr-velo, #gr-velo.su { transition: none; } body.gr-entra .gr-corpo > * { animation: none; } }

@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- tieni premuta l'icona di Morgana: parla, segna il parcheggio, portami alla macchina -->
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:enabled="true"
+        android:icon="@drawable/ic_parla"
+        android:shortcutId="parla"
+        android:shortcutLongLabel="@string/scorciatoia_parla"
+        android:shortcutShortLabel="@string/scorciatoia_parla_breve">
+        <intent
+            android:action="android.intent.action.ASSIST"
+            android:targetClass="it.morgana.app.Principale"
+            android:targetPackage="it.morgana.app" />
+    </shortcut>
+    <shortcut
+        android:enabled="true"
+        android:icon="@drawable/ic_auto"
+        android:shortcutId="parcheggia"
+        android:shortcutLongLabel="@string/scorciatoia_parcheggia"
+        android:shortcutShortLabel="@string/scorciatoia_parcheggia_breve">
+        <intent
+            android:action="it.morgana.app.PARCHEGGIA"
+            android:targetClass="it.morgana.app.Principale"
+            android:targetPackage="it.morgana.app" />
+    </shortcut>
+    <shortcut
+        android:enabled="true"
+        android:icon="@drawable/ic_auto"
+        android:shortcutId="macchina"
+        android:shortcutLongLabel="@string/scorciatoia_macchina"
+        android:shortcutShortLabel="@string/scorciatoia_macchina_breve">
+        <intent
+            android:action="it.morgana.app.MACCHINA"
+            android:targetClass="it.morgana.app.Principale"
+            android:targetPackage="it.morgana.app" />
+    </shortcut>
+</shortcuts>

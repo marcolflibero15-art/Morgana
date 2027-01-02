@@ -1,0 +1,25 @@
+MORGANA - copia senza chiavi
+============================
+
+Questa cartella contiene tutto il programma di Morgana (codice, interfaccia, guida, installazione), ma:
+
+- SENZA le chiavi private dei servizi: Groq, Google Gemini, OpenRouter e Cloudflare.
+  Nel file impostazioni.txt quelle righe sono vuote (GROQ_API_KEY=, GEMINI_API_KEY=, ...).
+- SENZA i dati personali: la memoria di Morgana, le conversazioni, il diario, le spese, le voci
+  registrate, le foto, le analisi delle partite e i registri (la cartella «dati» non c'è: Morgana
+  la ricrea vuota al primo avvio).
+
+Restano i servizi pubblici che non hanno bisogno di chiavi: il globo 3D e le mappe (MapLibre,
+OpenFreeMap, Esri), il meteo (Open-Meteo), le notizie (Google News), i percorsi (OpenStreetMap),
+la ricerca sul web (DuckDuckGo e Bing) e i sottotitoli di YouTube.
+
+Per usarla
+----------
+1. Doppio clic su installa.bat (serve Python: vedi GUIDA.html, passo 1).
+2. Avvia Morgana con l'icona sul Desktop o con avvia_morgana.bat.
+3. Al primo avvio si apre da sola la schermata «🔑 Le chiavi dei miei cervelli»: sotto ogni servizio c'è il
+   link dove ottenere la chiave gratuita. Incollala e premi «Salva le chiavi»: Morgana la prova, la salva
+   in impostazioni.txt e funziona subito. (Chi preferisce può scriverle a mano in impostazioni.txt.)
+
+Attenzione: se la installi sullo stesso PC dove c'è già Morgana, l'icona «Morgana» del Desktop e
+l'avvio con Windows passano a questa copia, e le due non possono essere accese insieme.

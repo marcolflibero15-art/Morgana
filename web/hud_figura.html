@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="it">
+<head>
+  <meta charset="utf-8">
+  <title>Morgana: fotogrammi della figura piccola</title>
+  <!-- La usa il PC (hud_figura.py, con un browser invisibile): disegna Morgana posa per posa, su fondo trasparente, per la
+       figura piccola sulla barra delle app (tipo=viva: il disegno a strati, posa=seduta o posa=piedi se sta sul bordo; se no il modello 3D). Non è da aprire a mano. -->
+  <script type="importmap">
+    { "imports": { "three": "/static/lib/three/build/three.module.js",
+                   "three/addons/": "/static/lib/three/addons/" } }
+  </script>
+  <style>html, body { margin: 0; background: transparent; } canvas { display: block; }</style>
+</head>
+<body>
+  <canvas id="tela"></canvas>
+  <script type="module">
+    const q = new URLSearchParams(location.search), viva = q.get('tipo') === 'viva', posa = q.get('posa') || (q.get('seduta') === '1' ? 'seduta' : '');
+    const tela = document.getElementById('tela'), w = Number(q.get('w') || 240), h = Number(q.get('h') || 400), K = viva ? 2 : 1;
+    tela.width = w * K; tela.height = h * K;   // il disegno si fa il doppio e poi si rimpicciolisce: contorni morbidi
+    tela.style.width = w + 'px'; tela.style.height = h + 'px';
+    window.errore = '';
+    try {
+      const { avviaAvatar } = await import(viva ? '/static/avatar_vivo.js' : '/static/avatar_vrm.js');
+      const avatar = await avviaAvatar(tela, { leggi: () => ({}), sprite: true });
+      await avatar.carica(viva ? {} : { vrm: { url: q.get('m') } });
+      if (posa) while (!avatar.siediti(posa === 'seduta', { gambe: 600, piedi: posa === 'piedi' })) await new Promise((r) => { setTimeout(r, 60); });   // aspetta le gambe
+      if (viva) {
+        const piccola = document.createElement('canvas'); piccola.width = w; piccola.height = h;
+        const c = piccola.getContext('2d'), vista = { seduta: [629, -450, 2762.5, 10, 9999], piedi: [629, -202.75, 3397.25, 10, 9999] }[posa] || [680, -106, 1080, 900, 9999];   // fino alla cintura (il bordo della barra la taglia lì), con il posto per la mano che saluta
+        c.imageSmoothingQuality = 'high';
+        const lati = c.createLinearGradient(0, 0, w, 0), orlo = 12 / w;   // i capelli che escono dai lati sfumano, senza un taglio netto
+        for (const [x, a] of [[0, 0], [orlo, 1], [1 - orlo, 1], [1, 0]]) lati.addColorStop(x, `rgba(0,0,0,${a})`);
+        c.fillStyle = posa ? '#000' : lati;
+        window.fai = (nome, f, durata) => {
+          avatar.fotogramma(nome, f, durata, { vista, linea: tela.height });
+          c.clearRect(0, 0, w, h); c.drawImage(tela, 0, 0, w, h);
+          c.globalCompositeOperation = 'destination-in'; c.fillRect(0, 0, w, h); c.globalCompositeOperation = 'source-over';
+          return { linea: h, foto: piccola.toDataURL('image/webp', 0.93) };
+        };
+      } else window.fai = (nome, f) => avatar.fotogramma(nome, f);
+      window.pronto = true;
+    } catch (e) { window.errore = String(e && e.stack || e); }
+  </script>
+</body>
+</html>

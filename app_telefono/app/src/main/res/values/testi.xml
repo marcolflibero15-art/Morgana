@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="widget_descrizione">Il prossimo appuntamento e il tasto per parlare con Morgana</string>
+    <string name="scorciatoia_parla">Parla con Morgana</string>
+    <string name="scorciatoia_parla_breve">Parla</string>
+    <string name="scorciatoia_parcheggia">Segna dove ho parcheggiato</string>
+    <string name="scorciatoia_parcheggia_breve">Ho parcheggiato</string>
+    <string name="scorciatoia_macchina">Portami alla macchina</string>
+    <string name="scorciatoia_macchina_breve">Dov\'è l\'auto</string>
+</resources>

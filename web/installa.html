@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="it">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#3b0764">
+  <title>Installa Morgana</title>
+  <link rel="icon" href="/solo/icona.png">
+  <style>
+    :root { --testo: #f3e8ff; --tenue: #c4b5fd; --bordo: rgba(216, 180, 254, .22); --ciano: #67e8f9; }
+    * { box-sizing: border-box; }
+    [hidden] { display: none !important; }
+    html, body { margin: 0; min-height: 100%; }
+    body { background: radial-gradient(ellipse at 50% 0%, #3b0d6b, #0b0216 72%); color: var(--testo);
+           font: 16px/1.5 system-ui, sans-serif; display: flex; flex-direction: column; align-items: center;
+           padding: calc(28px + env(safe-area-inset-top)) 18px calc(28px + env(safe-area-inset-bottom)); gap: 18px; text-align: center; }
+    .nucleo { width: 120px; height: 120px; border-radius: 50%; position: relative; margin-top: 8px;
+              background: radial-gradient(circle at 40% 35%, #fdf4ff, #f0abfc 18%, #9333ea 55%, #3b0764 80%);
+              box-shadow: 0 0 50px rgba(192, 38, 211, .7); }
+    .nucleo::after { content: ""; position: absolute; inset: -14px; border-radius: 50%; border: 2px solid rgba(103, 232, 249, .5);
+                     animation: onda 1.8s ease-out infinite; }
+    @keyframes onda { from { transform: scale(.85); opacity: .9; } to { transform: scale(1.4); opacity: 0; } }
+    h1 { margin: 0; font-weight: 300; letter-spacing: .32em; font-size: 22px; }
+    p { margin: 0; color: var(--tenue); max-width: 420px; }
+    .scelta { width: min(420px, 100%); display: grid; gap: 14px; }
+    .carta { text-align: left; padding: 16px 18px; border-radius: 18px; background: rgba(76, 29, 149, .35);
+             border: 1px solid var(--bordo); display: grid; gap: 10px; }
+    .carta h2 { margin: 0; font-size: 17px; }
+    .carta small { color: var(--tenue); }
+    .cifre { font-size: 28px; letter-spacing: .35em; text-align: center; padding: 10px 8px 10px 18px; border-radius: 14px;
+             border: 1px solid var(--bordo); background: rgba(10, 2, 25, .8); color: #fff; outline: none; width: 100%; }
+    .grande { padding: 13px 20px; border-radius: 999px; border: none; font-size: 16px; font-weight: 600; color: #fff; cursor: pointer;
+              background: linear-gradient(135deg, #7c3aed, #c026d3); box-shadow: 0 6px 22px rgba(192, 38, 211, .4);
+              text-decoration: none; text-align: center; display: block; }
+    .grande.secondo { background: linear-gradient(135deg, #0e7490, #7c3aed); }
+    .errore { color: #fca5a5; min-height: 1.2em; font-size: 14px; }
+    .nota { font-size: 13px; color: var(--tenue); max-width: 420px; }
+  </style>
+</head>
+<body>
+  <div class="nucleo"></div>
+  <h1>MORGANA</h1>
+  <p>La tua assistente personale. Scegli come vuoi installarla su questo dispositivo.</p>
+  <div class="scelta">
+    <div class="carta" id="carta-web" hidden>
+      <h2>✅ Installa senza avvisi <span style="font-weight:400;color:var(--ciano)">(consigliato)</span></h2>
+      <small>Morgana si installa <b>dal browser</b>, come un'app vera (con la sua icona e la sua finestra), <b>senza
+        scaricare nessun file</b>: per questo il telefono non mostra avvisi. Funziona <b>da sola</b>, senza PC: ti chiede
+        il nome e una chiave gratuita (un minuto, senza carta di credito). Tocca il pulsante, poi <b>«Installa»</b>.</small>
+      <a class="grande" href="/solo/?installa=1">📲 Installa Morgana</a>
+      <small>Hai il codice di una Morgana sul PC? Mettilo in «Ho un codice» qui sotto: anche quella si installa così.</small>
+    </div>
+    <div class="carta" id="carta-app">
+      <h2>📦 L'app Android con più funzioni (file APK)</h2>
+      <small>Fa qualcosa in più: si apre tenendo premuto il tasto Home (al posto di Gemini), ti ricorda le cose e ti
+        chiama all'ora giusta anche ad app chiusa, comanda il telefono (app, sveglie, torcia, musica…). Funziona da sola o
+        collegata a una Morgana sul PC.<br><b>Gli avvisi sono normali</b>: il telefono li mostra per <b>ogni</b> app che non
+        arriva dal Play Store, anche quando è sicura. Chrome: «Scarica comunque». Play Protect: «Altri dettagli» →
+        «Installa comunque»; se ti chiede di inviarla per il controllo, tocca <b>«Invia»</b> (così Google la
+        controlla). Una volta sola, poi gli aggiornamenti arrivano da soli.</small>
+      <a class="grande" href="/app/MorganaAmici.apk" download="MorganaAmici.apk">⬇️ Scarica l'app (Android)</a>
+      <a href="/guida" style="color:#67e8f9;text-align:center">📖 Guida passo passo (Chrome, Play Protect, Samsung, Xiaomi)</a>
+      <small>Hai Morgana sul tuo PC e vuoi collegarla? <a href="/app/Morgana.apk" download="Morgana.apk" style="color:#67e8f9">Scarica la versione completa</a> (chiama e manda SMS da sola, si aggiorna da sola: ha qualche permesso in più).</small>
+    </div>
+    <div class="carta">
+      <h2>🔗 Ho un codice</h2>
+      <small>Il codice di 6 cifre che compare sul PC di Morgana (pulsante «📲 Telefono»). Con lo stesso codice puoi
+        collegare più dispositivi, finché vale (10 minuti).</small>
+      <input class="cifre" id="codice" inputmode="numeric" autocomplete="one-time-code" maxlength="7" placeholder="••••••">
+      <button class="grande" id="collega">Collega a Morgana</button>
+      <div class="errore" id="errore"></div>
+    </div>
+    <div class="carta" id="carta-nuovo">
+      <h2>✨ Sono nuovo</h2>
+      <small>Su iPhone (o nel browser): una Morgana tutta tua, indipendente, che vive su questo dispositivo: ti chiedo le
+        chiavi gratuite dei servizi di intelligenza artificiale (Groq, Google Gemini…) e le tengo solo qui.<span
+        class="solo-android"> Si installa dal browser, senza avvisi.</span></small>
+      <a class="grande secondo" href="/solo/">Crea la mia Morgana</a>
+      <small class="solo-iphone" hidden><b>iPhone, dopo:</b> con Morgana aperta tocca <b>Condividi</b> (il quadrato con la
+        freccia, in basso in Safari) → <b>«Aggiungi alla schermata Home»</b> → Aggiungi. Da lì si apre con la sua icona,
+        <b>anche quando il PC di chi te l'ha passata è spento</b>. Usa Safari (non l'anteprima di WhatsApp: tieni premuto
+        il link → «Apri in Safari»).</small>
+    </div>
+    <div class="carta" id="carta-pc">
+      <h2>💻 Morgana per il PC (Windows)</h2>
+      <small>La Morgana completa, con la sua finestra (non è una pagina del browser). Funziona anche <b>senza
+        internet</b> (con il cervello di riserva sul PC, vedi la guida dentro): internet serve solo per cercare le cose
+        che non sa. <b>Si aggiorna da sola</b>, solo con aggiornamenti firmati da chi te l'ha passata.<br>
+        <b>Come si installa:</b> 1) scarica lo zip; 2) tasto destro → <b>«Estrai tutto…»</b>; 3) nella cartella
+        estratta, doppio clic su <b>installa.bat</b> (se Windows avvisa: «Ulteriori informazioni» → «Esegui comunque»).
+        Se manca Python te lo installa lei, gratis. Ci vogliono una decina di minuti, una volta sola.</small>
+      <a class="grande" href="/app/pc/MorganaPC.zip" download="MorganaPC.zip">⬇️ Scarica Morgana per PC</a>
+    </div>
+  </div>
+  <p class="nota">Dopo il codice: su Android tocca «Installa» quando compare (oppure menu ⋮ → <b>«Installa app»</b>); su
+    iPhone Condividi → <b>«Aggiungi alla schermata Home»</b>. Così si apre dalla sua icona, senza avvisi.</p>
+  <script>
+    const $ = (s) => document.querySelector(s);
+    const ua = navigator.userAgent;
+    if (/iphone|ipad/i.test(ua)) {  // sull'iPhone: prima la Morgana indipendente, con i passi per la Home
+      $('#carta-app').hidden = true;
+      $('.solo-iphone').hidden = false;
+      $('.solo-android').hidden = true;
+      $('.scelta').prepend($('#carta-nuovo'));
+    } else if (/MorganaApp/.test(ua)) {  // dentro l'app Android questa scheda serve per l'aggiornamento
+      $('#carta-app h2').textContent = '📱 Aggiorna l\'app Morgana';
+    } else if (/android/i.test(ua)) {  // Android: prima l'installazione dal browser (nessun file, nessun avviso)
+      $('#carta-web').hidden = false;
+      $('#carta-nuovo').hidden = true;  // (è la stessa Morgana indipendente di «Installa senza avvisi»)
+      $('.scelta').append($('#carta-app'));  // il file APK in fondo, per chi vuole le funzioni in più
+    }
+    // dal QR del PC (…/collega?codice=123456): il codice è già scritto e si collega da solo
+    const codiceQr = (new URLSearchParams(location.search).get('codice') || '').replace(/\D/g, '');
+    if (codiceQr.length === 6) setTimeout(() => { $('#codice').value = codiceQr; collega(); }, 300);
+    async function collega() {
+      const codice = $('#codice').value.replace(/\D/g, '');
+      if (codice.length !== 6) { $('#errore').textContent = 'Il codice ha 6 cifre.'; return; }
+      $('#errore').textContent = 'Controllo…';
+      try {
+        const nome = /iphone|ipad/i.test(navigator.userAgent) ? 'iPhone' : /android/i.test(navigator.userAgent) ? 'Telefono Android' : 'Dispositivo';
+        const r = await fetch('/api/telefono/abbina', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ codice, nome }) });
+        const d = await r.json();
+        if (!d.ok) { $('#errore').textContent = d.errore || 'Codice sbagliato.'; return; }
+        location.replace('/telefono');
+      } catch { $('#errore').textContent = 'Non raggiungo il PC di Morgana: è acceso, con Morgana aperta?'; }
+    }
+    $('#collega').addEventListener('click', collega);
+    $('#codice').addEventListener('keydown', (e) => { if (e.key === 'Enter') collega(); });
+    // già collegato (la pagina web di prima)? niente spostamento automatico: così si può scaricare l'app Android
+    // (prima qui si finiva subito su /telefono e il pulsante «Scarica l'app» non si vedeva)
+    fetch('/api/telefono/io').then((r) => {
+      if (!r.ok) return;
+      const nota = document.createElement('p');
+      nota.className = 'nota';
+      nota.innerHTML = '✅ Questo browser è già collegato a Morgana: <a href="/telefono" style="color:#67e8f9">apri la pagina di Morgana</a> e tocca «Installa» per averla come app (senza avvisi), oppure scarica qui sopra l\'app Android.';
+      document.querySelector('.scelta').after(nota);
+    }).catch(() => {});
+  </script>
+</body>
+</html>

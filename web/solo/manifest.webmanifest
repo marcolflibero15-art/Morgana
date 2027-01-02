@@ -1,0 +1,18 @@
+{
+  "id": "/solo/",
+  "name": "Morgana",
+  "short_name": "Morgana",
+  "description": "La tua assistente personale",
+  "lang": "it",
+  "start_url": "/solo/",
+  "scope": "/solo/",
+  "display": "standalone",
+  "background_color": "#12041f",
+  "theme_color": "#3b0764",
+  "icons": [
+    { "src": "/solo/icona-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "/solo/icona.png", "sizes": "256x256", "type": "image/png", "purpose": "any" },
+    { "src": "/solo/icona-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "/solo/icona-maskable.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}
